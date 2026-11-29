@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassExland.Contracts;
@@ -9,7 +10,7 @@ using ClassIsland.Core.Attributes;
 namespace ClassExland.Features.Layout;
 
 /// <summary>
-/// 界面切换设置页：上课 / 下课两套布局、下课延迟与拖堂保护。
+/// 界面切换设置页：上课 / 下课两套布局、推荐自动化片段的下课延迟与时间规则。
 /// 所有事件处理器都包 try/catch，避免插件异常导致 ClassIsland 自动禁用插件。
 /// </summary>
 [SettingsPageInfo("yibianhui.classexland.layout", "ClassExland 界面切换", "\uE823", "\uE823")]
@@ -19,18 +20,21 @@ public partial class LayoutSettingsPage : SettingsPageBase
     private readonly ILayoutService _layout;
     private readonly ILayoutApplier _applier;
     private readonly IPluginPaths _paths;
+    private readonly ILayoutReloadService? _layoutReload;
     private bool _loading;
 
     public LayoutSettingsPage(
         LayoutConfigStore store,
         ILayoutService layout,
         ILayoutApplier applier,
-        IPluginPaths paths)
+        IPluginPaths paths,
+        ILayoutReloadService? layoutReload = null)
     {
         _store = store;
         _layout = layout;
         _applier = applier;
         _paths = paths;
+        _layoutReload = layoutReload;
         InitializeComponent();
         PathText.Text = $"配置文件：{_paths.Get(ConfigFiles.Layout)}";
         LoadToUi();
@@ -50,8 +54,7 @@ public partial class LayoutSettingsPage : SettingsPageBase
             BreakScaleBox.Text = config.BreakScale.ToString("0.##", CultureInfo.InvariantCulture);
             BreakOpacityBox.Text = config.BreakOpacity.ToString("0.##", CultureInfo.InvariantCulture);
             ClassEndDelayBox.Text = config.ClassEndDelaySeconds.ToString(CultureInfo.InvariantCulture);
-            PostponeStepBox.Text = config.PostponeStepSeconds.ToString(CultureInfo.InvariantCulture);
-            MaxPostponesBox.Text = config.MaxPostpones.ToString(CultureInfo.InvariantCulture);
+            TimeRulesBox.Text = JsonSerializer.Serialize(config.TimeRules, new JsonSerializerOptions { WriteIndented = true });
 
             var names = _applier.GetComponentConfigNames();
             ClassConfigCombo.ItemsSource = names;
@@ -87,7 +90,7 @@ public partial class LayoutSettingsPage : SettingsPageBase
             BreakConfigBox.Text = name;
     }
 
-    private void ButtonSave_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonSave_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
@@ -103,10 +106,12 @@ public partial class LayoutSettingsPage : SettingsPageBase
                 return;
             }
 
+            if (_layoutReload is not null) await _layoutReload.ReloadAndReapplyAsync().ConfigureAwait(true);
             StatusText.Text = config.Enabled
-                ? $"已保存。上课：{config.ClassComponentConfig}（{config.ClassScale:0.##} / {config.ClassOpacity:0.##}）；"
+                ? $"已保存并重应用。上课：{config.ClassComponentConfig}（{config.ClassScale:0.##} / {config.ClassOpacity:0.##}）；"
                   + $"下课：{config.BreakComponentConfig}（{config.BreakScale:0.##} / {config.BreakOpacity:0.##}）；"
-                  + $"延迟 {config.ClassEndDelaySeconds} 秒。"
+                  + $"宿主自动化延迟 {config.ClassEndDelaySeconds} 秒；命名目标 {config.Targets.Count} 个；"
+                  + $"时间规则 {config.TimeRules.Count} 条。"
                 : "已保存，但自动切换处于关闭状态（仍可用下面的按钮手动切换）。";
         }
         catch (Exception ex)
@@ -128,18 +133,47 @@ public partial class LayoutSettingsPage : SettingsPageBase
         if (!TryDouble(ClassOpacityBox.Text, 0.05, 1.0, out var classOpacity, out error)) return false;
         if (!TryDouble(BreakScaleBox.Text, 0.1, 3.0, out var breakScale, out error)) return false;
         if (!TryDouble(BreakOpacityBox.Text, 0.05, 1.0, out var breakOpacity, out error)) return false;
-        if (!TryInt(ClassEndDelayBox.Text, 0, 300, "下课延迟", out var delay, out error)) return false;
-        if (!TryInt(PostponeStepBox.Text, 1, 120, "顺延步长", out var step, out error)) return false;
-        if (!TryInt(MaxPostponesBox.Text, 0, 10, "最多顺延次数", out var max, out error)) return false;
+        if (!TryInt(ClassEndDelayBox.Text, 0, 300, "宿主自动化下课延迟", out var delay, out error)) return false;
 
         config.ClassScale = classScale;
         config.ClassOpacity = classOpacity;
         config.BreakScale = breakScale;
         config.BreakOpacity = breakOpacity;
         config.ClassEndDelaySeconds = delay;
-        config.PostponeStepSeconds = step;
-        config.MaxPostpones = max;
+
+        if (!TryParseTimeRules(TimeRulesBox.Text, out var rules, out error)) return false;
+        config.TimeRules = rules;
+        var sanitized = LayoutConfig.Sanitize(config);
+        if (sanitized.TimeRules.Count != rules.Count)
+        {
+            error = "时间规则包含无效目标、未选星期或结束时间不晚于开始时间；请修正后再保存。";
+            return false;
+        }
+        config = sanitized;
         return true;
+    }
+
+    private static bool TryParseTimeRules(string? text, out List<LayoutTimeRule> rules, out string error)
+    {
+        rules = new List<LayoutTimeRule>();
+        error = "";
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<LayoutTimeRule>>(text);
+            if (parsed is null)
+            {
+                error = "时间规则必须是 JSON 数组。";
+                return false;
+            }
+            rules = parsed;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            error = $"时间规则 JSON 无法解析：{ex.Message}";
+            return false;
+        }
     }
 
     private static bool TryDouble(string? text, double min, double max, out double value, out string error)
@@ -184,7 +218,7 @@ public partial class LayoutSettingsPage : SettingsPageBase
         }
     }
 
-    private void ButtonReset_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonReset_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
@@ -194,8 +228,9 @@ public partial class LayoutSettingsPage : SettingsPageBase
                 return;
             }
 
+            if (_layoutReload is not null) await _layoutReload.ReloadAndReapplyAsync().ConfigureAwait(true);
             LoadToUi();
-            StatusText.Text = "已恢复默认：上课 Default 0.7/0.5，下课 offclass 1/0.7，延迟 60 秒。";
+            StatusText.Text = "已恢复默认：上课 Default 0.7/0.5，下课 offclass 1/0.7，延迟 120 秒。";
         }
         catch (Exception ex)
         {

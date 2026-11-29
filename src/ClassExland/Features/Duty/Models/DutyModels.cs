@@ -78,7 +78,6 @@ public sealed class DutyItem : ObservableRecipient
     private string _project = "";
     private string _persons = "";
     private string? _color;
-    private bool _isSweep;
     private bool _remindEnabled = true;
     private string _slotLabel = "";
     private int _weekday = -1;
@@ -117,17 +116,9 @@ public sealed class DutyItem : ObservableRecipient
         }
     }
 
-    /// <summary>是否大扫除（可用整屏提醒样式）。</summary>
-    public bool IsSweep
-    {
-        get => _isSweep;
-        set
-        {
-            if (value == _isSweep) return;
-            _isSweep = value;
-            OnPropertyChanged();
-        }
-    }
+    /// <summary>仅用于读取旧配置中的 IsSweep 字段；不再参与逻辑或写出。</summary>
+    [JsonPropertyName("IsSweep")]
+    public bool IsSweep { set { } }
 
     public bool RemindEnabled
     {

@@ -1,0 +1,38 @@
+<ci:ComponentBase x:Class="ClassExland.Features.Layout.Controls.CountdownComponent"
+                  x:TypeArguments="componentSettings:CountdownComponentSettings"
+                  xmlns="https://github.com/avaloniaui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                  xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                  xmlns:componentSettings="clr-namespace:ClassExland.Features.Layout.Controls"
+                  mc:Ignorable="d"
+                  d:DesignHeight="40" d:DesignWidth="260">
+    <Border x:Name="RootCard"
+            CornerRadius="8"
+            Padding="10,4"
+            IsVisible="True"
+            VerticalAlignment="Center"
+            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+            <TextBlock x:Name="TitleText"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="LabelText"
+                       VerticalAlignment="Center"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       Opacity="0.6"/>
+            <TextBlock x:Name="ValueText"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       Opacity="0.9"/>
+        </StackPanel>
+    </Border>
+</ci:ComponentBase>

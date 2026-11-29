@@ -6,7 +6,7 @@ namespace ClassExland.Tests;
 
 /// <summary>
 /// 预备铃时间轴的纯逻辑测试。
-/// 规则基准：预备铃前 60 秒预告 → 预备铃进入上课 → 正式铃仅提醒 → 下课后延迟 60 秒才下课。
+/// 规则基准：预备铃前 60 秒预告 → 预备铃进入上课 → 正式铃仅提醒 → 下课后默认延迟 120 秒才下课。
 /// </summary>
 public class BellTimelineCalculatorTests
 {
@@ -42,7 +42,7 @@ public class BellTimelineCalculatorTests
         Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PrepareBell);
         Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PreClassNotice);
         Assert.Equal(TimeSpan.Parse("08:00"), TimeOf(Single(moments, BellMomentKind.ClassOnNotice).At));
-        Assert.Equal(TimeSpan.Parse("08:41"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
+        Assert.Equal(TimeSpan.Parse("08:42"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public class BellTimelineCalculatorTests
         Assert.Equal(TimeSpan.Parse("07:57"), TimeOf(Single(moments, BellMomentKind.PreClassNotice).At));
         Assert.Equal(TimeSpan.Parse("07:58"), TimeOf(Single(moments, BellMomentKind.PrepareBell).At));
         Assert.Equal(TimeSpan.Parse("08:00"), TimeOf(Single(moments, BellMomentKind.ClassOnNotice).At));
-        Assert.Equal(TimeSpan.Parse("08:41"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
+        Assert.Equal(TimeSpan.Parse("08:42"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
     }
 
     [Fact]
@@ -68,6 +68,16 @@ public class BellTimelineCalculatorTests
 
         Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PrepareBell);
         Assert.Equal(2, moments.Count(m => m.Kind == BellMomentKind.ClassOnNotice));
+    }
+
+    [Fact]
+    public void Build_下课事件严格延迟到物理下课60秒后()
+    {
+        var options = Default with { ClassEndDelaySeconds = 60 };
+        var moments = BellTimelineCalculator.Build(new[] { Class("A", "08:00", "08:40") }, options, Day);
+
+        Assert.Equal(TimeSpan.Parse("08:41"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.ClassEnd && m.At == Day.AddHours(8).AddMinutes(40));
     }
 
     [Fact]
@@ -138,7 +148,7 @@ public class BellTimelineCalculatorTests
     [Fact]
     public void Build_下一节预备铃早于上节下课延迟时丢弃上节下课事件()
     {
-        // A 08:00–08:40，下课延迟到 08:41；B 08:45 上课但预备 5 分钟 → 预备铃 08:40，抢先于 A 的下课
+        // A 08:00–08:40，下课延迟到 08:42；B 08:45 上课但预备 5 分钟 → 预备铃 08:40，抢先于 A 的下课
         var moments = BellTimelineCalculator.Build(new[]
         {
             Class("A", "08:00", "08:40"),
@@ -158,10 +168,21 @@ public class BellTimelineCalculatorTests
         {
             Class("A", "08:00", "08:40"),
             Break("B0", "08:40", "08:50"),
-            Class("B", "08:50", "09:30") // 预备铃 08:48，晚于 A 的下课 08:41
+            Class("B", "08:50", "09:30") // 预备铃 08:48，晚于 A 的下课 08:42
         }, Default, Day);
 
         Assert.Contains(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "A");
+    }
+
+    [Fact]
+    public void Build_事件携带槽位稳定Id()
+    {
+        const string stableId = "class:11111111-1111-1111-1111-111111111111|slot:0";
+        var slot = Class("A", "08:00", "08:40") with { StableId = stableId };
+        var moments = BellTimelineCalculator.Build(
+            new[] { Break("B0", "07:50", "08:00"), slot }, Default, Day);
+
+        Assert.All(moments, m => Assert.Equal(stableId, m.StableId));
     }
 
     [Fact]

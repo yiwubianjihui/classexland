@@ -33,7 +33,18 @@ public sealed record BellMoment(
     BellMomentKind Kind,
     string TimeLayoutItemId,
     string? Subject,
-    int PrepSeconds);
+    int PrepSeconds)
+{
+    public string? StableId { get; init; }
+}
+
+/// <summary>真实课表中的一个连续时段，边界不受预备铃或下课延迟影响。</summary>
+public sealed record TimelineSegment(
+    VirtualTimeState Kind,
+    string StableId,
+    DateTimeOffset Start,
+    DateTimeOffset End,
+    string? Subject);
 
 /// <summary>
 /// 唯一时间真相源。其他模块只订阅事件，不自己起定时器。
@@ -43,6 +54,8 @@ public interface IBellTimeline
     VirtualTimeState VirtualState { get; }
     BellMoment? Current { get; }
     DateTimeOffset? NextBellAt { get; }
+    IReadOnlyList<TimelineSegment> Segments { get; }
+    TimelineSegment? CurrentSegment { get; }
     event EventHandler<BellMoment>? MomentReached;
     event EventHandler<VirtualTimeState>? VirtualStateChanged;
 }
@@ -52,8 +65,8 @@ public sealed record DutyPerson(string Name, string? Color = null);
 public sealed record DutyItemView(
     string Project,
     IReadOnlyList<DutyPerson> Persons,
-    bool IsSweep = false,
-    string? Color = null);
+    string? Color = null,
+    bool RemindEnabled = true);
 
 public sealed record DutyView(
     string SlotLabel,

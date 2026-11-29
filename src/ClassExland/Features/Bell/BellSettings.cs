@@ -139,7 +139,7 @@ public sealed partial class BellSettings : ObservableRecipient
 
     private bool _enableBell = true;
     private int _defaultPrepSeconds = 120;
-    private int _classEndDelaySeconds = 60;
+    private int _classEndDelaySeconds = 120;
     private int _preNoticeLeadSeconds = 60;
     private PreNoticeOverflowPolicy _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
     private int _makeupWindowSeconds = 1800;
@@ -328,7 +328,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _slots = new List<BellSlotConfig>();
         _enableBell = true;
         _defaultPrepSeconds = 120;
-        _classEndDelaySeconds = 60;
+        _classEndDelaySeconds = 120;
         _preNoticeLeadSeconds = 60;
         _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
         _makeupWindowSeconds = 1800;
@@ -485,7 +485,7 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         public bool EnableBell { get; set; } = true;
         public int DefaultPrepSeconds { get; set; } = 120;
-        public int ClassEndDelaySeconds { get; set; } = 60;
+        public int ClassEndDelaySeconds { get; set; } = 120;
         public int PreNoticeLeadSeconds { get; set; } = 60;
         public PreNoticeOverflowPolicy PreNoticeOverflow { get; set; } = PreNoticeOverflowPolicy.ClipToMidpoint;
         public int MakeupWindowSeconds { get; set; } = 1800;

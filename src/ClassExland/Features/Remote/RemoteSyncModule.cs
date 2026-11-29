@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClassExland.Contracts;
+using ClassExland.Features.Layout;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Remote;
@@ -235,11 +236,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             // 1) 下载（https + Bearer + 超时）
             string raw;
             string? headerSignature = null;
-            using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds) })
+            using (var http = new RemoteHttpClient(cfg))
             {
-                var url = BuildManifestUrl(cfg);
-                using var req = BuildRequest(cfg, url);
-                using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+                using var resp = await http.SendAsync(
+                    serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
+                    ct).ConfigureAwait(false);
+                var url = resp.RequestMessage?.RequestUri?.ToString() ?? "";
                 if (!resp.IsSuccessStatusCode)
                 {
                     var hint = await DescribeHttpFailureAsync(resp, ct).ConfigureAwait(false);
@@ -307,6 +309,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _audit.Log("backup", $"full={fullBackup}", ok: !string.IsNullOrEmpty(fullBackup));
 
             // 5) 插件配置快照
+            var coreLayoutChanged = false;
             if (cfg.EnableSnapshotSync && manifest.Snapshot is not null)
             {
                 foreach (var pair in manifest.Snapshot.PluginConfigs)
@@ -345,14 +348,21 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
                     // C7：核心配置落盘后通知宿主重载内存中的 Settings / Profile / 组件布局。
                     // 服务热生效不产生 ApplyFileResult，必须单独看 HotApplied。
-                    if (core.HotApplied || core.Results.Any(r => r.Ok)) RefreshCoreRuntime();
+                    if (core.HotApplied || core.Results.Any(r => r.Ok))
+                        await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
+                    coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
                 }
 
                 // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效，
                 // 否则远程下发了每节课提前量也要等下次重启才看得到。
                 RefreshBellRuntime(applied);
+            var layoutConfigChanged = applied.Any(a => a.Ok &&
+                a.Path.EndsWith(ConfigFiles.Layout, StringComparison.OrdinalIgnoreCase));
+            if (coreLayoutChanged || layoutConfigChanged)
+                await ReloadLayoutRuntimeAsync(ct).ConfigureAwait(false);
             }
 
+            // 核心布局刷新与配置热重载均早于命令队列，避免旧配置/异步刷新覆盖随后的手动目标。
             // 7) 指令队列（经 ICommandDispatcher，与 CLI 共用命令层）
             if (cfg.EnableCommandQueue)
             {
@@ -393,11 +403,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         {
             string raw;
             string? headerSignature = null;
-            using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds) })
+            using (var http = new RemoteHttpClient(cfg))
             {
-                var url = BuildManifestUrl(cfg);
-                using var req = BuildRequest(cfg, url);
-                using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+                using var resp = await http.SendAsync(
+                    serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
+                    ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
                     var hint = await DescribeHttpFailureAsync(resp, ct).ConfigureAwait(false);
@@ -487,6 +497,26 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
     }
 
+    private async Task ReloadLayoutRuntimeAsync(CancellationToken ct)
+    {
+        try
+        {
+            var layout = _services.GetService(typeof(ILayoutReloadService)) as ILayoutReloadService;
+            if (layout is null)
+            {
+                _audit.Log("layout-reload-skip", "LayoutModule 未注册，跳过布局热重载", ok: false);
+                return;
+            }
+            await layout.ReloadAndReapplyAsync(ct).ConfigureAwait(false);
+            _audit.Log("layout-reload", "配置已重载并重应用当前布局目标");
+        }
+        catch (Exception ex)
+        {
+            // 热重载失败不能使整批远程同步失败，更不能冒泡导致插件被禁用。
+            _audit.Log("layout-reload-fail", $"{ex.GetType().Name}: {ex.Message}", ok: false);
+        }
+    }
+
     /// <summary>
     /// 快照写完后让预备铃模块重新读配置：重载内存 → 把每节课的值同步进档案附加设置 → 时间轴重算。
     /// 只在确实写了 bell.json / bell-options.json 时执行，其他快照不打扰时间轴。
@@ -519,15 +549,15 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// tools/probe_host_metadata.py 只读解析宿主 2.1.0.1 元数据确认，
     /// 全部是 public 无参实例方法；解析不到就写审计说明「需重启宿主」，绝不臆造 API。
     /// </summary>
-    private void RefreshCoreRuntime()
+    private async Task RefreshCoreRuntimeAsync(CancellationToken ct)
     {
-        TryInvokeHostReload("ClassIsland.Services.SettingsService", "LoadSettingsAsync", "settings-reload");
-        TryInvokeHostReload("ClassIsland.Services.ProfileService", "LoadProfileAsync", "profile-reload");
-        TryInvokeHostReload("ClassIsland.Services.ComponentsService", "RefreshConfigs", "components-refresh");
-        TryInvokeHostReload("ClassIsland.Services.AutomationService", "RefreshConfigs", "automation-refresh");
+        await TryInvokeHostReloadAsync("ClassIsland.Services.SettingsService", "LoadSettingsAsync", "settings-reload", ct).ConfigureAwait(false);
+        await TryInvokeHostReloadAsync("ClassIsland.Services.ProfileService", "LoadProfileAsync", "profile-reload", ct).ConfigureAwait(false);
+        await TryInvokeHostReloadAsync("ClassIsland.Services.ComponentsService", "RefreshConfigs", "components-refresh", ct).ConfigureAwait(false);
+        await TryInvokeHostReloadAsync("ClassIsland.Services.AutomationService", "RefreshConfigs", "automation-refresh", ct).ConfigureAwait(false);
     }
 
-    private void TryInvokeHostReload(string typeFullName, string methodName, string label)
+    private async Task TryInvokeHostReloadAsync(string typeFullName, string methodName, string label, CancellationToken ct)
     {
         try
         {
@@ -558,11 +588,8 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             var result = method.Invoke(service, null);
             if (result is Task task)
             {
-                _ = task.ContinueWith(t =>
-                    _audit.Log(label,
-                        t.IsFaulted ? $"重载失败：{t.Exception?.GetBaseException().Message}" : "宿主已重载",
-                        ok: !t.IsFaulted),
-                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                await task.WaitAsync(ct).ConfigureAwait(false);
+                _audit.Log(label, "宿主已重载");
             }
             else
             {
@@ -580,19 +607,6 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         try { return assembly.GetTypes(); }
         catch (ReflectionTypeLoadException ex) { return ex.Types.Where(t => t is not null).Cast<Type>(); }
         catch { return Array.Empty<Type>(); }
-    }
-
-    /// <summary>
-    /// 拼清单地址。配了设备名就带上 <c>?device=</c>——同一个服务器上每台教室电脑只拿自己那份快照。
-    /// </summary>
-    private static string BuildManifestUrl(RemoteConfig cfg)
-    {
-        var url = cfg.ServerUrl.TrimEnd('/') + cfg.ManifestPath;
-        var device = (cfg.DeviceName ?? "").Trim();
-        if (device.Length == 0) return url;
-
-        var separator = cfg.ManifestPath.Contains('?') ? '&' : '?';
-        return url + separator + "device=" + Uri.EscapeDataString(device);
     }
 
     private static HttpRequestMessage BuildRequest(RemoteConfig cfg, string url)
@@ -624,15 +638,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             return (false, "先填服务器地址与访问令牌。", Array.Empty<RemoteDeviceInfo>());
         }
 
-        var url = cfg.ServerUrl.TrimEnd('/') + cfg.ManifestPath;
-        url += (cfg.ManifestPath.Contains('?') ? "&" : "?") + "list=1";
-
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds) };
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
-            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+            using var http = new RemoteHttpClient(cfg);
+            using var resp = await http.SendAsync(
+                serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl, listDevices: true)),
+                ct).ConfigureAwait(false);
 
             if (!resp.IsSuccessStatusCode)
             {

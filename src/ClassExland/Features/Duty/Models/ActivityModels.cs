@@ -232,8 +232,7 @@ public sealed class ActivitySettings : ObservableRecipient
 
     public static ActivitySettings LoadFromFile(string path, string optionsPath)
     {
-        var settings = new ActivitySettings { ConfigPath = path, OptionsPath = optionsPath };
-        try
+        var settings = new ActivitySettings { ConfigPath = path, OptionsPath = optionsPath };        try
         {
             if (File.Exists(path))
             {
@@ -269,6 +268,9 @@ public sealed class ActivitySettings : ObservableRecipient
         catch { }
         return settings;
     }
+
+    public static DateTime GetFireAt(DateTime now, TimeSpan reminderTime, bool enableAdvanceNotice, int advanceMinutes)
+        => now.Date + reminderTime - TimeSpan.FromMinutes(enableAdvanceNotice ? Math.Clamp(advanceMinutes, 0, 120) : 0);
 
     public void SaveToFile()
     {

@@ -5,7 +5,7 @@
     <ScrollViewer>
         <StackPanel Margin="16" Spacing="10">
             <TextBlock Text="界面切换（上课 / 下课）" FontSize="18" FontWeight="SemiBold" />
-            <TextBlock Text="预备铃响时自动切到上课用的紧凑布局，下课后延迟若干秒切回完整布局。只改宿主的界面设置，不覆盖自动化文件。"
+            <TextBlock Text="预备铃响时自动切到上课用的紧凑布局；实际下课延迟由铃声模块统一计算，ClassEnd 事件到达时立即按当前规则、锚点或兜底切回完整布局。只改宿主的界面设置，不覆盖自动化文件。"
                        Opacity="0.7" TextWrapping="Wrap" />
 
             <CheckBox x:Name="EnableCheck" Content="启用自动切换" />
@@ -28,7 +28,7 @@
             </Grid>
 
             <Separator />
-            <TextBlock Text="下课布局（下课后延迟 D 秒）" FontWeight="SemiBold" />
+            <TextBlock Text="下课布局（ClassEnd 事件到达时）" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="110,230" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,2">
                 <TextBlock Text="组件配置" VerticalAlignment="Center" />
                 <TextBox x:Name="BreakConfigBox" Grid.Column="1" Width="220" HorizontalAlignment="Left" />
@@ -44,17 +44,18 @@
             </Grid>
 
             <Separator />
-            <TextBlock Text="节奏（拖堂保护）" FontWeight="SemiBold" />
-            <Grid ColumnDefinitions="180,120" RowDefinitions="Auto,Auto,Auto" Margin="0,2">
-                <TextBlock Text="下课后延迟（秒，0-300）" VerticalAlignment="Center" />
+            <TextBlock Text="下课延迟（仅用于推荐自动化片段）" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="220,120" RowDefinitions="Auto" Margin="0,2">
+                <TextBlock Text="宿主自动化下课延迟（秒，0-300）" VerticalAlignment="Center" />
                 <TextBox x:Name="ClassEndDelayBox" Grid.Column="1" Width="100" HorizontalAlignment="Left" />
-                <TextBlock Grid.Row="1" Text="拖堂时每次顺延（秒）" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <TextBox x:Name="PostponeStepBox" Grid.Row="1" Grid.Column="1" Width="100" HorizontalAlignment="Left"
-                         Margin="0,8,0,0" />
-                <TextBlock Grid.Row="2" Text="最多顺延次数" VerticalAlignment="Center" Margin="0,8,0,0" />
-                <TextBox x:Name="MaxPostponesBox" Grid.Row="2" Grid.Column="1" Width="100" HorizontalAlignment="Left"
-                         Margin="0,8,0,0" />
             </Grid>
+
+            <Separator />
+            <TextBlock Text="自定义时间切换（指定星期）" FontWeight="SemiBold" />
+            <TextBlock Text="时间规则高于稳定锚点。DaysOfWeek：0=周日、1=周一…6=周六；StartTime/EndTime 使用 HH:mm:ss，结束时间不包含在内。Target 可填 class、break 或命名目标。"
+                       Opacity="0.7" TextWrapping="Wrap" />
+            <TextBox x:Name="TimeRulesBox" AcceptsReturn="True" Height="170" TextWrapping="Wrap"
+                     FontFamily="Consolas,Menlo,monospace" FontSize="12" />
 
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                 <Button x:Name="ButtonSave" Content="保存" Width="100" Click="ButtonSave_OnClick" />

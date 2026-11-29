@@ -180,7 +180,7 @@ public partial class BellSettingsPage : SettingsPageBase
         _settings.EnableBell = EnableBellCheck.IsChecked == true;
         _settings.EnableHostStateOverride = HostOverrideCheck.IsChecked == true;
         _settings.DefaultPrepSeconds = Math.Clamp(ParseInt(PrepSecondsBox.Text, 120), 0, 3600);
-        _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 60), 0, 300);
+        _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 120), 0, 300);
         _settings.PreNoticeLeadSeconds = Math.Clamp(ParseInt(PreNoticeLeadBox.Text, 60), 0, 600);
         _settings.MakeupWindowSeconds = Math.Clamp(ParseInt(MakeupWindowBox.Text, 1800), 0, 86400);
         _settings.PreNoticeOverflow = (PreNoticeOverflowPolicy)Math.Clamp(OverflowCombo.SelectedIndex, 0, 2);

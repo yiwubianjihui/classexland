@@ -1,49 +1,38 @@
 using System.Reflection;
 using ClassExland.Contracts;
-using ClassIsland.Core.Abstractions.Services;
-using ClassIsland.Shared;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Layout;
 
 /// <summary>
 /// 界面切换编排，同时实现 ILayoutService 供 Bridge 的 layout.switch/current 命令复用。
+/// 时间源来自 IBellTimeline 与宿主每秒 tick；ClassEnd 到达时立即应用下课布局。
 ///
-/// 时间源唯一来自 IBellTimeline（由 BellModule 订阅宿主 ILessonsService.PostMainTimerTicked
-/// 驱动），本模块不再自己起轮询定时器，也不重写任何非虚的 NotificationProviderBase.StartAsync。
-/// 下层下课延迟只是一次性 Task.Delay，不是轮询计时器。
-///
-/// 行为：
-/// - PrepareBell / ClassOnNotice → 立即应用上课配置。
-/// - ClassEnd → 延迟 D 秒应用下课配置；若到点宿主仍 OnClass，按 30s 顺延最多 3 次，
-///   之后放弃并记录日志；期间若又进入上课则取消本次下课。
-///
-/// 另外有一层低频状态对账：开机后若宿主已经处于上课、而 IBellTimeline 因状态残留没发出切换事件，
-/// 单靠事件会一直停在下课布局。这里周期性直读宿主 ILessonsService 的当前状态，
-/// 连续两次确认与当前布局不一致且没有待触发的下课任务时，主动纠正一次。
+/// 优先级：手动 class/break &gt; 指定星期时间规则 &gt; 当前稳定锚点 &gt; class/break 兜底。
+/// 每次选择递增 version，应用串行化；旧应用任务即使恰好完成，也不能覆盖新选择。
 /// </summary>
-public sealed class LayoutModule : IHostedService, ILayoutService
+public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReloadService
 {
-    private enum HostClassState { Unknown, OnClass, Break }
-
     private readonly IBellTimeline _timeline;
     private readonly ILayoutApplier _applier;
     private readonly LayoutConfigStore _store;
     private readonly LayoutLog _log;
+    private object? _hostLessonsService;
+    private object? _exactTimeService;
+    private EventInfo? _mainTimerEvent;
+    private Delegate? _mainTimerDelegate;
+    private MethodInfo? _exactTimeMethod;
 
     private readonly object _gate = new();
-    private CancellationTokenSource? _breakCts;
-    private CancellationTokenSource? _reconcileCts;
+    private readonly SemaphoreSlim _applyGate = new(1, 1);
     private string _currentLayout = "";
-    private DateTimeOffset _lastSwitchAt = DateTimeOffset.MinValue;
-    private HostClassState _lastObserved = HostClassState.Unknown;
-    private int _sameObservedCount;
+    private long _selectionVersion;
+    private bool _manualOverrideActive;
+    private BellMoment? _lastLayoutMoment;
+    private VirtualTimeState _lastLayoutMomentState;
+    private bool _timeRuleActive;
 
-    public LayoutModule(
-        IBellTimeline timeline,
-        ILayoutApplier applier,
-        LayoutConfigStore store,
-        LayoutLog log)
+    public LayoutModule(IBellTimeline timeline, ILayoutApplier applier, LayoutConfigStore store, LayoutLog log)
     {
         _timeline = timeline;
         _applier = applier;
@@ -62,44 +51,130 @@ public sealed class LayoutModule : IHostedService, ILayoutService
     {
         try
         {
-            LayoutTargetKind kind;
-            switch ((target ?? "").Trim().ToLowerInvariant())
-            {
-                case "class":
-                    kind = LayoutTargetKind.Class;
-                    break;
-                case "break":
-                    kind = LayoutTargetKind.Break;
-                    break;
-                default:
-                    _log.Warn($"忽略未知布局目标：{target}（仅支持 class / break）");
-                    return;
-            }
-
-            // 幂等：已是目标布局则不重复应用，避免 PrepareBell 与 VirtualStateChanged 双触发。
-            var desired = kind == LayoutTargetKind.Class ? "class" : "break";
-            lock (_gate)
-            {
-                if (_currentLayout == desired) return;
-                _lastSwitchAt = DateTimeOffset.Now; // 防抖窗口：刚切完先让状态稳定
-            }
-
             var config = _store.Load();
-            var result = await _applier.ApplyAsync(kind, config).ConfigureAwait(false);
-            if (result.Ok)
+            var resolved = LayoutPolicy.ResolveCommandTarget(target, config);
+            if (!resolved.Ok)
             {
-                lock (_gate) { _currentLayout = desired; }
-                _log.Info($"布局已切换为 {desired}");
+                _log.Warn($"忽略未知布局目标：{target}（{resolved.Error}）");
+                return;
             }
-            else
-            {
-                _log.Warn($"布局切换失败（{target}）：{result.Message}");
-            }
+
+            lock (_gate) _manualOverrideActive = true;
+            await ApplyResolvedAsync(resolved.Target, config, force: false, ct: default).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _log.Error($"SwitchToAsync 异常：{ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    /// <summary>配置写入后重载并强制重应用当前目标；目标已删除时重新按锚点/兜底选择。</summary>
+    public async Task ReloadAndReapplyAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var config = _store.Load();
+            if (!config.Enabled)
+            {
+                await _applyGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    lock (_gate) _selectionVersion++;
+                }
+                finally
+                {
+                    _applyGate.Release();
+                }
+                return;
+            }
+            string target;
+            lock (_gate)
+            {
+                target = _currentLayout;
+                if (target.Length == 0 || !LayoutPolicy.ResolveCommandTarget(target, config).Ok)
+                    _manualOverrideActive = false;
+            }
+            if (target.Length == 0 || !LayoutPolicy.ResolveCommandTarget(target, config).Ok)
+                target = ResolveAutomatic(config) ?? "";
+            if (target.Length == 0) return;
+
+            await ApplyResolvedAsync(target, config, force: true, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { /* 调用方取消 */ }
+        catch (Exception ex)
+        {
+            _log.Error($"ReloadAndReapplyAsync 异常：{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private async Task ApplyResolvedAsync(string target, LayoutConfig config, bool force,
+        CancellationToken ct, bool respectManualOverride = false, bool requireEnabled = false)
+    {
+        long version;
+        lock (_gate)
+        {
+            if (requireEnabled && !_store.Load().Enabled) return;
+            if (respectManualOverride && _manualOverrideActive) return;
+            if (!force && _currentLayout == target)
+            {
+                _selectionVersion++;
+                return;
+            }
+            version = ++_selectionVersion;
+        }
+        var request = CreateRequest(target, config);
+        try
+        {
+            await _applyGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                lock (_gate)
+                {
+                    if (version != _selectionVersion) return; // 已被更新选择取代
+                    if (requireEnabled && !_store.Load().Enabled) return;
+                }
+                var result = await _applier.ApplyAsync(request, ct).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (version != _selectionVersion) return;
+                    if (requireEnabled && !_store.Load().Enabled) return;
+                    if (result.Ok) _currentLayout = target;
+                }
+                if (result.Ok) _log.Info($"布局已切换为 {target}");
+                else _log.Warn($"布局切换失败（{target}）：{result.Message}");
+            }
+            finally
+            {
+                _applyGate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* 正常取消 */ }
+    }
+
+    private static LayoutApplyRequest CreateRequest(string target, LayoutConfig config)
+    {
+        if (target.Equals("class", StringComparison.OrdinalIgnoreCase))
+            return new(target, config.ClassComponentConfig, config.ClassScale, config.ClassOpacity);
+        if (target.Equals("break", StringComparison.OrdinalIgnoreCase))
+            return new(target, config.BreakComponentConfig, config.BreakScale, config.BreakOpacity);
+        var named = config.Targets[target];
+        return new(target, named.ComponentConfig, named.Scale, named.Opacity);
+    }
+
+    private string? ResolveAutomatic(LayoutConfig? config = null, DateTimeOffset? now = null)
+        => LayoutPolicy.ResolveAutomaticTarget(config ?? _store.Load(), _timeline.VirtualState,
+            _timeline.CurrentSegment?.StableId, now ?? GetNow());
+
+    private Task ApplyAutomaticAsync(VirtualTimeState state, string? stableId, DateTimeOffset now, bool force = false)
+    {
+        var config = _store.Load();
+        if (!config.Enabled) return Task.CompletedTask;
+        var target = LayoutPolicy.ResolveAutomaticTarget(config, state, stableId, now);
+        if (target is null) return Task.CompletedTask;
+
+        return ApplyResolvedAsync(target, config, force, default,
+            respectManualOverride: true, requireEnabled: true);
     }
 
     // ---- IHostedService ----
@@ -112,16 +187,10 @@ public sealed class LayoutModule : IHostedService, ILayoutService
             if (!config.Enabled) _log.Info("LayoutModule 已启动（Enabled=false，仅响应手动切换）");
             _timeline.MomentReached += OnMomentReached;
             _timeline.VirtualStateChanged += OnVirtualStateChanged;
-            _log.Info($"LayoutModule 已订阅 IBellTimeline，Enabled={config.Enabled}");
+            SubscribeHostTimer();
+            _log.Info($"LayoutModule 已订阅 IBellTimeline，Enabled={config.Enabled}，时间规则 tick={_mainTimerEvent is not null}");
 
-            // 首次启动重算一次，防止状态残留。
-            // 但宿主启动瞬间会连续发出多次状态变化，此刻读到的是瞬态（实测午休启动会读到 OnClass），
-            // 因此延后一拍，等时间轴稳定后再按真实状态应用。
             if (config.Enabled) _ = ApplyInitialStateDeferredAsync();
-
-            // 低频对账：开机时宿主可能已经上课但时间轴没发出事件，单靠事件会漏切。
-            _reconcileCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _ = Task.Run(() => ReconcileLoopAsync(_reconcileCts.Token), CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -136,14 +205,18 @@ public sealed class LayoutModule : IHostedService, ILayoutService
         {
             _timeline.MomentReached -= OnMomentReached;
             _timeline.VirtualStateChanged -= OnVirtualStateChanged;
-            try
+            if (_hostLessonsService is not null && _mainTimerEvent is not null && _mainTimerDelegate is not null)
+                _mainTimerEvent.RemoveEventHandler(_hostLessonsService, _mainTimerDelegate);
+            _hostLessonsService = null;
+            _exactTimeService = null;
+            _mainTimerEvent = null;
+            _mainTimerDelegate = null;
+            _exactTimeMethod = null;
+            lock (_gate)
             {
-                _reconcileCts?.Cancel();
-                _reconcileCts?.Dispose();
+                _selectionVersion++;
+                _timeRuleActive = false;
             }
-            catch { /* 忽略 */ }
-            _reconcileCts = null;
-            CancelPendingBreak("宿主停止");
             _log.Info("LayoutModule 已停止");
         }
         catch (Exception ex)
@@ -153,12 +226,98 @@ public sealed class LayoutModule : IHostedService, ILayoutService
         return Task.CompletedTask;
     }
 
+    private void SubscribeHostTimer()
+    {
+        var lessonsType = Type.GetType("ClassIsland.Core.Abstractions.Services.ILessonsService, ClassIsland.Core");
+        if (lessonsType is null) return;
+        var lessons = HostServiceResolver.TryGet(lessonsType);
+        if (lessons is null) return;
+        _hostLessonsService = lessons;
+        _mainTimerEvent = lessonsType.GetEvent("PostMainTimerTicked");
+        if (_mainTimerEvent?.EventHandlerType is not { } handlerType)
+        {
+            _mainTimerEvent = null;
+            return;
+        }
+        _mainTimerDelegate = Delegate.CreateDelegate(handlerType, this, nameof(OnMainTimerTicked));
+        if (_mainTimerDelegate is not null) _mainTimerEvent.AddEventHandler(lessons, _mainTimerDelegate);
+
+        var exactType = Type.GetType("ClassIsland.Core.Abstractions.Services.IExactTimeService, ClassIsland.Core");
+        if (exactType is null) return;
+        _exactTimeService = HostServiceResolver.TryGet(exactType);
+        _exactTimeMethod = exactType.GetMethod("GetCurrentLocalDateTime");
+    }
+
+    private void OnMainTimerTicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            _ = ApplyTimeRulesAsync(GetNow());
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"时间规则 tick 异常：{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private async Task ApplyTimeRulesAsync(DateTimeOffset now)
+    {
+        var config = _store.Load();
+        if (!config.Enabled || (config.TimeRules.Count == 0 && !_timeRuleActive)) return;
+        var scheduled = LayoutPolicy.ResolveTimeRule(config, now);
+        string? target;
+        lock (_gate)
+        {
+            if (scheduled is null)
+            {
+                if (!_timeRuleActive) return;
+                _timeRuleActive = false;
+                target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
+                    _timeline.CurrentSegment?.StableId, now);
+            }
+            else
+            {
+                _timeRuleActive = true;
+                target = scheduled;
+            }
+            if (string.IsNullOrEmpty(target) || _currentLayout == target) return;
+        }
+
+        await ApplyResolvedAsync(target, config, force: false, default,
+            respectManualOverride: true, requireEnabled: true).ConfigureAwait(false);
+    }
+
+    private DateTimeOffset GetNow()
+    {
+        try
+        {
+            if (_exactTimeService is not null && _exactTimeMethod is not null
+                && _exactTimeMethod.Invoke(_exactTimeService, null) is DateTime value)
+                return new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Local));
+        }
+        catch
+        {
+            // 宿主精确时间不可用时退回系统时间。
+        }
+        return DateTimeOffset.Now;
+    }
+
     private async Task ApplyInitialStateDeferredAsync()
     {
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
-            ApplyInitialState();
+            long version;
+            lock (_gate) version = _selectionVersion;
+            if (version != 0) return; // 启动期间已有手动/自动选择
+            var config = _store.Load();
+            if (!config.Enabled) return;
+            var now = GetNow();
+            var target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
+                _timeline.CurrentSegment?.StableId, now);
+            if (target is not null)
+                await ApplyResolvedAsync(target, config, force: true, default,
+                    respectManualOverride: true, requireEnabled: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -166,135 +325,38 @@ public sealed class LayoutModule : IHostedService, ILayoutService
         }
     }
 
-    private void ApplyInitialState()
-    {
-        try
-        {
-            var state = _timeline.VirtualState;
-            if (state is VirtualTimeState.PrepareOnClass or VirtualTimeState.OnClass)
-                _ = SwitchToAsync("class");
-            else if (state is VirtualTimeState.Breaking or VirtualTimeState.AfterSchool)
-                _ = SwitchToAsync("break");
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"ApplyInitialState 异常：{ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    /// 开机状态对账循环：前几次间隔短一些（尽快纠正残留布局），之后降到 30 秒一次。
-    /// 只读宿主状态，不改任何配置；真的要切时复用 SwitchToAsync 的幂等逻辑。
-    /// </summary>
-    private async Task ReconcileLoopAsync(CancellationToken ct)
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
-            var ticks = 0;
-            while (!ct.IsCancellationRequested)
-            {
-                try
-                {
-                    if (_store.Load().Enabled) await ReconcileOnceAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _log.Warn($"状态对账异常：{ex.GetType().Name}: {ex.Message}");
-                }
-
-                ticks++;
-                var seconds = ticks <= 6 ? 5 : 30;
-                await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 宿主停止，正常退出。
-        }
-    }
-
-    private async Task ReconcileOnceAsync()
-    {
-        var state = ReadHostClassState();
-        if (state == HostClassState.Unknown) return;
-
-        lock (_gate)
-        {
-            // 下课延迟正在倒计时：让它自己走完，别抢在前面切。
-            if (_breakCts is not null) return;
-            if (DateTimeOffset.Now - _lastSwitchAt < TimeSpan.FromSeconds(15)) return;
-
-            if (state != _lastObserved)
-            {
-                _lastObserved = state;
-                _sameObservedCount = 1;
-                return;
-            }
-            _sameObservedCount++;
-            if (_sameObservedCount < 2) return;
-        }
-
-        var desired = state == HostClassState.OnClass ? "class" : "break";
-        string current;
-        lock (_gate) { current = _currentLayout; }
-        if (current == desired) return;
-
-        _log.Info($"状态对账纠正布局：宿主={state}，当前={current}，切到 {desired}");
-        await SwitchToAsync(desired).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// 直读宿主当前状态；读不到时退回我方时间轴。None / 反射失败一律当 Unknown，
-    /// 避免开机瞬间的瞬态状态把布局切错。
-    /// </summary>
-    private HostClassState ReadHostClassState()
-    {
-        try
-        {
-            var lessons = HostServiceResolver.TryGet<ILessonsService>();
-            if (lessons is not null)
-            {
-                var type = lessons.GetType();
-                var prop = type.GetProperty("CurrentTimeState", BindingFlags.Public | BindingFlags.Instance)
-                           ?? type.GetProperty("TimeState", BindingFlags.Public | BindingFlags.Instance);
-                if (prop?.GetValue(lessons)?.ToString() is { } text)
-                {
-                    if (text.Contains("OnClass", StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("PrepareOnClass", StringComparison.OrdinalIgnoreCase))
-                        return HostClassState.OnClass;
-                    if (text.Contains("Breaking", StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("AfterSchool", StringComparison.OrdinalIgnoreCase))
-                        return HostClassState.Break;
-                    return HostClassState.Unknown;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _log.Warn($"读取宿主状态失败：{ex.GetType().Name}: {ex.Message}");
-        }
-
-        return _timeline.VirtualState switch
-        {
-            VirtualTimeState.OnClass or VirtualTimeState.PrepareOnClass => HostClassState.OnClass,
-            VirtualTimeState.Breaking or VirtualTimeState.AfterSchool => HostClassState.Break,
-            _ => HostClassState.Unknown
-        };
-    }
-
     private void OnMomentReached(object? sender, BellMoment moment)
     {
         try
         {
-            if (!_store.Load().Enabled || moment is null) return;
+            var config = _store.Load();
+            if (!config.Enabled || moment is null) return;
             switch (moment.Kind)
             {
                 case BellMomentKind.PrepareBell:
                 case BellMomentKind.ClassOnNotice:
-                    _ = SwitchToAsync("class");
+                {
+                    lock (_gate)
+                    {
+                        _manualOverrideActive = false;
+                        _lastLayoutMoment = moment;
+                        _lastLayoutMomentState = _timeline.VirtualState;
+                    }
+                    var stableId = moment.StableId ?? _timeline.CurrentSegment?.StableId;
+                    var target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
+                        stableId, GetNow());
+                    if (target is not null)
+                        _ = ApplyResolvedAsync(target, config, force: false, default,
+                            respectManualOverride: true, requireEnabled: true);
                     break;
+                }
                 case BellMomentKind.ClassEnd:
+                    lock (_gate)
+                    {
+                        _manualOverrideActive = false;
+                        _lastLayoutMoment = moment;
+                        _lastLayoutMomentState = _timeline.VirtualState;
+                    }
                     ScheduleBreak();
                     break;
                 // PreClassNotice / ActivityAdvanceNotice 不改布局。
@@ -310,13 +372,18 @@ public sealed class LayoutModule : IHostedService, ILayoutService
     {
         try
         {
-            if (!_store.Load().Enabled) return;
-            if (state is VirtualTimeState.PrepareOnClass or VirtualTimeState.OnClass)
+            lock (_gate)
             {
-                // 新一轮上课：取消可能待触发的下课，切回上课配置（下一节预备铃优先）。
-                CancelPendingBreak("进入上课状态");
-                _ = SwitchToAsync("class");
+                if (ReferenceEquals(_timeline.Current, _lastLayoutMoment)
+                    && state == _lastLayoutMomentState)
+                {
+                    _lastLayoutMoment = null;
+                    return;
+                }
+                _lastLayoutMoment = null;
+                _manualOverrideActive = false;
             }
+            _ = ApplyAutomaticAsync(state, _timeline.CurrentSegment?.StableId, GetNow());
         }
         catch (Exception ex)
         {
@@ -324,107 +391,19 @@ public sealed class LayoutModule : IHostedService, ILayoutService
         }
     }
 
+    /// <summary>
+    /// ClassEnd 已由 BellTimelineCalculator 延迟到 T_end + D；收到后立即按当前规则、锚点和状态兜底应用。
+    /// 这里不再读取宿主 CurrentState，也不额外等待。
+    /// </summary>
     private void ScheduleBreak()
     {
         try
         {
-            CancellationTokenSource cts;
-            lock (_gate)
-            {
-                _breakCts?.Cancel();
-                _breakCts?.Dispose();
-                cts = new CancellationTokenSource();
-                _breakCts = cts;
-            }
-            _ = ApplyBreakAfterDelayAsync(cts);
+            _ = ApplyAutomaticAsync(_timeline.VirtualState, _timeline.CurrentSegment?.StableId, GetNow());
         }
         catch (Exception ex)
         {
             _log.Error($"ScheduleBreak 异常：{ex.GetType().Name}: {ex.Message}");
         }
     }
-
-    /// <summary>延迟 D 后应用下课配置，含拖堂顺延与取消逻辑。</summary>
-    private async Task ApplyBreakAfterDelayAsync(CancellationTokenSource cts)
-    {
-        try
-        {
-            var config = _store.Load();
-            var delay = Math.Max(0, config.ClassEndDelaySeconds);
-            var maxPostpones = Math.Max(0, config.MaxPostpones);
-            var step = Math.Max(1, config.PostponeStepSeconds);
-
-            for (var attempt = 0; attempt <= maxPostpones; attempt++)
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(delay), cts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    _log.Info("下课切换已取消（期间进入新课或宿主停止）");
-                    return;
-                }
-
-                if (IsHostStillOnClass())
-                {
-                    if (attempt < maxPostpones)
-                    {
-                        _log.Warn($"到点仍处于上课（拖堂），第 {attempt + 1}/{maxPostpones} 次顺延 {step}s");
-                        delay = step;
-                        continue;
-                    }
-
-                    _log.Warn($"拖堂超过最大顺延次数（{maxPostpones}），放弃本次下课界面切换");
-                    return;
-                }
-
-                await SwitchToAsync("break").ConfigureAwait(false);
-                return;
-            }
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"ApplyBreakAfterDelayAsync 异常：{ex.GetType().Name}: {ex.Message}");
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                if (ReferenceEquals(_breakCts, cts))
-                {
-                    _breakCts?.Dispose();
-                    _breakCts = null;
-                }
-            }
-        }
-    }
-
-    private void CancelPendingBreak(string reason)
-    {
-        try
-        {
-            CancellationTokenSource? cts;
-            lock (_gate)
-            {
-                cts = _breakCts;
-                _breakCts = null;
-            }
-            if (cts is null) return;
-            cts.Cancel();
-            cts.Dispose();
-            _log.Info($"取消待触发的下课切换：{reason}");
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"CancelPendingBreak 异常：{ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    /// 判定到点时宿主是否仍在上课。优先读宿主 ILessonsService 的当前状态；
-    /// 读不到时回退到我方的 VirtualState（Harmony 覆盖开启时二者一致）。
-    /// 注意：只用于拖堂判定，状态切换本身完全由 IBellTimeline 虚拟状态驱动。
-    /// </summary>
-    private bool IsHostStillOnClass() => ReadHostClassState() == HostClassState.OnClass;
 }

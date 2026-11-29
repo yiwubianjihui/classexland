@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClassExland.Contracts;
 using ClassExland.Features.Bell;
+using ClassExland.Features.Layout;
 
 namespace ClassExland.Features.Bridge;
 
@@ -301,9 +302,10 @@ public sealed partial class CommandDispatcher
     private async Task<CommandResult> WriteLayoutSwitchAsync(CommandRequest r, CancellationToken ct)
     {
         var to = GetArg(r, "to");
-        if (to is not ("class" or "break"))
-            return Fail(ExitCodes.Validation, "--to 必须是 class 或 break");
-        var target = to == "class" ? "class" : "break";
+        // 预览与执行共用同一校验，避免预览通过、真正执行时目标已被远程配置删除。
+        var resolved = LayoutPolicy.ResolveCommandTarget(to, new LayoutConfigStore(_paths).Load());
+        if (!resolved.Ok) return Fail(ExitCodes.Validation, resolved.Error);
+        var target = resolved.Target;
         if (!r.Apply) return Preview(new { from = TryService<IBellTimeline>()?.VirtualState.ToString(), to = target, action = "switch layout" });
 
         var svc = TryResolveInterface("ClassExland.Features.Layout.ILayoutService");
@@ -329,14 +331,14 @@ public sealed partial class CommandDispatcher
     private Task<CommandResult> WriteConfigSetAsync(CommandRequest r, CancellationToken ct)
         => ApplyJsonPathEdit(r, GetArg(r, "file") ?? ConfigFiles.Bell, ct);
 
-    private Task<CommandResult> ApplyJsonPathEdit(CommandRequest r, string file, CancellationToken ct)
+    private async Task<CommandResult> ApplyJsonPathEdit(CommandRequest r, string file, CancellationToken ct)
     {
         var path = GetArg(r, "path");
         var value = GetArg(r, "value");
         if (string.IsNullOrWhiteSpace(path) || value is null)
-            return Task.FromResult(Fail(ExitCodes.Validation, "需要 --path <点分路径> 与 --value <值>"));
+            return Fail(ExitCodes.Validation, "需要 --path <点分路径> 与 --value <值>");
         if (!r.Apply)
-            return Task.FromResult(Preview(new { file, path, value, action = "set json path" }));
+            return Preview(new { file, path, value, action = "set json path" });
         try
         {
             var backup = _store.Backup(file);
@@ -345,10 +347,12 @@ public sealed partial class CommandDispatcher
             SetJsonPath(root, path, value);
             _store.Write(file, root);
             var bellRefreshed = IsBellConfigFile(file) && RefreshBellAfterWrite();
-            return Task.FromResult(Ok(new { file, path, value, bellRefreshed, backup }));
+            var layoutReapplied = file.Equals(ConfigFiles.Layout, StringComparison.OrdinalIgnoreCase)
+                                  && await ReloadLayoutAsync(ct).ConfigureAwait(false);
+            return Ok(new { file, path, value, bellRefreshed, layoutReapplied, backup });
         }
-        catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
-        catch (JsonException ex) { return Task.FromResult(Fail(ExitCodes.Validation, "JSON 无效：" + ex.Message)); }
+        catch (CommandAbortedException ex) { return Fail(ex.ExitCode, ex.Message); }
+        catch (JsonException ex) { return Fail(ExitCodes.Validation, "JSON 无效：" + ex.Message); }
     }
 
     // ---------- Remote ----------
@@ -642,6 +646,13 @@ public sealed partial class CommandDispatcher
     }
 
     // ---------- 反射 / JSON 工具 ----------
+
+    private async Task<bool> ReloadLayoutAsync(CancellationToken ct)
+    {
+        var svc = TryResolveInterface("ClassExland.Features.Layout.ILayoutReloadService");
+        return await TryInvokeAsync(svc, "ReloadAndReapplyAsync", Array.Empty<object?>(), ct)
+                   .ConfigureAwait(false) is not null;
+    }
 
     /// <summary>
     /// 反射调用服务方法。容忍尾部的 CancellationToken / 可选参数（签名如 Foo(string, CancellationToken = default)），

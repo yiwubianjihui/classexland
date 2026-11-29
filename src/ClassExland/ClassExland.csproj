@@ -7,7 +7,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <CreateCipx>true</CreateCipx>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.0.18</Version>
+    <Version>1.0.0.19</Version>
     <RootNamespace>ClassExland</RootNamespace>
   </PropertyGroup>
 
@@ -28,6 +28,7 @@
     <None Update="manifest.yml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Features/Duty/ThirdPartyNotices/DutyRoster.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

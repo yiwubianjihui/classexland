@@ -1,5 +1,7 @@
+using ClassExland.Features.Layout;
 using ClassIsland.Core.Extensions.Registry;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Remote;
@@ -17,6 +19,9 @@ public static class RemoteRegistration
         services.AddSingleton<SafeConfigWriter>();
         services.AddSingleton<CorePaths>();
         services.AddSingleton<CoreConfigWriter>();
+
+        // LayoutModule 已在 AddLayout 注册；仅导出窄热重载接口，避免修改其注册文件或形成循环依赖。
+        services.TryAddSingleton<ILayoutReloadService>(sp => sp.GetRequiredService<LayoutModule>());
 
         // Bridge 按接口全名反射探测，必须注册为 DI 服务。
         services.AddSingleton<IProfileService, ProfileSwitchService>();

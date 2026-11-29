@@ -1,4 +1,5 @@
 using ClassIsland.Core.Extensions.Registry;
+using ClassExland.Features.Layout.Controls;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -21,8 +22,9 @@ public static class LayoutRegistration
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<LayoutModule>());
         services.AddSingleton<ILayoutService>(sp => sp.GetRequiredService<LayoutModule>());
 
-        // 面向普通用户的设置页：上课/下课布局、缩放、不透明度、延迟与拖堂保护。
+        // 面向普通用户的设置页：上课/下课布局、缩放、不透明度、延迟与命名/时间规则。
         services.AddSettingsPage<LayoutSettingsPage>();
+        services.AddComponent<CountdownComponent, CountdownComponentSettings>();
         return services;
     }
 }

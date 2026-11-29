@@ -156,7 +156,7 @@ public sealed class DutyService : IDutyQuery
         var persons = DutyPersonParser.Parse(item.Persons)
             .Select(name => new DutyPerson(name, item.Color))
             .ToList();
-        return new DutyItemView(item.Project, persons, item.IsSweep, item.Color);
+        return new DutyItemView(item.Project, persons, item.Color, item.RemindEnabled);
     }
 
     private sealed record SlotView(DutyView View, TimeSpan Start, TimeSpan End);
@@ -166,10 +166,11 @@ public sealed class DutyService : IDutyQuery
     {
         var view = CurrentAt(new DateTimeOffset(date));
         if (view == null || view.Items.Count == 0) return "";
-        var parts = view.Items.Take(maxItems).Select(item =>
+        var items = view.Items.Where(item => item.RemindEnabled).Take(maxItems).ToList();
+        var parts = items.Select(item =>
             $"{item.Project}：{(item.Persons.Count == 0 ? "—" : string.Join("、", item.Persons.Select(p => p.Name)))}");
         var text = string.Join(" · ", parts);
-        if (view.Items.Count > maxItems) text += " …";
+        if (view.Items.Count(i => i.RemindEnabled) > maxItems) text += " …";
         return text;
     }
 
@@ -219,7 +220,7 @@ public sealed class DutyService : IDutyQuery
     public string ExportHistoryCsv(string outputPath, int days = 30)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("日期,时段,项目,人员,大扫除,已完成");
+        sb.AppendLine("日期,时段,项目,人员,已完成");
         var start = DateOnly.FromDateTime(DateTime.Today.AddDays(-days + 1));
         for (var i = 0; i < days; i++)
         {
@@ -233,7 +234,7 @@ public sealed class DutyService : IDutyQuery
                         var name = person.Name.Replace("\"", "\"\"");
                         var project = item.Project.Replace("\"", "\"\"");
                         var done = IsChecked(date, item.Project, person.Name) ? "是" : "否";
-                        sb.AppendLine($"\"{date:yyyy-MM-dd}\",\"{view.SlotLabel}\",\"{project}\",\"{name}\",{(item.IsSweep ? "是" : "否")},{done}");
+                        sb.AppendLine($"\"{date:yyyy-MM-dd}\",\"{view.SlotLabel}\",\"{project}\",\"{name}\",{done}");
                     }
                 }
             }

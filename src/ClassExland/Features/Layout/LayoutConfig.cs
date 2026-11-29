@@ -24,14 +24,17 @@ public sealed class LayoutConfig
     public double BreakScale { get; set; } = 1.0;
     public double BreakOpacity { get; set; } = 0.7;
 
-    /// <summary>下课延迟 D（秒），范围 0-300，默认 60。</summary>
-    public int ClassEndDelaySeconds { get; set; } = 60;
+    /// <summary>推荐宿主自动化片段的下课延迟 D（秒），范围 0-300，默认 120；插件实际延迟由 bell-options.json 控制。</summary>
+    public int ClassEndDelaySeconds { get; set; } = 120;
 
-    /// <summary>拖堂时每次顺延的秒数，默认 30。</summary>
-    public int PostponeStepSeconds { get; set; } = 30;
+    /// <summary>
+    /// 命名布局配置。锚点使用 TimeLayoutItem 的稳定 Id（class:&lt;guid&gt; / break:&lt;guid&gt;），
+    /// 不使用包含开始/结束时间的显示键。旧配置没有此字段时保持为空。
+    /// </summary>
+    public Dictionary<string, LayoutTarget> Targets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>拖堂最多顺延次数，默认 3。超过后放弃本次下课并记录日志。</summary>
-    public int MaxPostpones { get; set; } = 3;
+    /// <summary>按星期与时间段切换的布局规则；时间规则优先于稳定锚点。</summary>
+    public List<LayoutTimeRule> TimeRules { get; set; } = new();
 
     public static LayoutConfig Sanitize(LayoutConfig? raw)
     {
@@ -42,16 +45,105 @@ public sealed class LayoutConfig
         c.BreakScale = Clamp(c.BreakScale, 0.1, 3.0, 1.0);
         c.ClassOpacity = Clamp(c.ClassOpacity, 0.05, 1.0, 0.5);
         c.BreakOpacity = Clamp(c.BreakOpacity, 0.05, 1.0, 0.7);
-        c.ClassEndDelaySeconds = Clamp(c.ClassEndDelaySeconds, 0, 300, 60);
-        c.PostponeStepSeconds = Clamp(c.PostponeStepSeconds, 1, 120, 30);
-        c.MaxPostpones = Clamp(c.MaxPostpones, 0, 10, 3);
+        c.ClassEndDelaySeconds = Clamp(c.ClassEndDelaySeconds, 0, 300, 120);
+        c.Targets = SanitizeTargets(c.Targets);
+        c.TimeRules = SanitizeTimeRules(c.TimeRules, c.Targets);
         return c;
+    }
+
+    private static Dictionary<string, LayoutTarget> SanitizeTargets(Dictionary<string, LayoutTarget>? targets)
+    {
+        var clean = new Dictionary<string, LayoutTarget>(StringComparer.OrdinalIgnoreCase);
+        if (targets is null) return clean;
+
+        // 先排序，保证仅大小写不同的重复名称不会因反序列化顺序不同而选中不同配置。
+        foreach (var pair in targets.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = (pair.Key ?? "").Trim();
+            if (name.Length == 0 || LayoutPolicy.IsBuiltInTarget(name) || pair.Value is null) continue;
+            clean.TryAdd(name, LayoutTarget.Sanitize(pair.Value));
+        }
+        return clean;
+    }
+
+    private static List<LayoutTimeRule> SanitizeTimeRules(
+        List<LayoutTimeRule>? rules,
+        IReadOnlyDictionary<string, LayoutTarget> targets)
+    {
+        var clean = new List<LayoutTimeRule>();
+        if (rules is null) return clean;
+        foreach (var rule in rules.Take(32))
+        {
+            if (rule is null || rule.EndTime <= rule.StartTime) continue;
+            var target = LayoutPolicy.ResolveCommandTarget(rule.Target,
+                new LayoutConfig { Targets = new Dictionary<string, LayoutTarget>(targets, StringComparer.OrdinalIgnoreCase) });
+            if (!target.Ok) continue;
+            var days = (rule.DaysOfWeek ?? Array.Empty<DayOfWeek>())
+                .Where(day => day is >= DayOfWeek.Sunday and <= DayOfWeek.Saturday)
+                .Distinct()
+                .OrderBy(day => day)
+                .ToArray();
+            if (days.Length == 0) continue;
+            clean.Add(new LayoutTimeRule
+            {
+                Name = (rule.Name ?? "").Trim(),
+                Enabled = rule.Enabled,
+                Target = target.Target,
+                StartTime = rule.StartTime,
+                EndTime = rule.EndTime,
+                DaysOfWeek = days
+            });
+        }
+        return clean;
     }
 
     private static int Clamp(int value, int min, int max, int fallback)
         => value < min || value > max ? fallback : value;
 
     private static double Clamp(double value, double min, double max, double fallback)
+        => double.IsNaN(value) || value < min || value > max ? fallback : value;
+}
+
+/// <summary>指定星期与时间段内切换到目标布局；结束时间不包含在内。</summary>
+public sealed class LayoutTimeRule
+{
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public string Target { get; set; } = "class";
+    public TimeOnly StartTime { get; set; }
+    public TimeOnly EndTime { get; set; }
+    public IReadOnlyList<DayOfWeek> DaysOfWeek { get; set; } = Array.Empty<DayOfWeek>();
+}
+
+/// <summary>一套命名布局及其稳定时间轴锚点。</summary>
+public sealed class LayoutTarget
+{
+    public string ComponentConfig { get; set; } = "Default";
+    public double Scale { get; set; } = 1.0;
+    public double Opacity { get; set; } = 1.0;
+    public IReadOnlyList<string> Anchors { get; set; } = Array.Empty<string>();
+
+    internal static LayoutTarget Sanitize(LayoutTarget target)
+    {
+        var anchors = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rawAnchor in target.Anchors ?? Array.Empty<string>())
+        {
+            var anchor = (rawAnchor ?? "").Trim();
+            if (LayoutPolicy.IsStableAnchor(anchor)) anchors.Add(anchor);
+        }
+
+        return new LayoutTarget
+        {
+            ComponentConfig = string.IsNullOrWhiteSpace(target.ComponentConfig)
+                ? "Default"
+                : target.ComponentConfig.Trim(),
+            Scale = ClampNumber(target.Scale, 0.1, 3.0, 1.0),
+            Opacity = ClampNumber(target.Opacity, 0.05, 1.0, 1.0),
+            Anchors = anchors.ToArray()
+        };
+    }
+
+    private static double ClampNumber(double value, double min, double max, double fallback)
         => double.IsNaN(value) || value < min || value > max ? fallback : value;
 }
 
