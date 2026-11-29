@@ -213,8 +213,6 @@ public sealed partial class RemoteSyncModule
                     Content = new StringContent(body, Encoding.UTF8, "application/json")
                 };
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
-                if (cfg.DeviceName.Length > 0)
-                    req.Headers.TryAddWithoutValidation("X-ClassExland-Device", cfg.DeviceName);
                 if (!string.IsNullOrEmpty(cfg.HmacSecret))
                     req.Headers.TryAddWithoutValidation("X-ClassExland-Signature", ComputeHmac(body, cfg.HmacSecret));
                 var version = typeof(RemoteSyncModule).Assembly.GetName().Version?.ToString();

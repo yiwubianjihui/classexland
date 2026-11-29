@@ -614,11 +614,6 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
 
-        var device = (cfg.DeviceName ?? "").Trim();
-        // 设备名同时放进头里：少数反代/防火墙会吃掉 query，留着当退路。
-        if (device.Length > 0)
-            req.Headers.TryAddWithoutValidation("X-ClassExland-Device", device);
-
         var version = typeof(RemoteSyncModule).Assembly.GetName().Version?.ToString();
         if (!string.IsNullOrEmpty(version))
             req.Headers.TryAddWithoutValidation("X-ClassExland-Version", version);
