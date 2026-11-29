@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ClassIsland.Shared.Enums;
 
 namespace ClassExland.Features.Duty.Models;
 
@@ -246,6 +247,30 @@ public sealed class DutySettings : ObservableRecipient
             OnPropertyChanged();
         }
     }
+}
+
+/// <summary>值日功能的总开关策略，供设置页、组件和提醒统一使用。</summary>
+public static class DutyFeaturePolicy
+{
+    public static bool IsSettingsPageVisible(DutySettings settings) => settings.Enabled;
+
+    public static bool IsComponentVisible(
+        DutySettings duty,
+        DutyComponentSettings component,
+        TimeState state,
+        bool isManagementMode)
+    {
+        if (!duty.Enabled) return false;
+        if (isManagementMode) return true;
+        if (component.ShowOnlyOnBreak && state == TimeState.OnClass) return false;
+        if (state == TimeState.AfterSchool && !component.ShowOnAfterSchool) return false;
+        return true;
+    }
+
+    public static bool CanShowDutyReminder(DutySettings settings) => settings.Enabled;
+
+    public static bool CanShowClassEndReminder(DutySettings settings)
+        => settings.Enabled && settings.EnableClassEndReminder;
 }
 
 /// <summary>本地节假日区间，仅用于离线跳过判断。</summary>

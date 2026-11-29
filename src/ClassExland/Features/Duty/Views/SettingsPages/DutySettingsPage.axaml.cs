@@ -51,6 +51,14 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
         _migration = migration;
         InitializeComponent();
         DataContext = this;
+        IsVisible = DutyFeaturePolicy.IsSettingsPageVisible(Settings);
+        Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DutySettings.Enabled))
+            {
+                IsVisible = DutyFeaturePolicy.IsSettingsPageVisible(Settings);
+            }
+        };
 
         SelectedPlan = duty.Settings.Plans.FirstOrDefault();
         SelectedActivity = activity.Settings.Activities.FirstOrDefault();

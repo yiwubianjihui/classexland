@@ -30,7 +30,7 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
     /// <summary>显示值日卡片；新提醒会先关闭旧卡片。</summary>
     public void Show(DutyView view, string? message = null)
     {
-        if (_stopped)
+        if (_stopped || !_settings.Enabled)
         {
             return;
         }
@@ -74,7 +74,7 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
 
     private void ShowCore(DutyView view, string? message)
     {
-        if (_stopped)
+        if (_stopped || !_settings.Enabled)
         {
             return;
         }
