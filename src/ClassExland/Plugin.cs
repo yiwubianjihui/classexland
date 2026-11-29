@@ -4,6 +4,7 @@ using ClassExland.Contracts;
 using ClassExland.Features.Bell;
 using ClassExland.Features.Bridge;
 using ClassExland.Features.Duty;
+using ClassExland.Features.Duty.Services;
 using ClassExland.Features.Layout;
 using ClassExland.Features.Lucky;
 using ClassExland.Features.Remote;
@@ -28,8 +29,11 @@ public class Plugin : PluginBase
         guard.EnsureHealthy();
         services.AddSingleton(guard);
 
+        var dutySettings = DutyService.Load(paths);
+        services.AddSingleton(dutySettings);
+
         services.AddBell();
-        services.AddDuty();
+        services.AddDuty(dutySettings.Enabled);
         services.AddLayout();
         services.AddRemoteSync();
         services.AddLucky();

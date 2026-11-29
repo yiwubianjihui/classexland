@@ -5,7 +5,6 @@ using Avalonia.VisualTree;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Core.Attributes;
-using ClassIsland.Shared.Enums;
 using ClassExland.Contracts;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Services;
@@ -28,6 +27,7 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
     private readonly IComponentsService _componentsService;
 
     private bool _settingsHooked;
+    private bool _dutySettingsHooked;
 
     public DutyComponent(DutyService dutyService, IBellTimeline bell,
         ILessonsService lessonsService, IComponentsService componentsService)
@@ -68,6 +68,12 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
         if (_settingsHooked || Settings == null) return;
         Settings.PropertyChanged += (_, _) => RefreshOnUiThread();
         _settingsHooked = true;
+
+        if (!_dutySettingsHooked)
+        {
+            _dutyService.Settings.PropertyChanged += (_, _) => RefreshOnUiThread();
+            _dutySettingsHooked = true;
+        }
     }
 
     private void RefreshOnUiThread() => Dispatcher.UIThread.Post(Refresh);
@@ -95,11 +101,11 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
             ItemsText.Text = isEmpty ? EmptyPlaceholder : text;
             ItemsText.Opacity = isEmpty ? 0.5 : 0.85;
 
-            var visible = true;
-            var state = _lessonsService.CurrentState;
-            if (Settings.ShowOnlyOnBreak && state == TimeState.OnClass) visible = false;
-            if (state == TimeState.AfterSchool && !Settings.ShowOnAfterSchool) visible = false;
-            if (_componentsService.IsManagementMode) visible = true;
+            var visible = DutyFeaturePolicy.IsComponentVisible(
+                _dutyService.Settings,
+                Settings,
+                _lessonsService.CurrentState,
+                _componentsService.IsManagementMode);
 
             RootCard.IsVisible = visible;
         }

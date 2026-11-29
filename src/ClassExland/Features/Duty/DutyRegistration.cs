@@ -14,13 +14,12 @@ using Microsoft.Extensions.Hosting;
 namespace ClassExland.Features.Duty;
 
 /// <summary>
-/// 值日模块注册入口。Plugin.cs 通过 services.AddDuty() 调用。
+/// 值日模块注册入口。Plugin.cs 通过 services.AddDuty(dutySettings.Enabled) 调用。
 /// </summary>
 public static class DutyRegistration
 {
-    public static IServiceCollection AddDuty(this IServiceCollection services)
+    public static IServiceCollection AddDuty(this IServiceCollection services, bool registerSettingsPage = true)
     {
-        services.AddSingleton(sp => DutyService.Load(sp.GetRequiredService<IPluginPaths>()));
         services.AddSingleton(sp => ActivityService.Load(sp.GetRequiredService<IPluginPaths>()));
 
         services.AddSingleton<DutyService>();
@@ -34,7 +33,10 @@ public static class DutyRegistration
         services.AddSingleton<DutyPopupCoordinator>();
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DutyPopupCoordinator>());
 
-        services.AddSettingsPage<DutySettingsPage>();
+        if (registerSettingsPage)
+        {
+            services.AddSettingsPage<DutySettingsPage>();
+        }
         services.AddComponent<DutyComponent, DutyComponentSettings>();
         services.AddNotificationProvider<DutyReminderProvider>();
 

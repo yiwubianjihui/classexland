@@ -78,7 +78,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             {
                 case BellMomentKind.ClassEnd:
                     // 以 Bell 为唯一时间真相源：moment.At 已含 T_end + D_bell，直接触发，不再二次延迟。
-                    if (_duty.EnableClassEndReminder)
+                    if (DutyFeaturePolicy.CanShowClassEndReminder(_duty))
                     {
                         var key = DutyReminderKeys.Create(moment);
                         if (_firedDutyKeys.Add(key))
@@ -112,6 +112,9 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         try
         {
             CloseFinishedReminder();
+
+            if (!DutyFeaturePolicy.CanShowDutyReminder(_duty))
+                _popup.Close();
 
             var now = _time.GetCurrentLocalDateTime();
             CheckActivityReminders(now);
@@ -168,6 +171,12 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     {
         try
         {
+            if (!DutyFeaturePolicy.CanShowDutyReminder(_duty))
+            {
+                _popup.Close();
+                return;
+            }
+
             var now = at ?? new DateTimeOffset(_time.GetCurrentLocalDateTime());
             var current = _dutyService.CurrentAt(now);
             var items = current?.Items.Where(item => item.RemindEnabled).ToList()
