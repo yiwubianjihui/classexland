@@ -21,6 +21,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     private readonly ILogger<BellTimelineService> _logger;
 
     private IReadOnlyList<BellMoment> _moments = Array.Empty<BellMoment>();
+    private IReadOnlyList<TimelineSegment> _segments = Array.Empty<TimelineSegment>();
     private readonly HashSet<string> _fired = new();
     private DateTime _scheduleDate = DateTime.MinValue;
     private string? _scheduleSignature;
@@ -57,6 +58,10 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
 
     public DateTimeOffset? NextBellAt { get; private set; }
 
+    public IReadOnlyList<TimelineSegment> Segments => _segments;
+
+    public TimelineSegment? CurrentSegment { get; private set; }
+
     public event EventHandler<BellMoment>? MomentReached;
 
     public event EventHandler<VirtualTimeState>? VirtualStateChanged;
@@ -91,7 +96,6 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     public void InvalidateSchedule()
     {
         _scheduleSignature = null;
-        _initialized = false;
         lock (_stateLock) _forcedState = null;
     }
 
@@ -145,6 +149,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         {
             var now = ToOffset(_exactTime.GetCurrentLocalDateTime());
             EnsureSchedule(now);
+            UpdateCurrentSegment(now);
 
             if (!_settings.EnableBell)
             {
@@ -190,14 +195,18 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         if (layout == null)
         {
             _moments = Array.Empty<BellMoment>();
+            _segments = Array.Empty<TimelineSegment>();
+            CurrentSegment = null;
             _lastClassStart = TimeSpan.MinValue;
             return;
         }
 
         var slots = new List<BellSlot>();
+        var segments = new List<TimelineSegment>();
         var layoutId = plan!.TimeLayoutId;
-        foreach (var item in layout.Layouts)
+        for (var index = 0; index < layout.Layouts.Count; index++)
         {
+            var item = layout.Layouts[index];
             if (item.TimeType is not (0 or 1)) continue;
 
             var key = BellProfileWriter.MakeSlotKey(layoutId, item);
@@ -216,16 +225,28 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
                        ?? _settings.Slots.FirstOrDefault(s => s.Id == key)?.PrepMode
                        ?? _settings.DefaultPrepMode;
 
+            // TimeLayoutItem 没有 GUID；用档案 ID + 原始槽位序号，避免改作息时间后锚点失效。
+            var kind = item.TimeType == 0 ? BellSlotKind.Class : BellSlotKind.Break;
+            var stableId = $"{(kind == BellSlotKind.Class ? "class" : "break")}:{layoutId:D}|slot:{index}";
             slots.Add(new BellSlot(
                 key,
                 item.StartTime,
                 item.EndTime,
-                item.TimeType == 0 ? BellSlotKind.Class : BellSlotKind.Break,
+                kind,
                 prep,
                 null,
-                mode));
+                mode,
+                stableId));
+
+            segments.Add(new TimelineSegment(
+                kind == BellSlotKind.Class ? VirtualTimeState.OnClass : VirtualTimeState.Breaking,
+                stableId,
+                new DateTimeOffset(now.DateTime.Date.Add(item.StartTime), now.Offset),
+                new DateTimeOffset(now.DateTime.Date.Add(item.EndTime), now.Offset),
+                null));
         }
 
+        _segments = segments;
         _lastClassStart = slots.Where(s => s.Kind == BellSlotKind.Class)
             .Select(s => s.Start)
             .DefaultIfEmpty(TimeSpan.MinValue)
@@ -249,19 +270,28 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         // 课表本身的 Name/TimeLayoutId 都不变，只有这里的值会变。
         // 不纳入的话要重启宿主才会按新值响铃。
         var layouts = plan.TimeLayout?.Layouts;
+        var layoutSignature = layouts is null
+            ? ""
+            : string.Join(",", layouts.Select(i => $"{(int)i.TimeType}:{i.StartTime:c}:{i.EndTime:c}"));
         var preps = layouts is null
             ? ""
             : string.Join(",", layouts
                 .Where(i => i.TimeType is 0 or 1)
-                .Select(i => i.GetAttachedObject<BellSlotSettings>(BellConstants.SlotAttachedGuid) is { IsAttachSettingsEnabled: true } s
-                    ? $"{s.PrepSeconds}/{(s.PrepMode?.ToString() ?? "g")}"
-                    : "-"));
+                .Select(i =>
+                {
+                    var attached = i.GetAttachedObject<BellSlotSettings>(BellConstants.SlotAttachedGuid);
+                    return attached is null
+                        ? "none"
+                        : !attached.IsAttachSettingsEnabled
+                            ? "off"
+                            : $"{attached.PrepSeconds}/{(attached.PrepMode?.ToString() ?? "g")}";
+                }));
 
         // 全局默认模式与规则进签名：切 Fixed/ByBreak/Off 或改规则后，下一个 tick 立即重算。
         var globalMode = _settings.DefaultPrepMode;
         var ruleSig = string.Join(",", _settings.BreakPrepRules.Select(r => $"{r.BreakMinutes}:{r.PrepSeconds}"));
 
-        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{preps}|{globalMode}|{ruleSig}";
+        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}";
     }
 
     private void FireMakeup(DateTimeOffset now)
@@ -292,9 +322,9 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
             switch (moment.Kind)
             {
                 case BellMomentKind.PrepareBell:
+                    state = VirtualTimeState.PrepareOnClass;
+                    break;
                 case BellMomentKind.ClassOnNotice:
-                    // 预备铃或（无预备铃时的）正式上课都进入上课态。
-                    // 事件按时刻排序，同一节先 PrepareBell 后 ClassOnNotice，最终都是 OnClass，幂等。
                     state = VirtualTimeState.OnClass;
                     break;
                 case BellMomentKind.ClassEnd:
@@ -345,13 +375,13 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         switch (moment.Kind)
         {
             case BellMomentKind.PrepareBell:
-                newRealState = VirtualTimeState.OnClass;
+                newRealState = VirtualTimeState.PrepareOnClass;
                 _sound.PlayBell();
                 break;
             case BellMomentKind.ClassOnNotice:
                 // 无预备铃的节次没有 PrepareBell，靠正式上课事件把界面切到上课态，
                 // 同时触发 VirtualStateChanged → 布局模块取消上一节遗留的下课任务。
-                // 有预备铃的节次此时已是 OnClass，赋值幂等、不会重复广播。
+                // 有预备铃的节次此时是 PrepareOnClass，正式上课后转为 OnClass。
                 newRealState = VirtualTimeState.OnClass;
                 break;
             case BellMomentKind.ClassEnd:
@@ -380,6 +410,9 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var suffix = $"|{_lastClassStart:hh\\:mm\\:ss}";
         return _lastClassStart != TimeSpan.MinValue && slotKey.EndsWith(suffix, StringComparison.Ordinal);
     }
+
+    private void UpdateCurrentSegment(DateTimeOffset now) =>
+        CurrentSegment = _segments.FirstOrDefault(s => s.Start <= now && now < s.End);
 
     private void UpdateNext(DateTimeOffset now) =>
         NextBellAt = BellTimelineCalculator.NextAfter(_moments, now)?.At;

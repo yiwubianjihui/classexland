@@ -70,7 +70,6 @@
                                 <datagrid:DataGridTextColumn Header="时段" Binding="{Binding SlotLabel}" Width="90"/>
                                 <datagrid:DataGridTextColumn Header="星期" Binding="{Binding Weekday}" Width="60"/>
                                 <datagrid:DataGridTextColumn Header="颜色" Binding="{Binding Color}" Width="100"/>
-                                <datagrid:DataGridCheckBoxColumn Header="大扫除" Binding="{Binding IsSweep}" Width="70"/>
                                 <datagrid:DataGridCheckBoxColumn Header="提醒" Binding="{Binding RemindEnabled}" Width="60"/>
                             </datagrid:DataGrid.Columns>
                         </datagrid:DataGrid>
@@ -110,7 +109,7 @@
                         <TextBlock Text="提醒与显示" FontWeight="Bold"/>
                         <ToggleSwitch Content="启用下课值日提醒" IsChecked="{Binding Settings.EnableClassEndReminder}"/>
                         <TextBlock TextWrapping="Wrap" Opacity="0.75"
-                                   Text="下课延迟由 BellModule 统一控制（默认 60 秒，含防拖堂）；值日提醒在下课事件到达时立即弹出，此处不再单独设置。"/>
+                                   Text="下课延迟由 BellModule 统一控制（默认 120 秒）；值日在下课事件到达时弹出，不二次延迟。"/>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="遮罩时长（秒）" VerticalAlignment="Center"/>
                             <NumericUpDown Minimum="1" Maximum="60" Width="100" Value="{Binding Settings.MaskDurationSeconds}"/>

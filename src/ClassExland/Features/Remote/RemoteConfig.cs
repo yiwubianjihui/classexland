@@ -13,8 +13,14 @@ public sealed class RemoteConfig
     /// <summary>一键停用总开关。</summary>
     public bool Enabled { get; set; } = false;
 
-    /// <summary>服务器根地址，必须是 https。</summary>
+    /// <summary>服务器根地址，必须是 https；同时作为证书与 Host 的规范域名。</summary>
     public string ServerUrl { get; set; } = "";
+
+    /// <summary>当前优先连接的地址；可为 IP。留空时使用 ServerUrl，原域名仍保留。</summary>
+    public string ActiveServerUrl { get; set; } = "";
+
+    /// <summary>按顺序尝试的备用服务器根地址，同样必须是 https。</summary>
+    public List<string> BackupServerUrls { get; set; } = new();
 
     /// <summary>清单路径（相对 ServerUrl）。</summary>
     public string ManifestPath { get; set; } = "/config/manifest.json";
@@ -61,6 +67,21 @@ public sealed class RemoteConfig
     {
         var c = raw ?? new RemoteConfig();
         c.ServerUrl = (c.ServerUrl ?? "").Trim().TrimEnd('/');
+        c.ActiveServerUrl = (c.ActiveServerUrl ?? "").Trim().TrimEnd('/');
+        if (c.ActiveServerUrl.Equals(c.ServerUrl, StringComparison.OrdinalIgnoreCase)
+            || !Uri.TryCreate(c.ActiveServerUrl, UriKind.Absolute, out var activeUri)
+            || !activeUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            c.ActiveServerUrl = "";
+        c.BackupServerUrls = (c.BackupServerUrls ?? new List<string>())
+            .Select(url => (url ?? "").Trim().TrimEnd('/'))
+            .Where(url => url.Length > 0
+                          && !url.Equals(c.ServerUrl, StringComparison.OrdinalIgnoreCase)
+                          && !url.Equals(c.ActiveServerUrl, StringComparison.OrdinalIgnoreCase)
+                          && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                          && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
         c.ManifestPath = string.IsNullOrWhiteSpace(c.ManifestPath) ? "/config/manifest.json" : c.ManifestPath.Trim();
         if (!c.ManifestPath.StartsWith('/')) c.ManifestPath = "/" + c.ManifestPath;
         c.DeviceName = SanitizeDeviceName(c.DeviceName);
@@ -86,7 +107,8 @@ public sealed class RemoteConfig
     /// <summary>配置是否足以发起同步：启用 + https 地址 + 令牌齐全。</summary>
     public bool CanSync()
         => Enabled
-           && ServerUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+           && Uri.TryCreate(ServerUrl, UriKind.Absolute, out var uri)
+           && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
            && !string.IsNullOrWhiteSpace(BearerToken);
 
     /// <summary>设备名只留可打印字符，最长 40——和服务端 <c>cx_device_name()</c> 对齐。</summary>

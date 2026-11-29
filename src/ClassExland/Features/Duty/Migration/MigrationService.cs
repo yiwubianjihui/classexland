@@ -211,7 +211,6 @@ public sealed class MigrationService : IDutyMigrationService
                                 Project = item.Project ?? "项目",
                                 Persons = persons,
                                 Color = item.Color,
-                                IsSweep = (item.Project ?? "").Contains("扫"),
                                 Weekday = weekday,
                                 SlotLabel = label
                             });

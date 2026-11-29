@@ -179,7 +179,7 @@ DutyPlan
 
 - **设置页**：`DataGrid` 内联编辑（行内直接改项目/人名/颜色），支持增删行、撤销、实时校验、脏标记与自动保存；Tab 分为「值日表 / 时段与显示 / 特殊活动 / 导入导出 / 诊断」。
 - **主界面组件**：严格单行 —— `[时段徽标] 项目：张三、李四 · 项目：王五`，超长省略；空数据显示「暂无安排」占位而不是整块消失；编辑模式强制可见。
-- **下课展示**：订阅 BellModule 的 `ClassEnded` 事件 → 延迟 `D` 秒 → `NotificationRequest`（遮罩 5s / 正文 15s，显示完主动 `Cancel()`，先关上一条再弹新条；沿用 TrialHomework 已验证的写法）。大扫除类项目可选整屏样式（参考 DutyRoster）。
+- **下课展示**：订阅 BellModule 的 `ClassEnded` 事件 → 延迟 `D` 秒 → `NotificationRequest`（遮罩 5s / 正文 15s，显示完主动 `Cancel()`，先关上一条再弹新条；沿用 TrialHomework 已验证的写法）。值日弹窗参考 DutyRoster 的独立窗口与交互。
 - **TTS**：走宿主现有语音引擎（当前装了 MiniMax TTS + Edge TTS）；人名朗读开关默认关。
 
 ### 4.3 导入迁移（P0）

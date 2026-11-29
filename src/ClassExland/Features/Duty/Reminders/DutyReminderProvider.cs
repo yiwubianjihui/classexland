@@ -4,6 +4,7 @@ using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using ClassExland.Contracts;
 using ClassExland.Features.Duty.Models;
+using ClassExland.Features.Duty.Popups;
 using ClassExland.Features.Duty.Services;
 using Microsoft.Extensions.Logging;
 
@@ -24,12 +25,14 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     private readonly ActivitySettings _activity;
     private readonly DutyService _dutyService;
     private readonly ActivityService _activityService;
+    private readonly DutyPopupCoordinator _popup;
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessons;
     private readonly IExactTimeService _time;
     private readonly ILogger<DutyReminderProvider> _logger;
 
     private readonly HashSet<string> _firedActivityKeys = new();
+    private readonly HashSet<string> _firedDutyKeys = new();
 
     private NotificationRequest? _activeRequest;
     private DateTime _activeRequestCloseAt = DateTime.MinValue;
@@ -39,6 +42,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         ActivitySettings activity,
         DutyService dutyService,
         ActivityService activityService,
+        DutyPopupCoordinator popup,
         IBellTimeline bell,
         ILessonsService lessons,
         IExactTimeService time,
@@ -48,6 +52,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         _activity = activity;
         _dutyService = dutyService;
         _activityService = activityService;
+        _popup = popup;
         _bell = bell;
         _lessons = lessons;
         _time = time;
@@ -74,13 +79,21 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 case BellMomentKind.ClassEnd:
                     // 以 Bell 为唯一时间真相源：moment.At 已含 T_end + D_bell，直接触发，不再二次延迟。
                     if (_duty.EnableClassEndReminder)
-                        ShowDutyReminder();
+                    {
+                        var key = DutyReminderKeys.Create(moment);
+                        if (_firedDutyKeys.Add(key))
+                        {
+                            TrimFiredDutyKeys(moment.At.LocalDateTime);
+                            ShowDutyReminder(moment.At);
+                        }
+                    }
                     break;
 
                 case BellMomentKind.PrepareBell:
                 case BellMomentKind.ClassOnNotice:
                     // 期间又进入上课：关闭可能仍在显示的下课值日提醒。
                     CloseActive();
+                    _popup.Close();
                     break;
 
                 case BellMomentKind.ActivityAdvanceNotice:
@@ -101,7 +114,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             CloseFinishedReminder();
 
             var now = _time.GetCurrentLocalDateTime();
-            CheckActivityAdvance(now);
+            CheckActivityReminders(now);
         }
         catch (Exception ex)
         {
@@ -110,12 +123,12 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     }
 
     /// <summary>
-    /// 若 BellModule 未发出 ActivityAdvanceNotice，则在宿主主计时器上按活动配置做提前检查。
+    /// 若 BellModule 未发出 ActivityAdvanceNotice，则在宿主主计时器上按活动配置检查提醒。
+    /// 开启提前提醒时提前 N 分钟；关闭时仍在 reminderTimes 准点提醒。
     /// 不另起定时器；用“日期+活动+时点”去重，避免与事件触发重复弹窗。
     /// </summary>
-    private void CheckActivityAdvance(DateTime now)
+    private void CheckActivityReminders(DateTime now)
     {
-        if (!_activity.EnableAdvanceNotice) return;
         foreach (var activity in _activity.Activities.Where(a => a.Enabled))
         {
             if (activity.SchoolDaysOnly && now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
@@ -123,7 +136,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
 
             foreach (var reminderTime in activity.ReminderTimes)
             {
-                var fireAt = now.Date + reminderTime - TimeSpan.FromMinutes(_activity.AdvanceMinutes);
+                var fireAt = ActivitySettings.GetFireAt(now, reminderTime, _activity.EnableAdvanceNotice, _activity.AdvanceMinutes);
                 var elapsed = now - fireAt;
                 if (elapsed < TimeSpan.Zero || elapsed > TimeSpan.FromSeconds(90)) continue;
 
@@ -143,35 +156,46 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         _firedActivityKeys.RemoveWhere(k => !k.Contains(prefix, StringComparison.Ordinal));
     }
 
+    private void TrimFiredDutyKeys(DateTime now)
+    {
+        if (_firedDutyKeys.Count < 200) return;
+        var prefix = now.Date.ToString("yyyy-MM-dd");
+        _firedDutyKeys.RemoveWhere(k => !k.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
     /// <summary>显示下课后值日提醒（供设置页“测试提醒”直接调用）。</summary>
-    public void ShowDutyReminder()
+    public void ShowDutyReminder(DateTimeOffset? at = null)
     {
         try
         {
-            var dutyText = _dutyService.GetDutyText(_time.GetCurrentLocalDateTime());
+            var now = at ?? new DateTimeOffset(_time.GetCurrentLocalDateTime());
+            var current = _dutyService.CurrentAt(now);
+            var items = current?.Items.Where(item => item.RemindEnabled).ToList()
+                        ?? new List<DutyItemView>();
+            var view = current is null
+                ? new DutyView("值日", DateOnly.FromDateTime(now.LocalDateTime), items)
+                : new DutyView(current.SlotLabel, current.Date, items);
+            var dutyText = _dutyService.GetDutyText(now.LocalDateTime);
             if (string.IsNullOrWhiteSpace(dutyText)) dutyText = "暂无安排";
-
             var body = _duty.ReminderTemplate.Contains("{items}", StringComparison.Ordinal)
                 ? _duty.ReminderTemplate.Replace("{items}", dutyText)
                 : dutyText;
-            var hasSweep = _dutyService.CurrentAt(DateTimeOffset.Now)?.Items.Any(i => i.IsSweep) == true;
-
-            var request = new NotificationRequest
+            CloseActive();
+            _popup.Close();
+            _popup.Show(view, body);
+            if (_duty.EnableTtsSpeech)
             {
-                MaskContent = NotificationContent.CreateTwoIconsMask(
-                    _duty.ReminderTitle,
-                    rightIcon: "\uE70F",
-                    factory: c => c.Duration = TimeSpan.FromSeconds(_duty.MaskDurationSeconds)),
-                OverlayContent = NotificationContent.CreateSimpleTextContent(
-                    body + (hasSweep ? "\n（含大扫除，建议整屏展示）" : ""),
-                    c =>
+                ShowNotification(new NotificationRequest
+                {
+                    MaskContent = NotificationContent.Empty,
+                    OverlayContent = new NotificationContent("")
                     {
-                        c.Duration = TimeSpan.FromSeconds(_duty.OverlayDurationSeconds);
-                        c.IsSpeechEnabled = _duty.EnableTtsSpeech;
-                        if (_duty.EnableTtsSpeech) c.SpeechContent = dutyText;
-                    })
-            };
-            Show(request, TimeSpan.FromSeconds(_duty.OverlayDurationSeconds) + TimeSpan.FromSeconds(2));
+                        Duration = TimeSpan.Zero,
+                        IsSpeechEnabled = true,
+                        SpeechContent = dutyText
+                    }
+                });
+            }
         }
         catch (Exception ex)
         {
@@ -202,10 +226,13 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 body += "\n今日值日：" + (string.IsNullOrWhiteSpace(dutyText) ? "暂无安排" : dutyText);
             }
 
+            var title = _activity.EnableAdvanceNotice && _activity.AdvanceMinutes > 0
+                ? activity.Name + "（提前" + _activity.AdvanceMinutes + "分钟）"
+                : activity.Name;
             var request = new NotificationRequest
             {
                 MaskContent = NotificationContent.CreateTwoIconsMask(
-                    activity.Name + "（提前" + _activity.AdvanceMinutes + "分钟）",
+                    title,
                     rightIcon: "\uE823",
                     factory: c => c.Duration = TimeSpan.FromSeconds(_duty.MaskDurationSeconds)),
                 OverlayContent = NotificationContent.CreateSimpleTextContent(
@@ -228,6 +255,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     private void Show(NotificationRequest request, TimeSpan displayWindow)
     {
         CloseActive();
+        _popup.Close();
         _activeRequest = request;
         _activeRequestCloseAt = DateTime.Now + displayWindow;
         ShowNotification(request);
@@ -253,4 +281,10 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             _logger.LogWarning(ex, "关闭上一条提醒时出现异常。");
         }
     }
+}
+
+public static class DutyReminderKeys
+{
+    public static string Create(BellMoment moment)
+        => $"{moment.At.LocalDateTime:yyyy-MM-dd}|{moment.StableId ?? moment.TimeLayoutItemId}";
 }

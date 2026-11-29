@@ -15,7 +15,7 @@ public sealed class DutySettings : ObservableRecipient
     private bool _enabled = true;
 
     // 显示与提醒
-    private int _classEndDelaySeconds = 60;
+    private int _classEndDelaySeconds = 120;
     private int _maskDurationSeconds = 5;
     private int _overlayDurationSeconds = 15;
     private bool _enableClassEndReminder = true;

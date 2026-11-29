@@ -47,7 +47,8 @@ public static class RecommendedAutomation
         var c = LayoutConfig.Sanitize(config);
         return $"上课：{c.ClassComponentConfig} / Scale {c.ClassScale:0.##} / Opacity {c.ClassOpacity:0.##}；" +
                $"下课：{c.BreakComponentConfig} / Scale {c.BreakScale:0.##} / Opacity {c.BreakOpacity:0.##}；" +
-               $"下课延迟 {c.ClassEndDelaySeconds}s（拖堂顺延 {c.PostponeStepSeconds}s × {c.MaxPostpones}）。";
+               $"推荐宿主自动化下课延迟 {c.ClassEndDelaySeconds}s；插件在 ClassEnd 事件到达时立即应用下课布局。" +
+               $"已定义 {c.Targets.Count} 个命名目标；命名锚点由 LayoutModule 按稳定时间轴 Id 应用，不写入宿主自动化片段。";
     }
 
     private static object BuildWorkflow(

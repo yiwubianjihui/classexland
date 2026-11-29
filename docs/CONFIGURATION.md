@@ -90,11 +90,11 @@
 {
   "EnableBell": true,
   "DefaultPrepSeconds": 120,          // 默认提前量（秒）
-  "ClassEndDelaySeconds": 60,         // 下课延迟 D（秒），0–300
+  "ClassEndDelaySeconds": 120,        // 下课延迟 D（秒），0–300
   "PreNoticeLeadSeconds": 60,         // 预告提醒：预备铃前 N 秒（原"上课前 60 秒提醒"平移到此处）
   "PreNoticeOverflow": 0,             // 0=裁剪到课间中点 | 1=跳过预告 | 2=保持原时间
   "MakeupWindowSeconds": 1800,        // 启动补发窗口（秒）
-  "EnableHostStateOverride": true,    // Harmony 全局覆盖：预备铃时即进入 OnClass
+  "EnableHostStateOverride": true,    // Harmony 全局覆盖：预备铃时进入 PrepareOnClass，正式上课进入 OnClass
   "EnableBellSound": true,
   "BellSoundPath": "",                // 铃声文件路径；空表示不播放
   "BellVolume": 0.8,                  // 0.0–1.0
@@ -120,7 +120,7 @@
 | 时点 | 事件 | 行为 |
 |---|---|---|
 | `T − N − 60s` | 预告提醒 | 纯提醒，不改状态 |
-| `T − N` | 预备铃 | 响铃 + 遮罩；进入上课状态 |
+| `T − N` | 预备铃 | 响铃 + 遮罩；进入 `PrepareOnClass`，布局按上课处理，倒计时到正式上课 |
 | `T` | 正式上课 | 仅一行文字提醒，不再切换状态 |
 | `T_end + D` | 下课 | 触发值日展示；若期间又进入上课则取消 |
 
@@ -170,7 +170,6 @@
           "Project": "扫地",
           "Persons": "张三,李四",    // 分隔文本（非数组）
           "Color": null,
-          "IsSweep": false,          // 大扫除类可选整屏样式
           "RemindEnabled": true,     // 是否在提醒中显示该项目
           "SlotLabel": "早读",       // 必须与某个 TimeSlot 的 Label 一致
           "Weekday": -1              // -1=每天；0=周日 … 6=周六
@@ -178,9 +177,9 @@
       ]
     }
   ],
-  "classEndDelaySeconds": 60,        // 下课延迟 D（0–300）；期间进入上课自动取消本次下课
-  "maskDurationSeconds": 5,          // 遮罩显示时长
-  "overlayDurationSeconds": 15,      // 正文显示时长；到时主动 Cancel，先关上一条再弹新条
+  "classEndDelaySeconds": 120,       // 下课延迟 D（0–300）；期间进入上课自动取消本次下课
+  "maskDurationSeconds": 5,          // 特殊活动宿主遮罩时长
+  "overlayDurationSeconds": 15,      // 值日弹窗/活动正文显示时长；值日弹窗到时自动关闭
   "enableClassEndReminder": true,
   "enableTtsSpeech": false,          // TTS 人名朗读，默认关（走宿主已装语音引擎）
   "reminderTitle": "值日提醒",
@@ -196,6 +195,8 @@
 ```
 
 主界面组件严格单行（`[时段徽标] 项目：张三、李四 · 项目：王五`），超长省略，字体继承宿主 `MainWindowBodyFontSize`，编辑模式强制可见；空数据显示"暂无安排"占位而不是整块消失。所有数据仅保存在本地。
+
+下课后值日使用独立弹窗：物理下课 + `ClassEndDelaySeconds` 到达后只弹一次，热重载不会重放；弹窗显示人名优先、项目次要、提醒模板正文，支持自动关闭、点击窗外关闭、拖动移动。进入上课或出现特殊活动提醒时关闭旧值日弹窗。不再提供大扫除/整屏模式。
 
 ---
 
@@ -253,27 +254,44 @@
 
 ## 4. `layout.json` — 界面切换
 
-布局名可配置，默认沿用你现有的 `Default` / `offclass`。本插件**不直接覆写** `Automations/Default.json`；若 SDK 未提供触发注册扩展，可通过"生成推荐自动化片段"按钮把片段粘贴进现有动作集。
+布局名可配置，默认沿用你现有的 `Default` / `offclass`。本插件**不直接覆写** `Automations/Default.json`；若 SDK 未提供触发注册扩展，可通过“生成推荐自动化片段”按钮把片段粘贴进现有动作集。
+
+自动选择优先级：**手动目标 → 指定星期时间规则 → 当前稳定锚点 → 上课/下课兜底**。稳定锚点格式为 `class:<TimeLayoutId>|slot:<原始序号>` 或 `break:<TimeLayoutId>|slot:<原始序号>`。
 
 ```jsonc
 {
   "Enabled": true,
-  "ClassLayout": {                   // 预备铃起（PrepareOnClass / OnClass）应用
-    "Name": "Default",
-    "Scale": 0.8,
-    "Opacity": 0.5
+  "ClassComponentConfig": "Default",   // PrepareOnClass / OnClass
+  "ClassScale": 0.7,
+  "ClassOpacity": 0.5,
+  "BreakComponentConfig": "offclass",  // Breaking / AfterSchool
+  "BreakScale": 1.0,
+  "BreakOpacity": 0.7,
+  "ClassEndDelaySeconds": 120,        // 仅用于生成宿主自动化片段；插件实际下课延迟由 bell-options.json 控制
+  "Targets": {
+    "晚间食": {
+      "ComponentConfig": "Default",
+      "Scale": 0.7,
+      "Opacity": 0.5,
+      "Anchors": ["break:b44c5ca5-3232-4559-ba64-6adfda4dcd5e|slot:20"]
+    }
   },
-  "BreakLayout": {                   // 下课延迟后（Breaking / AfterSchool）应用
-    "Name": "offclass",
-    "Scale": 1.0,
-    "Opacity": 0.7
-  },
-  "EndDelaySeconds": 60,             // 下课延迟，与 bell.json 的 ClassEndDelaySeconds 保持一致（0–300）
-  "Overtime": { "RetryDelaySeconds": 30, "MaxRetries": 3 },
-  "GenerateAutomationSnippet": false,
-  "RecomputeOnStartup": true         // 首次启动/配置变更/临时课表强制重算，防止状态残留
+  "TimeRules": [
+    {
+      "Name": "晚间食",
+      "Enabled": true,
+      "Target": "晚间食",               // class / break / Targets 中的命名目标
+      "StartTime": "17:05:00",
+      "EndTime": "17:45:00",           // 不包含结束时间
+      "DaysOfWeek": [1, 2, 3, 4, 5]    // 0=周日，1=周一…6=周六
+    }
+  ]
 }
 ```
+
+时间规则由宿主每秒 tick 检查，到开始时间切换，到结束时间恢复当前课表锚点或上课/下课兜底；最多保留 32 条。多条规则同时命中时按 `StartTime`、`Name` 排序取第一条。设置页“界面切换”中可直接编辑时间规则 JSON 并保存热重载。
+
+> 插件实际下课延迟由 `bell-options.json` 的 `ClassEndDelaySeconds` 统一计算，`ClassEnd` 事件本身已在物理下课后 D 秒触发；`LayoutModule` 收到后立即按当前时间规则、稳定锚点或状态兜底应用下课布局，不读取宿主 `CurrentState`、不做周期对账，也不二次延迟。值日弹窗使用同一个 `ClassEnd` 事件。`layout.json` 的同名字段仅用于可选宿主自动化片段。
 
 ---
 
@@ -284,7 +302,9 @@
 ```jsonc
 {
   "Enabled": false,
-  "ServerUrl": "",                   // 必须 https:// 开头；空表示未配置
+  "ServerUrl": "",                   // 规范域名，必须 https；用于证书与 Host，换服务器时保留
+  "ActiveServerUrl": "",              // 当前优先连接地址，可填 IP；留空则使用 ServerUrl
+  "BackupServerUrls": [],             // 其他备用地址，按顺序尝试；同样只允许 https://
   "ManifestPath": "/remote/manifest.php",
   "UploadPath": "/remote/upload.php",// 留空时按清单路径推导（manifest.php → upload.php）
   "DeviceName": "初一2班",            // 同一服务器按名字区分设备；留空时仅单设备可用
@@ -302,8 +322,11 @@
 ```
 
 字段名大小写按实际 JSON 原样写；`remote.json` 由插件自己的 `RemoteConfigStore` 读写，
-不受值日表那套混合大小写规则影响。上次应用的版本、服务端 head 与本地文件指纹记在
-`remote-state.json`（自动生成，别手改）。
+不受值日表那套混合大小写规则影响。连接顺序为 `ActiveServerUrl` → `ServerUrl` → `BackupServerUrls`；
+`ActiveServerUrl` 可填 IP，证书仍按 `ServerUrl` 的规范域名校验，IP 请求携带该域名 Host。
+`BackupServerUrls` 最多保留 8 个合法 HTTPS 地址；只读请求在解析/连接失败或超时后依次尝试，HTTP 错误码不切换。
+POST 上传只使用当前首选地址，不自动切换，避免主站已接收但响应丢失时重复提交。
+上次应用的版本、服务端 head 与本地文件指纹记在 `remote-state.json`（自动生成，别手改）。
 
 ---
 

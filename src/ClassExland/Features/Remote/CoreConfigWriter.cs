@@ -8,6 +8,8 @@ public sealed class CoreApplyOutcome
     public bool Ok { get; set; }
     /// <summary>Settings.json 经宿主服务热生效（不产生 ApplyFileResult），据此决定是否通知重载。</summary>
     public bool HotApplied { get; set; }
+    /// <summary>ComponentLayouts 有成功写入，宿主刷新组件后必须重应用当前布局。</summary>
+    public bool ComponentLayoutsWritten { get; set; }
     public List<ApplyFileResult> Results { get; } = new();
     public List<string> RolledBackFiles { get; } = new();
     public string Message { get; set; } = "";
@@ -152,6 +154,7 @@ public sealed class CoreConfigWriter
                     pair.Value.Json.GetRawText(),
                     pair.Value.BaseHash,
                     $"ComponentLayouts/{fileName}");
+                if (outcome.Results.Last().Ok) outcome.ComponentLayoutsWritten = true;
             }
 
             var failed = outcome.Results.FirstOrDefault(r => !r.Ok && !r.ConflictKeptLocal);

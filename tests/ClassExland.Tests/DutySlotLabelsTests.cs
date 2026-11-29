@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClassExland.Features.Duty;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Remote;
@@ -88,6 +89,16 @@ public class DutySlotLabelsTests
 
         Assert.Equal("下午", plan.TimeSlots[0].Label);
         Assert.Equal("下午2", plan.TimeSlots[1].Label);
+    }
+
+    [Fact]
+    public void LegacySweepFieldIsIgnoredAndNotWritten()
+    {
+        var item = JsonSerializer.Deserialize<DutyItem>("{\"Project\":\"扫地\",\"IsSweep\":true}");
+
+        Assert.NotNull(item);
+        Assert.Equal("扫地", item.Project);
+        Assert.DoesNotContain("IsSweep", JsonSerializer.Serialize(item));
     }
 
     [Theory]

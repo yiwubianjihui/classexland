@@ -19,13 +19,14 @@ public sealed record BellSlot(
     BellSlotKind Kind,
     int PrepSeconds,
     string? Subject,
-    BellPrepMode? Mode = null);
+    BellPrepMode? Mode = null,
+    string? StableId = null);
 
 /// <summary>时间轴计算选项（纯逻辑，可单测）。</summary>
 public sealed record BellTimelineOptions
 {
     public int PrepSecondsDefault { get; init; } = 120;
-    public int ClassEndDelaySeconds { get; init; } = 60;
+    public int ClassEndDelaySeconds { get; init; } = 120;
     public int PreNoticeLeadSeconds { get; init; } = 60;
     public PreNoticeOverflowPolicy PreNoticeOverflow { get; init; } = PreNoticeOverflowPolicy.ClipToMidpoint;
     public int MakeupWindowSeconds { get; init; } = 1800;
@@ -99,9 +100,15 @@ public static class BellTimelineCalculator
             {
                 // 无预备铃的节次：仍然生成"正式上课"事件——界面必须照常切到上课状态。
                 result.Add(new BellMoment(At(day, slot.Start), BellMomentKind.ClassOnNotice,
-                    slot.Id, slot.Subject, 0));
+                    slot.Id, slot.Subject, 0)
+                {
+                    StableId = slot.StableId
+                });
                 result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
-                    slot.Id, slot.Subject, 0));
+                    slot.Id, slot.Subject, 0)
+                {
+                    StableId = slot.StableId
+                });
                 continue;
             }
 
@@ -129,17 +136,29 @@ public static class BellTimelineCalculator
                 if (addNotice)
                 {
                     result.Add(new BellMoment(At(day, noticeAt), BellMomentKind.PreClassNotice,
-                        slot.Id, slot.Subject, prep));
+                        slot.Id, slot.Subject, prep)
+                    {
+                        StableId = slot.StableId
+                    });
                 }
 
                 result.Add(new BellMoment(At(day, slot.Start - prepSpan), BellMomentKind.PrepareBell,
-                    slot.Id, slot.Subject, prep));
+                    slot.Id, slot.Subject, prep)
+                {
+                    StableId = slot.StableId
+                });
             }
 
             result.Add(new BellMoment(At(day, slot.Start), BellMomentKind.ClassOnNotice,
-                slot.Id, slot.Subject, prep));
+                slot.Id, slot.Subject, prep)
+            {
+                StableId = slot.StableId
+            });
             result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
-                slot.Id, slot.Subject, prep));
+                slot.Id, slot.Subject, prep)
+            {
+                StableId = slot.StableId
+            });
         }
 
         result.Sort(static (a, b) =>

@@ -17,9 +17,10 @@
 
 ## 安全约定（必须遵守）
 
-- **地址不写进代码**：服务器地址只写在外部配置 `remote.json` 的 `ServerUrl`（或环境变量），插件二进制中不含任何服务器地址。
+- **地址不写进代码**：服务器地址只写在外部配置 `remote.json` 的 `ServerUrl` / `ActiveServerUrl` / `BackupServerUrls`（或环境变量），插件二进制中不含任何服务器地址。
 - **用户自托管**：插件不提供也不依赖任何官方/第三方服务器；你需要自己搭建并维护服务端。
-- **仅 HTTPS**：`ServerUrl` 必须以 `https://` 开头，证书校验默认开启；不允许通过配置关闭校验（本地开发需显式、单独的开关）。
+- **仅 HTTPS**：主地址与备用地址都必须以 `https://` 开头，证书校验默认开启；不允许通过配置关闭校验（本地开发需显式、单独的开关）。
+- **当前地址与故障转移**：连接顺序为 `ActiveServerUrl` → `ServerUrl` → `BackupServerUrls`。只读请求在 DNS/连接失败或超时后尝试下一地址；HTTP 状态码（如 401/404/500）不会切换。POST 上传只使用当前首选地址，不自动切换，避免已接收但响应丢失时重复提交。
 - **令牌 + HMAC 双因子**：每个请求携带 `Authorization: Bearer <token>`；配了签名密钥时，服务端返回
   `X-ClassExland-Signature: hex(hmac_sha256(密钥, 响应原文))`，客户端对**原始字节**验签。
   令牌与密钥只存服务器与本机 `remote.json`，**不硬编码、不进仓库**。
@@ -28,6 +29,13 @@
 - **可停用**：`remote.json` 的 `Enabled: false` 或 `cex remote disable`；关闭后不再发起任何网络请求。
 
 同步范围（在 `remote.json` 的 `Scope` 中逐项开关）：插件配置（默认开）、ClassIsland 档案（默认关，高风险）、ClassIsland 全局设置（默认关，高风险）。
+
+### 域名失效时使用 IP 作为当前地址
+
+保留 `ServerUrl=https://classisland.yibianhui.cn` 作为规范域名，设置 `ActiveServerUrl=https://47.238.193.61`。
+直连 IP 时，如果服务器证书只覆盖主域名（例如 `*.yibianhui.cn`），客户端仍要求证书链有效，并额外验证证书覆盖 `ServerUrl` 的主机名；
+只有“请求主机是 IP、且仅主机名不匹配”这一项可被“证书覆盖规范域名”所解释，链错误、过期、不受信任仍会拒绝连接。
+IP 请求会带上规范域名的 `Host` 头，避免服务器按 IP 虚拟主机路由到错误站点。以后服务器迁移时，只需修改 `ActiveServerUrl`，原域名配置仍保留。
 
 ## 服务端部署约定
 

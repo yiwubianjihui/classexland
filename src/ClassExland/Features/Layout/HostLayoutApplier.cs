@@ -38,16 +38,22 @@ public sealed class HostLayoutApplier : ILayoutApplier
     }
 
     public Task<LayoutApplyResult> ApplyAsync(LayoutTargetKind target, LayoutConfig config, CancellationToken ct = default)
+        => ApplyAsync(new LayoutApplyRequest(
+            target == LayoutTargetKind.Class ? "class" : "break",
+            target == LayoutTargetKind.Class ? config.ClassComponentConfig : config.BreakComponentConfig,
+            target == LayoutTargetKind.Class ? config.ClassScale : config.BreakScale,
+            target == LayoutTargetKind.Class ? config.ClassOpacity : config.BreakOpacity), ct);
+
+    public Task<LayoutApplyResult> ApplyAsync(LayoutApplyRequest request, CancellationToken ct = default)
     {
+        var target = request.Key;
         try
         {
             ct.ThrowIfCancellationRequested();
 
-            var componentConfig = target == LayoutTargetKind.Class
-                ? config.ClassComponentConfig
-                : config.BreakComponentConfig;
-            var scale = target == LayoutTargetKind.Class ? config.ClassScale : config.BreakScale;
-            var opacity = target == LayoutTargetKind.Class ? config.ClassOpacity : config.BreakOpacity;
+            var componentConfig = request.ComponentConfig;
+            var scale = request.Scale;
+            var opacity = request.Opacity;
 
             var service = ResolveSettingsService();
             if (service is null)

@@ -129,14 +129,12 @@ public static class DutyRosterTextParser
                 var persons = piece[(colon + 1)..].Trim();
                 if (project.Length == 0) continue;
 
-                var isSweep = project.Contains("扫地") || project.Contains("拖地") || project.Contains("大扫除");
                 foreach (var day in currentWeekdays.Count > 0 ? currentWeekdays : Enumerable.Range(0, 7).ToList())
                 {
                     currentPlan.Items.Add(new DutyItem
                     {
                         Project = project,
                         Persons = persons,
-                        IsSweep = isSweep,
                         Weekday = day,
                         SlotLabel = slotLabel
                     });

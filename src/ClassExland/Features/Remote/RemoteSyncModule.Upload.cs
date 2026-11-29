@@ -168,9 +168,6 @@ public sealed partial class RemoteSyncModule
         }
 
         var hashes = RemoteLocalSnapshot.HashAll(_paths);
-        var url = cfg.ServerUrl.TrimEnd('/') + ResolveUploadPath(cfg);
-        if (cfg.DeviceName.Length > 0)
-            url += (url.Contains('?') ? "&" : "?") + "device=" + Uri.EscapeDataString(cfg.DeviceName);
 
         try
         {
@@ -207,21 +204,25 @@ public sealed partial class RemoteSyncModule
                 core = core
             });
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds) };
-            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            using var http = new RemoteHttpClient(cfg);
+            using var resp = await http.SendAsync(serverUrl =>
             {
-                Content = new StringContent(body, Encoding.UTF8, "application/json")
-            };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
-            if (cfg.DeviceName.Length > 0)
-                req.Headers.TryAddWithoutValidation("X-ClassExland-Device", cfg.DeviceName);
-            if (!string.IsNullOrEmpty(cfg.HmacSecret))
-                req.Headers.TryAddWithoutValidation("X-ClassExland-Signature", ComputeHmac(body, cfg.HmacSecret));
-            var version = typeof(RemoteSyncModule).Assembly.GetName().Version?.ToString();
-            if (!string.IsNullOrEmpty(version))
-                req.Headers.TryAddWithoutValidation("X-ClassExland-Version", version);
-
-            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+                var url = RemoteEndpoints.BuildUploadUrl(cfg, serverUrl);
+                var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
+                if (cfg.DeviceName.Length > 0)
+                    req.Headers.TryAddWithoutValidation("X-ClassExland-Device", cfg.DeviceName);
+                if (!string.IsNullOrEmpty(cfg.HmacSecret))
+                    req.Headers.TryAddWithoutValidation("X-ClassExland-Signature", ComputeHmac(body, cfg.HmacSecret));
+                var version = typeof(RemoteSyncModule).Assembly.GetName().Version?.ToString();
+                if (!string.IsNullOrEmpty(version))
+                    req.Headers.TryAddWithoutValidation("X-ClassExland-Version", version);
+                return req;
+            }, ct, allowFailover: false).ConfigureAwait(false);
+            var url = resp.RequestMessage?.RequestUri?.ToString() ?? "";
             var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             if ((int)resp.StatusCode == 409)
@@ -306,19 +307,13 @@ public sealed partial class RemoteSyncModule
 
     private async Task PollCommandsOnceAsync(RemoteConfig cfg, CancellationToken ct)
     {
-        var path = cfg.ManifestPath.EndsWith("manifest.php", StringComparison.OrdinalIgnoreCase)
-            ? cfg.ManifestPath[..^"manifest.php".Length] + "command.php"
-            : "/remote/command.php";
-        var url = cfg.ServerUrl.TrimEnd('/') + path;
-        if (cfg.DeviceName.Length > 0)
-            url += (url.Contains('?') ? "&" : "?") + "device=" + Uri.EscapeDataString(cfg.DeviceName);
-
         string raw;
         string? headerSignature = null;
-        using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds) })
+        using (var http = new RemoteHttpClient(cfg))
         {
-            using var req = BuildRequest(cfg, url);
-            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await http.SendAsync(
+                serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildCommandUrl(cfg, serverUrl)),
+                ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 // 多设备没填名字、令牌过期等只记日志，别把配置同步的状态污染成失败。
@@ -392,18 +387,6 @@ public sealed partial class RemoteSyncModule
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
             }
         }
-    }
-
-    private static string ResolveUploadPath(RemoteConfig cfg)
-    {
-        var path = cfg.UploadPath;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            path = cfg.ManifestPath.EndsWith("manifest.php", StringComparison.OrdinalIgnoreCase)
-                ? cfg.ManifestPath[..^"manifest.php".Length] + "upload.php"
-                : "/remote/upload.php";
-        }
-        return path.StartsWith('/') ? path : "/" + path;
     }
 
     private static string Truncate(string text, int max)
