@@ -10,10 +10,12 @@ using ClassExland.Features.Bridge;
 using ClassExland.Features.Update;
 using ClassExland.Infra;
 using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
 
 namespace ClassExland.Features.Remote;
 
 /// <summary>轻量远程设置页：脱敏状态、同步/上传、版本管理及 remote.json 文件入口。</summary>
+[SettingsPageInfo("yibianhui.classexland.remote", "远程同步", "\uE823", "\uE823")]
 public partial class RemoteSettingsPage : SettingsPageBase
 {
     private readonly IRemoteSyncService _sync;

@@ -13,7 +13,6 @@ using ClassExland.Features.Lucky;
 using ClassExland.Features.Remote;
 using ClassExland.Features.Update;
 using ClassExland.Infra;
-using ClassExland.Views.SettingsPages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -53,8 +52,12 @@ public class Plugin : PluginBase
         services.AddTransient<LuckySettingsPage>();
         services.AddTransient<RemoteSettingsPage>();
 
-        // SDK 2.x 不支持插件自定义设置分组；仅注册一个 Class-Exland 入口，
-        // 其余模块页面作为标签内容复用，不单独出现在导航栏。
-        services.AddSettingsPage<ClassExlandSettingsPage>();
+        // 每个模块各自一个设置入口：导航栏里是可折叠的多个条目，
+        // 不再用一个页面塞 TabControl（那样会嵌套滚动、标题重复，也不好找）。
+        services.AddSettingsPage<BellSettingsPage>();
+        services.AddSettingsPage<DutySettingsPage>();
+        services.AddSettingsPage<LayoutSettingsPage>();
+        services.AddSettingsPage<LuckySettingsPage>();
+        services.AddSettingsPage<RemoteSettingsPage>();
     }
 }

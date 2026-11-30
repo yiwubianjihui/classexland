@@ -5,12 +5,14 @@ using Avalonia.Interactivity;
 using ClassExland.Contracts;
 using ClassExland.Infra;
 using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
 using ClassIsland.Shared;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Lucky;
 
 /// <summary>LuckyPicker 全部实际配置项与测试广播。仅作为统一 Class-Exland 设置页的标签内容。</summary>
+[SettingsPageInfo("yibianhui.classexland.lucky", "幸运摇人", "\uE823", "\uE823")]
 public partial class LuckySettingsPage : SettingsPageBase
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };

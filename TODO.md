@@ -112,6 +112,8 @@
 | 59 | 全部通知去掉全屏蓝色遮罩 | ✅ | team-lead | Bell / Duty 活动提醒 / Lucky 广播统一 Empty mask |
 | 60 | 桌面「换课 · 上课提示」快捷方式进部署脚本 | ✅ | team-lead | `ensure-shortcut.ps1` + `deploy.template.bat` 5.5 步 |
 | 61 | 删除两班「（旧）」死布局、清 10:15 课间名、活动提前 10 分钟 | ✅ | team-lead | 19/20 源包 + `_config-backups/20261201-flow` |
+| 62 | 设置菜单改回多个独立入口 | ✅ | team-lead | `Plugin.cs` 注册 5 页，删除聚合页 |
+| 63 | 两班上课提示按备份区分 | ✅ | team-lead | `tools/apply_tips_backup.py`、`tools/tips_workbench/` |
 
 ### 安全默认值
 
