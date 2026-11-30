@@ -1,14 +1,17 @@
 using ClassIsland.Core.Abstractions;
 using ClassIsland.Core.Attributes;
+using ClassIsland.Core.Extensions.Registry;
 using ClassExland.Contracts;
 using ClassExland.Features.Bell;
 using ClassExland.Features.Bridge;
 using ClassExland.Features.Duty;
 using ClassExland.Features.Duty.Services;
+using ClassExland.Features.Duty.Views.SettingsPages;
 using ClassExland.Features.Layout;
 using ClassExland.Features.Lucky;
 using ClassExland.Features.Remote;
 using ClassExland.Infra;
+using ClassExland.Views.SettingsPages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -33,10 +36,20 @@ public class Plugin : PluginBase
         services.AddSingleton(dutySettings);
 
         services.AddBell();
-        services.AddDuty(dutySettings.Enabled);
+        services.AddDuty();
         services.AddLayout();
         services.AddRemoteSync();
         services.AddLucky();
         services.AddCommandBridge();
+
+        services.AddTransient<BellSettingsPage>();
+        services.AddTransient<DutySettingsPage>();
+        services.AddTransient<LayoutSettingsPage>();
+        services.AddTransient<LuckySettingsPage>();
+        services.AddTransient<RemoteSettingsPage>();
+
+        // SDK 2.x 不支持插件自定义设置分组；仅注册一个 Class-Exland 入口，
+        // 其余模块页面作为标签内容复用，不单独出现在导航栏。
+        services.AddSettingsPage<ClassExlandSettingsPage>();
     }
 }

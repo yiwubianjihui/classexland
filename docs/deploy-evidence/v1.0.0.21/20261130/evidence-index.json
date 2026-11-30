@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "version": "1.0.0.21",
+  "evidence_date": "20261130",
+  "target_branches": [
+    "main",
+    "release/1.0.0.21"
+  ],
+  "integration_status": "Evidence written on the current branch only; no merge, commit, push, tag, release or deployment performed by this tool.",
+  "generated_at": "2026-11-30T13:36:35+08:00",
+  "source_root": "D:\\工作区\\CI-deploy-log",
+  "output_root": "D:\\工作区\\projects\\class-exland\\docs\\deploy-evidence\\v1.0.0.21\\20261130",
+  "tool": {
+    "path": "tools/sanitize_deploy_evidence.py",
+    "sha256": "7361a8b40231c653b3309b0075e15dafb786c4e4fff187cb9c9661cbd2f9c7af",
+    "default_mode": "dry-run",
+    "apply_flag": "--apply"
+  },
+  "reproduce_commands": [
+    "python tools/sanitize_deploy_evidence.py",
+    "python tools/sanitize_deploy_evidence.py --apply"
+  ],
+  "sanitization_rules": [
+    {
+      "id": "encoding_normalization",
+      "description": "Decode BOM/UTF-8/GB18030 text and write UTF-8 without BOM; normalize CRLF to LF, strip trailing whitespace and EOF blank lines."
+    },
+    {
+      "id": "structured_payload_redaction",
+      "description": "Replace JSON-like objects/arrays of at least 40 characters in logs with a SHA256-labelled marker; raw tips payloads are not retained."
+    },
+    {
+      "id": "bearer_redaction",
+      "description": "Replace Bearer/Basic authorization values with labelled markers."
+    },
+    {
+      "id": "credential_redaction",
+      "description": "Replace literal password/secret/API-key/private-key/credential assignments, URL userinfo and credential command literals."
+    },
+    {
+      "id": "token_hmac_redaction",
+      "description": "Replace literal token/HMAC/signing-key assignments, CLI values and known token formats; variable references and placeholders are not treated as secrets."
+    },
+    {
+      "id": "student_name_redaction",
+      "description": "Replace personal-name JSON fields, labelled names and common surname+role forms; unresolved name patterns exclude the candidate."
+    },
+    {
+      "id": "user_profile_redaction",
+      "description": "Replace Windows user-profile path components."
+    },
+    {
+      "id": "script_secret_gate",
+      "description": "Exclude a script snapshot if its source contains a suspected literal credential/token/HMAC/Bearer value, even if redaction would be possible."
+    },
+    {
+      "id": "output_residual_gate",
+      "description": "Exclude any candidate whose sanitized output still matches a credential/token/HMAC/Bearer or student-name pattern."
+    },
+    {
+      "id": "backup_exclusion",
+      "description": "Never copy Credentials/Policy/remote/bridge backups, YBH merge backups, tips-backup JSON/stamps, binaries or unallowlisted files; retain metadata and SHA256 only."
+    }
+  ],
+  "candidate_allowlist": [
+    "deploy-19.log",
+    "deploy-20.log",
+    "robocopy-19.log",
+    "robocopy-20.log",
+    "tips-merge-19.log",
+    "tips-merge-20.log",
+    "19.bat",
+    "20.bat",
+    "deploy-process-helper.ps1",
+    "merge-class-tips.ps1"
+  ],
+  "explicit_exclusions": {
+    "patterns": [
+      "Credentials.json.bak",
+      "Policy.json.bak",
+      "remote.json",
+      "bridge.json",
+      "YBH-* / *.merge-bak",
+      "tips-backup-* / *.tips.json"
+    ],
+    "present": [],
+    "not_present": [
+      "Credentials.json.bak",
+      "Policy.json.bak",
+      "remote.json",
+      "bridge.json"
+    ],
+    "policy": "Metadata and SHA256 only; raw content is not decoded, copied or scanned for admission."
+  },
+  "artifacts": [
+    {
+      "path": "logs/deploy-19.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "deploy-19.log",
+      "source_modified_at": "2026-11-30T09:36:16+08:00",
+      "source_bytes": 17414,
+      "source_sha256": "3de6fd9d20dd5e97ec7becc0b26e5e719d6c23ca1f203b2219db988cb55283b5",
+      "source_encoding": "gb18030",
+      "log_time_range": {
+        "first": "2026-11-29T23:18:42",
+        "last": "2026-11-30T09:36:15",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "f3951af54a8f7c478d8594e1042eea8a6450373e760aea514d18fd0b693702e8",
+      "bytes": 19306,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction",
+        "user_profile_redaction"
+      ],
+      "redactions": {
+        "user_profile": 2
+      },
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "logs/deploy-20.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "deploy-20.log",
+      "source_modified_at": "2026-11-30T08:37:40+08:00",
+      "source_bytes": 5556,
+      "source_sha256": "56b23860ff181857d83308d858ee7a52340d90c12d47a88d8bab3cc35d0a5973",
+      "source_encoding": "gb18030",
+      "log_time_range": {
+        "first": "2026-11-30T00:03:06",
+        "last": "2026-11-30T08:37:38",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "02d7f541e461237e11d2b9ec533fae176395929c5e5b822a9980ce66f35bc550",
+      "bytes": 6145,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction",
+        "user_profile_redaction"
+      ],
+      "redactions": {
+        "user_profile": 2
+      },
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "logs/robocopy-19.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "robocopy-19.log",
+      "source_modified_at": "2026-11-30T09:36:06+08:00",
+      "source_bytes": 5318,
+      "source_sha256": "4dabbac8a64aad8e293f91eabcd7baa85a2203b99b943d7d384de24d8a9c73b5",
+      "source_encoding": "gb18030",
+      "log_time_range": {
+        "first": "2026-11-30T09:36:02",
+        "last": "2026-11-30T09:36:05",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "95466f605e62164cda5ecf46d64b47eafb71250632080b39fc7665575c0ccc58",
+      "bytes": 5448,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "logs/robocopy-20.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "robocopy-20.log",
+      "source_modified_at": "2026-11-30T08:37:32+08:00",
+      "source_bytes": 5109,
+      "source_sha256": "c37147ec4a75be2327a4aa8848ecee1da163a62bea9a851a47d0476e7e374897",
+      "source_encoding": "gb18030",
+      "log_time_range": {
+        "first": "2026-11-30T08:37:31",
+        "last": "2026-11-30T08:37:31",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "fc8c71e029b70ed43f1be68b25ef232e92ff43c96633d3bc52829ae78b48e195",
+      "bytes": 5231,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "logs/tips-merge-19.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "tips-merge-19.log",
+      "source_modified_at": "2026-11-30T09:36:08+08:00",
+      "source_bytes": 7757,
+      "source_sha256": "e652cc8cbf089d1a4c48f0ff7d010fcb7b54ddccdb398dd545420507b0427907",
+      "source_encoding": "utf-8",
+      "log_time_range": {
+        "first": "2026-11-29T23:57:50",
+        "last": "2026-11-30T09:36:06",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "a58887734f7174580a9392d455b6649ee9928183172a59426f2d00f6ba7ce8d7",
+      "bytes": 7691,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "logs/tips-merge-20.sanitized.log",
+      "kind": "sanitized_log",
+      "source_file": "tips-merge-20.log",
+      "source_modified_at": "2026-11-30T08:37:34+08:00",
+      "source_bytes": 2830,
+      "source_sha256": "ca6bc4ba6de8c74a1ecd220feb9c7c4e9a99bc9cec33c3bb27c6d8463413ebf8",
+      "source_encoding": "utf-8",
+      "log_time_range": {
+        "first": "2026-11-30T08:37:30",
+        "last": "2026-11-30T08:37:32",
+        "basis": "log datetime text"
+      },
+      "version": "1.0.0.21",
+      "sha256": "2bab9e044a6a21b91936bedc5e44814049671a81263911892c6ebfd587084704",
+      "bytes": 2804,
+      "applied_rule_ids": [
+        "encoding_normalization",
+        "structured_payload_redaction"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "scripts/19.sanitized.bat",
+      "kind": "sanitized_script_snapshot",
+      "source_file": "19.bat",
+      "source_modified_at": "2026-11-30T00:01:22+08:00",
+      "source_bytes": 13923,
+      "source_sha256": "f3e8401c350a96a772631bbb7b4c090b6cb7be0f03a723ee8ddf352a4cbe3ad8",
+      "source_encoding": "gb18030",
+      "log_time_range": null,
+      "version": "1.0.0.21",
+      "sha256": "a42f125717b266b4c3f670af2ec35469189cbcef5e5438434d01a05d68a67fc9",
+      "bytes": 14740,
+      "applied_rule_ids": [
+        "encoding_normalization"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "scripts/20.sanitized.bat",
+      "kind": "sanitized_script_snapshot",
+      "source_file": "20.bat",
+      "source_modified_at": "2026-11-30T00:01:22+08:00",
+      "source_bytes": 13923,
+      "source_sha256": "d5b3bfca4a5231f2cb491abe713d6b7bc0abcb76a5fdb6bb30a25447a1dd7435",
+      "source_encoding": "gb18030",
+      "log_time_range": null,
+      "version": "1.0.0.21",
+      "sha256": "cd24e8df34945d7a43da3225d8687ebea009d2a3363ee4fdae7b1258aa0d5f24",
+      "bytes": 14740,
+      "applied_rule_ids": [
+        "encoding_normalization"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "scripts/deploy-process-helper.sanitized.ps1",
+      "kind": "sanitized_script_snapshot",
+      "source_file": "deploy-process-helper.ps1",
+      "source_modified_at": "2026-11-29T23:24:58+08:00",
+      "source_bytes": 2134,
+      "source_sha256": "855d7cf3a3f47c97b359b38a63498a31096d001c0ca35763b99b4f3d29f8db92",
+      "source_encoding": "utf-8",
+      "log_time_range": null,
+      "version": "1.0.0.21",
+      "sha256": "855d7cf3a3f47c97b359b38a63498a31096d001c0ca35763b99b4f3d29f8db92",
+      "bytes": 2134,
+      "applied_rule_ids": [
+        "encoding_normalization"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    },
+    {
+      "path": "scripts/merge-class-tips.sanitized.ps1",
+      "kind": "sanitized_script_snapshot",
+      "source_file": "merge-class-tips.ps1",
+      "source_modified_at": "2026-11-28T13:06:52+08:00",
+      "source_bytes": 14832,
+      "source_sha256": "626e7051507f7ce06626ed57a2a1da338e7931801bb763bb8aedc5a011bcb21a",
+      "source_encoding": "utf-8",
+      "log_time_range": null,
+      "version": "1.0.0.21",
+      "sha256": "626e7051507f7ce06626ed57a2a1da338e7931801bb763bb8aedc5a011bcb21a",
+      "bytes": 14832,
+      "applied_rule_ids": [
+        "encoding_normalization"
+      ],
+      "redactions": {},
+      "source_scan": {},
+      "output_scan": {}
+    }
+  ],
+  "excluded_sources": [
+    {
+      "source_file": "ClassExland.cipx",
+      "bytes": 355204,
+      "source_modified_at": "2026-11-29T19:21:36+08:00",
+      "sha256": "3d07f9de39462c59297f5eab42dfd1efe03d0357c4769853cb8033a8e67a887f",
+      "reason": "binary_release_artifact_not_text_evidence"
+    },
+    {
+      "source_file": "LuckyPicker-win-setup-1.2.4+26.exe",
+      "bytes": 71214080,
+      "source_modified_at": "2026-11-28T13:05:50+08:00",
+      "sha256": "961e4b47968be9aaa03092a6b87c96ea4b4208ead56eb584455805daa3b568ed",
+      "reason": "binary_release_artifact_not_text_evidence"
+    },
+    {
+      "source_file": "SHA256SUMS.txt",
+      "bytes": 164140,
+      "source_modified_at": "2026-11-30T00:01:22+08:00",
+      "sha256": "2d8e492d61b801f5e35bb5b81b260f7cfbb672dfdf5121b3f3e98ba0ccfc378a",
+      "reason": "source_manifest_hash_only_not_copied"
+    },
+    {
+      "source_file": "YBH-19-20261129-235750.merge-bak",
+      "bytes": 121999,
+      "source_modified_at": "2026-11-29T21:48:14+08:00",
+      "sha256": "baabe13d69c04721261882fc1a7047d6e4013f080f9f8fd3a0b447269a886040",
+      "reason": "raw_YBH_merge_backup_exclusion"
+    },
+    {
+      "source_file": "YBH-19-20261130-000248.merge-bak",
+      "bytes": 121999,
+      "source_modified_at": "2026-11-29T21:48:14+08:00",
+      "sha256": "baabe13d69c04721261882fc1a7047d6e4013f080f9f8fd3a0b447269a886040",
+      "reason": "raw_YBH_merge_backup_exclusion"
+    },
+    {
+      "source_file": "YBH-19-20261130-093601.merge-bak",
+      "bytes": 121999,
+      "source_modified_at": "2026-11-29T21:48:14+08:00",
+      "sha256": "baabe13d69c04721261882fc1a7047d6e4013f080f9f8fd3a0b447269a886040",
+      "reason": "raw_YBH_merge_backup_exclusion"
+    },
+    {
+      "source_file": "YBH-20-20261130-083730.merge-bak",
+      "bytes": 186419,
+      "source_modified_at": "2026-11-29T22:03:36+08:00",
+      "sha256": "ee882d508c4eba4bd7aa5c100ae4c8267c2af5dd53c881ce18e76aa9a4378975",
+      "reason": "raw_YBH_merge_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-19-20261129-235750.tips.json",
+      "bytes": 32298,
+      "source_modified_at": "2026-11-29T23:57:52+08:00",
+      "sha256": "e5f9732bef9c5f9bca5e5c334e1b1b7582367d6542fcbb2be8dda6208fd0d3d3",
+      "reason": "raw_tips_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-19-20261130-000248.tips.json",
+      "bytes": 32298,
+      "source_modified_at": "2026-11-30T00:02:50+08:00",
+      "sha256": "d00464860642143bec9097441113da9e374a104cd9ea20a5fe7241506d3d017b",
+      "reason": "raw_tips_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-19-20261130-093601.tips.json",
+      "bytes": 32286,
+      "source_modified_at": "2026-11-30T09:36:02+08:00",
+      "sha256": "35ac59e61c26cdc23838b48d9f879ad64be12856784592e5736aca3910bf2c49",
+      "reason": "raw_tips_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-19.stamp.txt",
+      "bytes": 15,
+      "source_modified_at": "2026-11-30T09:36:02+08:00",
+      "sha256": "8e455a38408458f796142d4663f72787ab9abba1365fef8ff28861f17eb7a9a6",
+      "reason": "raw_tips_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-20-20261130-083730.tips.json",
+      "bytes": 21234,
+      "source_modified_at": "2026-11-30T08:37:32+08:00",
+      "sha256": "73bcb908652ee0ae9bd7b70b7b1221faa29d901afe508fbef44b960f4c035426",
+      "reason": "raw_tips_backup_exclusion"
+    },
+    {
+      "source_file": "tips-backup-20.stamp.txt",
+      "bytes": 15,
+      "source_modified_at": "2026-11-30T08:37:32+08:00",
+      "sha256": "d79194187ca2aab9575861254405e5a31706ace0744a75bf588b095ef06c602d",
+      "reason": "raw_tips_backup_exclusion"
+    }
+  ],
+  "scan_summary": {
+    "source_candidates": {},
+    "sanitized_artifacts": {},
+    "tool_source": {},
+    "unresolved_high_risk_total": 0,
+    "unresolved_student_name_total": 0,
+    "script_secret_gate_exclusions": [],
+    "diagnostics_policy": "Counts and categories only; matched values and snippets are never recorded or printed."
+  },
+  "checksum_manifest": "SHA256SUMS.txt"
+}

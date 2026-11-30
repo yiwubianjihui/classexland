@@ -4,8 +4,8 @@ using ClassExland.Contracts;
 namespace ClassExland.Features.Layout;
 
 /// <summary>
-/// LayoutModule 的可配置参数。默认值：上课紧凑布局 Default/0.7/0.5，下课完整布局 offclass/1/0.7。
-/// 上课缩放 0.7 为 2026-11-28 用户要求（原 0.8）。
+/// LayoutModule 的可配置参数。默认值：上课紧凑布局 Default/0.75/0.5，下课完整布局 offclass/1/0.7。
+/// 上课缩放 0.75 为 2026-11-30 用户要求（原 0.7）。
 /// </summary>
 public sealed class LayoutConfig
 {
@@ -15,8 +15,11 @@ public sealed class LayoutConfig
     /// <summary>上课（预备铃起）使用的组件配置名。</summary>
     public string ClassComponentConfig { get; set; } = "Default";
 
-    public double ClassScale { get; set; } = 0.7;
+    public double ClassScale { get; set; } = 0.75;
     public double ClassOpacity { get; set; } = 0.5;
+
+    /// <summary>实际预备铃前多少秒提前切到上课布局；0 表示关闭提前切换，范围 0-600。</summary>
+    public int PrepareLayoutSwitchLeadSeconds { get; set; } = 60;
 
     /// <summary>下课使用的组件配置名。</summary>
     public string BreakComponentConfig { get; set; } = "offclass";
@@ -41,10 +44,11 @@ public sealed class LayoutConfig
         var c = raw ?? new LayoutConfig();
         c.ClassComponentConfig = string.IsNullOrWhiteSpace(c.ClassComponentConfig) ? "Default" : c.ClassComponentConfig.Trim();
         c.BreakComponentConfig = string.IsNullOrWhiteSpace(c.BreakComponentConfig) ? "offclass" : c.BreakComponentConfig.Trim();
-        c.ClassScale = Clamp(c.ClassScale, 0.1, 3.0, 0.7);
+        c.ClassScale = Clamp(c.ClassScale, 0.1, 3.0, 0.75);
         c.BreakScale = Clamp(c.BreakScale, 0.1, 3.0, 1.0);
         c.ClassOpacity = Clamp(c.ClassOpacity, 0.05, 1.0, 0.5);
         c.BreakOpacity = Clamp(c.BreakOpacity, 0.05, 1.0, 0.7);
+        c.PrepareLayoutSwitchLeadSeconds = Clamp(c.PrepareLayoutSwitchLeadSeconds, 0, 600, 60);
         c.ClassEndDelaySeconds = Clamp(c.ClassEndDelaySeconds, 0, 300, 120);
         c.Targets = SanitizeTargets(c.Targets);
         c.TimeRules = SanitizeTimeRules(c.TimeRules, c.Targets);

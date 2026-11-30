@@ -30,7 +30,7 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     private bool _manualOverrideActive;
     private BellMoment? _lastLayoutMoment;
     private VirtualTimeState _lastLayoutMomentState;
-    private bool _timeRuleActive;
+    private CancellationTokenSource? _stopCts;
 
     public LayoutModule(IBellTimeline timeline, ILayoutApplier applier, LayoutConfigStore store, LayoutLog log)
     {
@@ -47,7 +47,7 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         get { lock (_gate) return _currentLayout; }
     }
 
-    public async Task SwitchToAsync(string target)
+    public async Task<bool> SwitchToAsync(string target)
     {
         try
         {
@@ -56,15 +56,16 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             if (!resolved.Ok)
             {
                 _log.Warn($"忽略未知布局目标：{target}（{resolved.Error}）");
-                return;
+                return false;
             }
 
             lock (_gate) _manualOverrideActive = true;
-            await ApplyResolvedAsync(resolved.Target, config, force: false, ct: default).ConfigureAwait(false);
+            return await ApplyResolvedAsync(resolved.Target, config, force: false, ct: default).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _log.Error($"SwitchToAsync 异常：{ex.GetType().Name}: {ex.Message}");
+            return false;
         }
     }
 
@@ -108,18 +109,18 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         }
     }
 
-    private async Task ApplyResolvedAsync(string target, LayoutConfig config, bool force,
+    private async Task<bool> ApplyResolvedAsync(string target, LayoutConfig config, bool force,
         CancellationToken ct, bool respectManualOverride = false, bool requireEnabled = false)
     {
         long version;
         lock (_gate)
         {
-            if (requireEnabled && !_store.Load().Enabled) return;
-            if (respectManualOverride && _manualOverrideActive) return;
+            if (requireEnabled && !_store.Load().Enabled) return false;
+            if (respectManualOverride && _manualOverrideActive) return false;
             if (!force && _currentLayout == target)
             {
                 _selectionVersion++;
-                return;
+                return true;
             }
             version = ++_selectionVersion;
         }
@@ -131,25 +132,31 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             {
                 lock (_gate)
                 {
-                    if (version != _selectionVersion) return; // 已被更新选择取代
-                    if (requireEnabled && !_store.Load().Enabled) return;
+                    if (version != _selectionVersion) return false; // 已被更新选择取代
+                    if (requireEnabled && !_store.Load().Enabled) return false;
                 }
                 var result = await _applier.ApplyAsync(request, ct).ConfigureAwait(false);
                 lock (_gate)
                 {
-                    if (version != _selectionVersion) return;
-                    if (requireEnabled && !_store.Load().Enabled) return;
+                    if (version != _selectionVersion) return false;
+                    if (requireEnabled && !_store.Load().Enabled) return false;
                     if (result.Ok) _currentLayout = target;
                 }
                 if (result.Ok) _log.Info($"布局已切换为 {target}");
                 else _log.Warn($"布局切换失败（{target}）：{result.Message}");
+                return result.Ok;
             }
             finally
             {
                 _applyGate.Release();
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* 正常取消 */ }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            _log.Error($"布局应用异常（{target}）：{ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
     }
 
     private static LayoutApplyRequest CreateRequest(string target, LayoutConfig config)
@@ -164,17 +171,30 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
 
     private string? ResolveAutomatic(LayoutConfig? config = null, DateTimeOffset? now = null)
         => LayoutPolicy.ResolveAutomaticTarget(config ?? _store.Load(), _timeline.VirtualState,
-            _timeline.CurrentSegment?.StableId, now ?? GetNow());
+            ResolveStableId(_timeline.VirtualState), now ?? GetNow(), _timeline.NextPrepareBell);
 
-    private Task ApplyAutomaticAsync(VirtualTimeState state, string? stableId, DateTimeOffset now, bool force = false)
+    private async Task ApplyAutomaticAsync(VirtualTimeState state, string? stableId, DateTimeOffset now, bool force = false)
     {
         var config = _store.Load();
-        if (!config.Enabled) return Task.CompletedTask;
-        var target = LayoutPolicy.ResolveAutomaticTarget(config, state, stableId, now);
-        if (target is null) return Task.CompletedTask;
+        if (!config.Enabled) return;
+        var target = LayoutPolicy.ResolveAutomaticTarget(config, state,
+            ResolveStableId(state) ?? stableId, now, _timeline.NextPrepareBell);
+        if (target is null) return;
 
-        return ApplyResolvedAsync(target, config, force, default,
-            respectManualOverride: true, requireEnabled: true);
+        await ApplyResolvedAsync(target, config, force, default,
+            respectManualOverride: true, requireEnabled: true).ConfigureAwait(false);
+    }
+
+    private string? ResolveStableId(VirtualTimeState state)
+    {
+        if (state is VirtualTimeState.PrepareOnClass or VirtualTimeState.OnClass)
+        {
+            if (_lastLayoutMoment?.StableId is { } eventStableId) return eventStableId;
+            if (_timeline.Current is { Kind: BellMomentKind.PrepareBell or BellMomentKind.ClassOnNotice } current &&
+                current.StableId is { } currentStableId)
+                return currentStableId;
+        }
+        return _timeline.CurrentSegment?.StableId;
     }
 
     // ---- IHostedService ----
@@ -190,7 +210,11 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             SubscribeHostTimer();
             _log.Info($"LayoutModule 已订阅 IBellTimeline，Enabled={config.Enabled}，时间规则 tick={_mainTimerEvent is not null}");
 
-            if (config.Enabled) _ = ApplyInitialStateDeferredAsync();
+            _stopCts?.Cancel();
+            _stopCts?.Dispose();
+            _stopCts = new CancellationTokenSource();
+            if (!cancellationToken.IsCancellationRequested)
+                _ = ReconcileUntilStoppedAsync(_stopCts.Token);
         }
         catch (Exception ex)
         {
@@ -212,10 +236,12 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             _mainTimerEvent = null;
             _mainTimerDelegate = null;
             _exactTimeMethod = null;
+            _stopCts?.Cancel();
+            _stopCts?.Dispose();
+            _stopCts = null;
             lock (_gate)
             {
                 _selectionVersion++;
-                _timeRuleActive = false;
             }
             _log.Info("LayoutModule 已停止");
         }
@@ -252,35 +278,25 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     {
         try
         {
-            _ = ApplyTimeRulesAsync(GetNow());
+            _ = ReconcileAsync(GetNow());
         }
         catch (Exception ex)
         {
-            _log.Warn($"时间规则 tick 异常：{ex.GetType().Name}: {ex.Message}");
+            _log.Warn($"布局对账 tick 异常：{ex.GetType().Name}: {ex.Message}");
         }
     }
 
-    private async Task ApplyTimeRulesAsync(DateTimeOffset now)
+    private async Task ReconcileAsync(DateTimeOffset now)
     {
         var config = _store.Load();
-        if (!config.Enabled || (config.TimeRules.Count == 0 && !_timeRuleActive)) return;
-        var scheduled = LayoutPolicy.ResolveTimeRule(config, now);
-        string? target;
+        if (!config.Enabled) return;
+        var state = _timeline.VirtualState;
+        var target = LayoutPolicy.ResolveAutomaticTarget(config, state,
+            ResolveStableId(state), now, _timeline.NextPrepareBell);
+        if (target is null) return;
         lock (_gate)
         {
-            if (scheduled is null)
-            {
-                if (!_timeRuleActive) return;
-                _timeRuleActive = false;
-                target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
-                    _timeline.CurrentSegment?.StableId, now);
-            }
-            else
-            {
-                _timeRuleActive = true;
-                target = scheduled;
-            }
-            if (string.IsNullOrEmpty(target) || _currentLayout == target) return;
+            if (_currentLayout == target) return;
         }
 
         await ApplyResolvedAsync(target, config, force: false, default,
@@ -302,26 +318,29 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         return DateTimeOffset.Now;
     }
 
-    private async Task ApplyInitialStateDeferredAsync()
+    private async Task ReconcileUntilStoppedAsync(CancellationToken ct)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
-            long version;
-            lock (_gate) version = _selectionVersion;
-            if (version != 0) return; // 启动期间已有手动/自动选择
-            var config = _store.Load();
-            if (!config.Enabled) return;
-            var now = GetNow();
-            var target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
-                _timeline.CurrentSegment?.StableId, now);
-            if (target is not null)
-                await ApplyResolvedAsync(target, config, force: true, default,
-                    respectManualOverride: true, requireEnabled: true).ConfigureAwait(false);
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    // 启动立即对账；None（例如课表尚未加载）时每秒低频重试，不依赖一次性延时任务。
+                    await ReconcileAsync(GetNow()).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // 单次宿主应用失败不能终止整个重试循环。
+                    _log.Warn($"单次布局对账失败：{ex.GetType().Name}: {ex.Message}");
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* 正常停止 */ }
         catch (Exception ex)
         {
-            _log.Error($"ApplyInitialStateDeferred 异常：{ex.GetType().Name}: {ex.Message}");
+            _log.Error($"布局持续对账异常：{ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -342,9 +361,8 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
                         _lastLayoutMoment = moment;
                         _lastLayoutMomentState = _timeline.VirtualState;
                     }
-                    var stableId = moment.StableId ?? _timeline.CurrentSegment?.StableId;
                     var target = LayoutPolicy.ResolveAutomaticTarget(config, _timeline.VirtualState,
-                        stableId, GetNow());
+                        ResolveStableId(_timeline.VirtualState), GetNow(), _timeline.NextPrepareBell);
                     if (target is not null)
                         _ = ApplyResolvedAsync(target, config, force: false, default,
                             respectManualOverride: true, requireEnabled: true);

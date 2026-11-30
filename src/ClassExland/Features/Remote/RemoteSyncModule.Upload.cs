@@ -26,17 +26,27 @@ public sealed partial class RemoteSyncModule
         {
             lock (_statusGate) { _busy = true; }
             var cfg = _configStore.Load();
+            if (!IsOperational(cfg))
+            {
+                var disabled = new UploadResult { Message = "远程同步已停用（remote.disabled 或 enabled=false）" };
+                var disabledReport = new SyncReport { Ok = false };
+                disabledReport.Add(disabled.Message);
+                SetLast(disabledReport);
+                return JsonSerializer.Serialize(new { ok = false, conflict = false, head = "", message = disabled.Message });
+            }
             var result = await UploadLocalAsync(cfg, "手动上传", CancellationToken.None).ConfigureAwait(false);
-            var report = new SyncReport { Ok = result.Ok || result.Conflict };
+            var report = new SyncReport { Ok = result.Ok, Operation = "upload" };
             report.Add(result.Message);
             SetLast(report);
-            return JsonSerializer.Serialize(new
+            return RemotePublicData.SanitizeObject(new
             {
                 ok = result.Ok,
                 conflict = result.Conflict,
                 head = result.Head,
+                version = result.Version,
+                uploadedAt = result.UploadedAt,
                 message = result.Message
-            });
+            }).GetRawText();
         }
         catch (Exception ex)
         {
@@ -44,7 +54,7 @@ public sealed partial class RemoteSyncModule
             var report = new SyncReport { Ok = false };
             report.Add($"上传异常：{ex.Message}");
             SetLast(report);
-            return JsonSerializer.Serialize(new { ok = false, conflict = false, head = "", message = report.Notes[0] });
+            return RemotePublicData.SanitizeObject(new { ok = false, conflict = false, head = "", message = report.Notes[0] }).GetRawText();
         }
         finally
         {
@@ -68,7 +78,8 @@ public sealed partial class RemoteSyncModule
                 return;
             }
 
-            if (!cfg.CanSync() || File.Exists(_paths.Get("remote.disabled"))) continue;
+            cfg = _configStore.Load();
+            if (!IsOperational(cfg)) continue;
             await SyncTickAsync(cfg, ct).ConfigureAwait(false);
         }
     }
@@ -136,9 +147,9 @@ public sealed partial class RemoteSyncModule
     public async Task<UploadResult> UploadLocalAsync(RemoteConfig cfg, string message, CancellationToken ct = default)
     {
         var result = new UploadResult();
-        if (!cfg.CanSync())
+        if (!IsOperational(cfg))
         {
-            result.Message = "配置无效或开关关闭，未上传";
+            result.Message = "远程同步已停用（remote.disabled 或 enabled=false），未上传";
             _audit.Log("upload-skip", result.Message, ok: false);
             return result;
         }
@@ -205,6 +216,11 @@ public sealed partial class RemoteSyncModule
             });
 
             using var http = new RemoteHttpClient(cfg);
+            if (!IsOperational(cfg))
+            {
+                result.Message = "远程同步已停用，未上传";
+                return result;
+            }
             using var resp = await http.SendAsync(serverUrl =>
             {
                 var url = RemoteEndpoints.BuildUploadUrl(cfg, serverUrl);
@@ -257,8 +273,10 @@ public sealed partial class RemoteSyncModule
                 ? arr.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray()
                 : Array.Empty<string>();
             result.Ok = true;
+            result.Version = root.TryGetProperty("version", out var version) ? version.GetString() ?? "" : "";
+            result.UploadedAt = DateTimeOffset.Now;
             result.Message = $"已上传 {result.Files.Count} 个配置（{message}）";
-            _state.SaveUploaded(result.Head, hashes);
+            _state.SaveUploaded(result.Head, result.Version, hashes);
             _audit.Log("upload", $"{message} files={result.Files.Count} head={result.Head[..Math.Min(12, result.Head.Length)]}", ok: true);
             return result;
         }
@@ -289,8 +307,7 @@ public sealed partial class RemoteSyncModule
                 return;
             }
 
-            if (!cfg.CanSync() || !cfg.EnableCommandQueue ||
-                File.Exists(_paths.Get("remote.disabled"))) continue;
+            if (!IsOperational(cfg) || !cfg.EnableCommandQueue) continue;
 
             try
             {
@@ -305,6 +322,7 @@ public sealed partial class RemoteSyncModule
 
     private async Task PollCommandsOnceAsync(RemoteConfig cfg, CancellationToken ct)
     {
+        if (!IsOperational(cfg) || !cfg.EnableCommandQueue) return;
         string raw;
         string? headerSignature = null;
         using (var http = new RemoteHttpClient(cfg))
@@ -369,18 +387,33 @@ public sealed partial class RemoteSyncModule
         {
             ct.ThrowIfCancellationRequested();
             if (!string.IsNullOrWhiteSpace(command.Id) && !done.Add(command.Id)) continue;
+            if (string.IsNullOrWhiteSpace(command.Id))
+            {
+                command.Id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(command.Command)));
+                if (!done.Add(command.Id)) continue;
+            }
 
             try
             {
+                if (!IsOperational(cfg)) throw new OperationCanceledException("远程同步已停用");
                 var request = new CommandRequest(
                     command.Command, command.Args, "remote", command.Apply, command.DryRun);
                 var result = await _dispatcher.ExecuteAsync(request, ct).ConfigureAwait(false);
                 report.Add($"指令 {command.Command}: {(result.Ok ? "ok" : result.Message)}");
                 _audit.Log("command", $"{command.Command}: {result.Message}", ok: result.Ok);
-                if (!string.IsNullOrWhiteSpace(command.Id)) _state.MarkCommandApplied(command.Id);
+                // 只有 dispatcher 明确成功才确认。失败/异常保留在服务端队列，下轮重试。
+                if (result.Ok)
+                {
+                    if (!_state.MarkCommandApplied(command.Id)) report.FailedCommandCount++;
+                }
+                else
+                {
+                    report.FailedCommandCount++;
+                }
             }
             catch (Exception ex)
             {
+                report.FailedCommandCount++;
                 report.Add($"指令 {command.Command} 异常：{ex.Message}");
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
             }

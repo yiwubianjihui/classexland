@@ -3,8 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Abstractions.Services;
-using ClassIsland.Core.Attributes;
 using ClassIsland.Shared.Models.Profile;
+using ClassExland.Infra;
 
 namespace ClassExland.Features.Bell;
 
@@ -12,7 +12,6 @@ namespace ClassExland.Features.Bell;
 /// 预备铃设置页：全局参数、每节课单独提前量、Harmony 开关、铃声试听、档案写入预览/确认/回滚。
 /// 所有事件处理器都包 try/catch，避免插件异常导致 ClassIsland 自动禁用插件。
 /// </summary>
-[SettingsPageInfo(BellConstants.SettingsPageId, "ClassExland 预备铃", "\uE823", "\uE823")]
 public partial class BellSettingsPage : SettingsPageBase
 {
     private readonly BellSettings _settings;
@@ -244,10 +243,14 @@ public partial class BellSettingsPage : SettingsPageBase
         }
     }
 
-    private void ButtonApply_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonApply_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "写入档案",
+                    "即将把预览中的预备铃设置写入当前课表档案，并关闭重复的宿主提醒。确定继续吗？", "确认写入"))
+                return;
             StatusText.Text = _writer.Apply()
                 ? "已写入档案，可随时点「回滚」恢复。"
                 : "写入失败，请查看日志。";
@@ -258,10 +261,14 @@ public partial class BellSettingsPage : SettingsPageBase
         }
     }
 
-    private void ButtonRollback_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonRollback_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "回滚档案写入",
+                    "将恢复上一次「确认写入」前的档案状态。此操作不会撤销之后的手动修改，确定继续吗？", "确认回滚"))
+                return;
             StatusText.Text = _writer.Rollback()
                 ? "已回滚到写入前的状态。"
                 : "当前没有可回滚的写入。";

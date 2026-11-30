@@ -20,7 +20,7 @@ const CX_STATE_FILE   = CX_DATA_DIR . '/state.php';
 /** 插件配置白名单（单层文件名，与 PROTOCOL-CORE-SYNC.md 2.3 一致）。 */
 const CX_ALLOWED_PLUGINS = [
     'bell.json', 'duty.json', 'activities.json', 'layout.json',
-    'bell-options.json', 'lucky.json',
+    'bell-options.json', 'activity-options.json', 'lucky.json',
 ];
 /** 兼容旧代码的别名。 */
 const CX_ALLOWED_KEYS = CX_ALLOWED_PLUGINS;

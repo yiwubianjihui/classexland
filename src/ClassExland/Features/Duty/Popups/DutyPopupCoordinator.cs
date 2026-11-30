@@ -28,7 +28,7 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
     }
 
     /// <summary>显示值日卡片；新提醒会先关闭旧卡片。</summary>
-    public void Show(DutyView view, string? message = null)
+    public void Show(DutyView view, string? message = null, string? title = null)
     {
         if (_stopped || !_settings.Enabled)
         {
@@ -39,11 +39,11 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
         {
             if (Dispatcher.UIThread.CheckAccess())
             {
-                ShowCore(view, message);
+                ShowCore(view, message, title);
             }
             else
             {
-                Dispatcher.UIThread.Post(() => ShowCore(view, message));
+                Dispatcher.UIThread.Post(() => ShowCore(view, message, title));
             }
         }
         catch (Exception ex)
@@ -72,7 +72,7 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
         }
     }
 
-    private void ShowCore(DutyView view, string? message)
+    private void ShowCore(DutyView view, string? message, string? title)
     {
         if (_stopped || !_settings.Enabled)
         {
@@ -87,6 +87,7 @@ public sealed class DutyPopupCoordinator : IHostedService, IDisposable
             view,
             message,
             TimeSpan.FromSeconds(seconds),
+            title,
             OnPopupClosed,
             _logger);
         _window = window;

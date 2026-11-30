@@ -46,18 +46,33 @@ public static class LayoutPolicy
         return null;
     }
 
-    /// <summary>自动选择：当前时间规则 &gt; 当前锚点 &gt; 按状态兜底。None 或未知状态不做选择。</summary>
+    /// <summary>
+    /// 自动选择：当前时间规则 &gt; 提前开课窗口/当前锚点 &gt; 按状态兜底。None 或未知状态不做选择。
+    /// 提前窗口使用实际预备铃时刻，仍服从时间规则与命名锚点优先级。
+    /// </summary>
     public static string? ResolveAutomaticTarget(
         LayoutConfig config,
         VirtualTimeState state,
         string? stableId,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        BellMoment? nextPrepareBell = null)
     {
         var scheduled = ResolveTimeRule(config, now);
         if (scheduled is not null) return scheduled;
-        var anchored = MatchAnchor(config, stableId);
+
+        var effectiveState = state;
+        var effectiveStableId = stableId;
+        var lead = TimeSpan.FromSeconds(Math.Max(0, config.PrepareLayoutSwitchLeadSeconds));
+        if (lead > TimeSpan.Zero && nextPrepareBell is not null &&
+            now >= nextPrepareBell.At - lead && now < nextPrepareBell.At)
+        {
+            effectiveState = VirtualTimeState.OnClass;
+            effectiveStableId = nextPrepareBell.StableId;
+        }
+
+        var anchored = MatchAnchor(config, effectiveStableId);
         if (anchored is not null) return anchored;
-        return state switch
+        return effectiveState switch
         {
             VirtualTimeState.PrepareOnClass or VirtualTimeState.OnClass => "class",
             VirtualTimeState.Breaking or VirtualTimeState.AfterSchool => "break",
@@ -90,4 +105,16 @@ public static class LayoutPolicy
         return LayoutCommandTarget.Invalid("--to 必须是 class、break 或 layout.json Targets 中已定义的命名目标");
     }
 
+}
+
+/// <summary>布局时间规则与倒计时组件共用的晚间食窗口（平日，结束时间不包含）。</summary>
+public static class DinnerSchedule
+{
+    public static readonly TimeOnly Start = new(17, 5, 0);
+    public static readonly TimeOnly End = new(17, 45, 0);
+
+    public static bool Contains(DateTime local) =>
+        local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) &&
+        local.TimeOfDay >= Start.ToTimeSpan() &&
+        local.TimeOfDay < End.ToTimeSpan();
 }

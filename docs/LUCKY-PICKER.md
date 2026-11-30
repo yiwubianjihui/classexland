@@ -18,19 +18,22 @@ LuckyPicker 是独立程序（`desktop/` WinForms 版与 `wpf/` 版各一套）�
 
 ## 配置
 
-**没有设置页**（与远程控制同理：避免课堂上被误点）。编辑插件配置目录下的 `lucky.json`：
+在 **ClassIsland 应用设置 → Class-Exland → 幸运摇人** 中调整，离开标签或设置页会自动保存。
+也可以编辑插件配置目录下的 `lucky.json`：
 
 ```jsonc
 {
-  "Enabled": false,                  // 总开关，默认关；打开后才会读文件
-  "HistoryPath": "",                 // 留空 = %LOCALAPPDATA%\LuckyPicker\history.json
-  "PollIntervalSeconds": 2,          // 轮询间隔，1–600 秒
-  "MaskDurationSeconds": 5,          // 顶部遮罩显示时长
-  "OverlayDurationSeconds": 12,      // 正文显示时长
-  "MessageTemplate": "本次抽到：{names}",
-  "MaskTitle": "幸运摇人",
-  "EnableSpeech": false,             // 是否朗读（走宿主已装的语音引擎）
-  "SkipExistingOnStart": true        // 启动时忽略历史，只广播之后的新抽选
+  "Enabled": false,                   // 总开关，默认关；打开后才会读取历史文件
+  "HistoryPath": "",                  // 留空 = %LOCALAPPDATA%\LuckyPicker\history.json
+  "PollIntervalSeconds": 2,           // 轮询间隔，1–600 秒
+  "MaskDurationSeconds": 5,           // 顶部遮罩显示时长，1–120 秒
+  "OverlayDurationSeconds": 12,       // 正文显示时长，1–300 秒
+  "OverlayTemplate": "抽到了：{names}", // 正文模板，{names} 替换为人名
+  "EnableMask": false,                // true=横幅显示完整遮罩时长；false=约 1 秒闪现
+  "MaskLeftIcon": "\uE823",           // 遮罩左侧 Fluent 图标字形
+  "MaskRightIcon": "",                // 遮罩右侧图标字形；留空不显示
+  "EnableSpeech": false,              // 是否朗读正文（走宿主已装的语音引擎）
+  "SkipExistingOnStart": true         // 启动时忽略已有历史，只广播之后的新抽选
 }
 ```
 

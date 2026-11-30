@@ -345,9 +345,8 @@ public sealed partial class CommandDispatcher
         using var doc = _store.ReadDocument(ConfigFiles.Remote);
         var data = new Dictionary<string, object?>
         {
-            ["config"] = doc is null ? null : JsonSerializer.SerializeToElement(doc.RootElement),
-            ["configured"] = _store.Exists(ConfigFiles.Remote),
-            ["server"] = ReadString(doc?.RootElement ?? default, "server", "serverUrl", "url")
+            ["config"] = doc is null ? null : BridgeRedaction.Sanitize(doc.RootElement),
+            ["configured"] = _store.Exists(ConfigFiles.Remote)
         };
 
         // IRemoteSyncService.Status：结构化为 JSON，便于 --json 脚本读取。字段名按服务声明原样输出（大小写由服务定稿决定）
@@ -361,7 +360,7 @@ public sealed partial class CommandDispatcher
                 try
                 {
                     // 不套用 camelCase 命名策略，按 Status 声明的字段名原样输出（兼容 PascalCase 或小写定稿）
-                    data["serviceStatus"] = JsonSerializer.SerializeToElement(statusObj, statusObj.GetType());
+                    data["serviceStatus"] = BridgeRedaction.Sanitize(statusObj);
                 }
                 catch { data["serviceStatus"] = statusObj.ToString(); }
             }
@@ -369,7 +368,7 @@ public sealed partial class CommandDispatcher
         var web = WebHost;
         data["web"] = web is null
             ? new { running = false, url = "", port = 0, note = "WebHost 未注册" }
-            : new { running = web.IsRunning, url = web.Url, port = web.Port };
+            : new { running = web.IsRunning, url = web.IsRunning ? $"http://127.0.0.1:{web.Port}/" : "", port = web.Port };
         return Task.FromResult(Ok(data));
     }
 

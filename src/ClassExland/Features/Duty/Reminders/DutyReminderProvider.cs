@@ -186,12 +186,10 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 : new DutyView(current.SlotLabel, current.Date, items);
             var dutyText = _dutyService.GetDutyText(now.LocalDateTime);
             if (string.IsNullOrWhiteSpace(dutyText)) dutyText = "暂无安排";
-            var body = _duty.ReminderTemplate.Contains("{items}", StringComparison.Ordinal)
-                ? _duty.ReminderTemplate.Replace("{items}", dutyText)
-                : dutyText;
+            var body = DutyReminderText.BuildBody(_duty, dutyText);
             CloseActive();
             _popup.Close();
-            _popup.Show(view, body);
+            _popup.Show(view, body, DutyReminderText.ResolveTitle(_duty));
             if (_duty.EnableTtsSpeech)
             {
                 ShowNotification(new NotificationRequest

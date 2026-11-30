@@ -1,0 +1,66 @@
+[2026-11-29 23:57:50] MODE=Backup ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-29 23:57:51] BACKUP_OK count=32 file=tips-backup-19-20261129-235750.tips.json
+[2026-11-29 23:57:55] MODE=Merge ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-29 23:57:55] SAFETY_BACKUP=H:\ClassExland-v1.0.0.21-部署包\YBH-19-20261129-235750.merge-bak
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|1154d452-5ede-4194-b4dd-cb40c956c8ed
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|3bbed0c0-bcf3-4dfe-a78d-5da9b02cf8bd
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a4a76e77-29d8-4103-882c-2f4c9d1e8077
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a41cc849-b4bc-4dfd-a464-7f4fa3e317ca
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|31380edc-400d-46c2-b993-a5c4a43db126
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|ec789f9c-8694-49e4-905a-c28fb69a0464
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|dac95d69-2412-4594-956a-fd3d61a7c89e
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|12
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|14
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|0
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|7
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|13
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|0
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|1
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|8
+[2026-11-29 23:57:55] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|14
+[2026-11-29 23:57:55] MERGE_OK overwritten=32 keptMaster=0 skippedNoTarget=0 skippedField=16 verifiedCount=32
+[2026-11-30 00:02:48] MODE=Backup ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-30 00:02:48] BACKUP_OK count=32 file=tips-backup-19-20261130-000248.tips.json
+[2026-11-30 00:02:52] MODE=Merge ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-30 00:02:52] SAFETY_BACKUP=H:\ClassExland-v1.0.0.21-部署包\YBH-19-20261130-000248.merge-bak
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|1154d452-5ede-4194-b4dd-cb40c956c8ed
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|3bbed0c0-bcf3-4dfe-a78d-5da9b02cf8bd
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a4a76e77-29d8-4103-882c-2f4c9d1e8077
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a41cc849-b4bc-4dfd-a464-7f4fa3e317ca
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|31380edc-400d-46c2-b993-a5c4a43db126
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|ec789f9c-8694-49e4-905a-c28fb69a0464
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|dac95d69-2412-4594-956a-fd3d61a7c89e
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|12
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|14
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|0
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|7
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|13
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|0
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|1
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|8
+[2026-11-30 00:02:52] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|14
+[2026-11-30 00:02:52] MERGE_OK overwritten=32 keptMaster=0 skippedNoTarget=0 skippedField=16 verifiedCount=32
+[2026-11-30 09:36:00] MODE=Backup ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-30 09:36:01] BACKUP_OK count=32 file=tips-backup-19-20261130-093601.tips.json
+[2026-11-30 09:36:06] MODE=Merge ROOM=19 TARGET=D:\ClassIsland-19\data\Profiles\YBH.json
+[2026-11-30 09:36:06] SAFETY_BACKUP=F:\ClassExland-v1.0.0.21-部署包\YBH-19-20261130-093601.merge-bak
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|1154d452-5ede-4194-b4dd-cb40c956c8ed
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|3bbed0c0-bcf3-4dfe-a78d-5da9b02cf8bd
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a4a76e77-29d8-4103-882c-2f4c9d1e8077
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a41cc849-b4bc-4dfd-a464-7f4fa3e317ca
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|31380edc-400d-46c2-b993-a5c4a43db126
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|ec789f9c-8694-49e4-905a-c28fb69a0464
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|dac95d69-2412-4594-956a-fd3d61a7c89e
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|6
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|12
+[2026-11-30 09:36:06] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|10
+[2026-11-30 09:36:06] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|14
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|0
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|7
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|2ee41d3f-58fc-49ca-9615-4417853e96c1|13
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|0
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|1
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|8
+[2026-11-30 09:36:06] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|92254bfd-8e06-4f57-b4c5-ba2facfdcd0c|14
+[2026-11-30 09:36:06] WARN 2 target tips kept master default (no backup counterpart).
+[2026-11-30 09:36:06] MERGE_OK overwritten=30 keptMaster=2 skippedNoTarget=2 skippedField=16 verifiedCount=32

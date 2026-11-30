@@ -1,4 +1,5 @@
 using ClassExland.Contracts;
+using ClassExland.Features.Layout;
 using ClassExland.Features.Layout.Controls;
 using Xunit;
 
@@ -16,6 +17,17 @@ public class CountdownComponentPolicyTests
         DinnerStart,
         DinnerEnd,
         null);
+
+    [Fact]
+    public void 晚间食边界_布局策略与倒计时共用17点05分到17点45分()
+    {
+        Assert.Equal(new TimeOnly(17, 5), DinnerSchedule.Start);
+        Assert.Equal(new TimeOnly(17, 45), DinnerSchedule.End);
+        Assert.True(CountdownComponentPolicy.ShouldShow(
+            new DateTime(2026, 11, 30, 17, 5, 0, DateTimeKind.Local), false));
+        Assert.False(CountdownComponentPolicy.ShouldShow(
+            new DateTime(2026, 11, 30, 17, 45, 0, DateTimeKind.Local), false));
+    }
 
     [Theory]
     [InlineData(17, 4, 59, false)]

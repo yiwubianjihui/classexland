@@ -72,8 +72,11 @@ public static class BellTimelineCalculator
 
             // 预备铃只在"前一节是课间"时响：连续上课段（如 07:00 与 07:05 两段连排）
             // 前面并没有下课，插一条预备铃会在上课中间突然响，语义也不对。
+            // 必须是上一节课结束后、且持续时间为正的课间。零时长占位项不代表真正下课，
+            // 也不能让更早的历史课间越过前一节课继续影响当前节次。
             var afterBreak = previousBreak != null &&
-                             (previousClass == null || previousBreak.End >= previousClass.End);
+                             previousBreak.End > previousBreak.Start &&
+                             (previousClass == null || previousBreak.Start >= previousClass.End);
 
             // 决定这一节的有效模式与提前量：单节覆盖 > 全局默认。
             var mode = slot.Mode ?? options.PrepMode;
@@ -167,18 +170,24 @@ public static class BellTimelineCalculator
             return c != 0 ? c : ((int)a.Kind).CompareTo((int)b.Kind);
         });
 
-        // 连续两节课：下一节预备铃优先于上一节下课延迟 → 丢弃被抢先的 ClassEnd。
-        var prepareBells = result.Where(m => m.Kind == BellMomentKind.PrepareBell).ToList();
+        // 下课保护只应覆盖真正的课间。下一节预备铃或正式上课在保护窗口内到达时，
+        // 压制上一节延迟 ClassEnd。正式上课也必须参与：连续第二段无预备铃时，否则
+        // 会在正在上课的节次开始时把状态切成 Breaking。
+        var supersedingMoments = result
+            .Where(m => m.Kind is BellMomentKind.PrepareBell or BellMomentKind.ClassOnNotice)
+            .ToList();
         var classEnds = result.Where(m => m.Kind == BellMomentKind.ClassEnd).ToList();
         foreach (var end in classEnds)
         {
             var endSlot = slots.FirstOrDefault(s => s.Id == end.TimeLayoutItemId);
             if (endSlot == null) continue;
 
-            var superseded = prepareBells.Any(p =>
-                p.TimeLayoutItemId != end.TimeLayoutItemId &&
-                p.At <= end.At &&
-                slots.Any(s => s.Id == p.TimeLayoutItemId && s.Kind == BellSlotKind.Class && s.Start >= endSlot.End));
+            var superseded = supersedingMoments.Any(moment =>
+                moment.TimeLayoutItemId != end.TimeLayoutItemId &&
+                moment.At <= end.At &&
+                slots.Any(s => s.Id == moment.TimeLayoutItemId &&
+                               s.Kind == BellSlotKind.Class &&
+                               s.Start >= endSlot.End));
 
             if (superseded) result.Remove(end);
         }

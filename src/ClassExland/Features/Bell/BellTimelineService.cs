@@ -7,6 +7,29 @@ using Microsoft.Extensions.Logging;
 
 namespace ClassExland.Features.Bell;
 
+/// <summary>时间轴启动、空状态重试与休眠恢复的纯逻辑判定。</summary>
+public static class BellTimelineReconciliationPolicy
+{
+    public static readonly TimeSpan ResumeGap = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan NoneRetryInterval = TimeSpan.FromSeconds(1);
+
+    public static bool ShouldReconcile(
+        bool initialized,
+        bool requested,
+        VirtualTimeState state,
+        bool hasMoments,
+        DateTimeOffset now,
+        DateTimeOffset lastAttempt,
+        DateTimeOffset lastTick)
+    {
+        if (!initialized || requested) return true;
+        if (lastTick != default && now - lastTick >= ResumeGap) return true;
+        // 有完整时间轴时，首节课前的 None 是合法状态，不能每秒把它当重试而对账掉预告。
+        return state == VirtualTimeState.None && !hasMoments &&
+               (lastAttempt == default || now - lastAttempt >= NoneRetryInterval);
+    }
+}
+
 /// <summary>
 /// 唯一时间真相源：从宿主课表构建当天预备铃事件流，维护虚拟状态并为其他模块提供事件。
 /// 不重写非虚的 StartAsync/StopAsync 之外的定时器机制——这里自身是 IHostedService，
@@ -27,6 +50,10 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     private string? _scheduleSignature;
     private TimeSpan _lastClassStart = TimeSpan.MinValue;
     private bool _initialized;
+    private bool _subscribed;
+    private bool _reconcileRequested;
+    private DateTimeOffset _lastTickAt;
+    private DateTimeOffset _lastStateReconcileAt;
 
     private VirtualTimeState _virtualState = VirtualTimeState.None;
     private VirtualTimeState? _forcedState;
@@ -58,6 +85,9 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
 
     public DateTimeOffset? NextBellAt { get; private set; }
 
+    /// <summary>下一条实际预备铃；布局模块据此提前切换，不依赖可能被裁剪的预告时刻。</summary>
+    public BellMoment? NextPrepareBell { get; private set; }
+
     public IReadOnlyList<TimelineSegment> Segments => _segments;
 
     public TimelineSegment? CurrentSegment { get; private set; }
@@ -70,7 +100,16 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     {
         try
         {
-            _lessonsService.PostMainTimerTicked += OnMainTimerTicked;
+            if (!_subscribed)
+            {
+                _lessonsService.PostMainTimerTicked += OnMainTimerTicked;
+                _subscribed = true;
+            }
+            _initialized = false;
+            _lastTickAt = default;
+            _reconcileRequested = true;
+            // 宿主课表此时通常已经加载完成；立即对账，不再等第一次 tick。
+            OnMainTimerTicked(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
@@ -83,7 +122,10 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     {
         try
         {
-            _lessonsService.PostMainTimerTicked -= OnMainTimerTicked;
+            if (_subscribed) _lessonsService.PostMainTimerTicked -= OnMainTimerTicked;
+            _subscribed = false;
+            _lastTickAt = default;
+            _reconcileRequested = true;
         }
         catch
         {
@@ -96,6 +138,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     public void InvalidateSchedule()
     {
         _scheduleSignature = null;
+        _reconcileRequested = true;
         lock (_stateLock) _forcedState = null;
     }
 
@@ -148,24 +191,35 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         try
         {
             var now = ToOffset(_exactTime.GetCurrentLocalDateTime());
+            if (_lastTickAt != default &&
+                now - _lastTickAt >= BellTimelineReconciliationPolicy.ResumeGap)
+            {
+                // 休眠恢复后的第一个 tick 只对账，不补发同一天已经错过的历史事件。
+                _reconcileRequested = true;
+            }
+            _lastTickAt = now;
+
             EnsureSchedule(now);
             UpdateCurrentSegment(now);
+            UpdateNext(now);
 
             if (!_settings.EnableBell)
             {
-                UpdateNext(now);
+                if (_reconcileRequested || VirtualState == VirtualTimeState.None)
+                    ReconcileState(now);
                 return;
             }
 
-            if (!_initialized)
+            if (BellTimelineReconciliationPolicy.ShouldReconcile(
+                    _initialized, _reconcileRequested, _virtualState, _moments.Count > 0,
+                    now, _lastStateReconcileAt, _lastTickAt))
             {
-                _initialized = true;
-                FireMakeup(now);
-                SeedStateFromHistory(now);
+                ReconcileState(now);
             }
-
-            FireDue(now);
-            UpdateNext(now);
+            else
+            {
+                FireDue(now);
+            }
         }
         catch (Exception ex)
         {
@@ -180,15 +234,14 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var layout = plan?.TimeLayout;
         var signature = BuildSignature(plan);
 
-        if (_scheduleDate == now.Date && signature == _scheduleSignature && layout != null)
+        // 即使当前无课表也按签名缓存空时间轴；每秒仍会读取宿主并比较签名，
+        // 课表稍后加载完成时能立即重建，同时避免无课表时反复清空状态。
+        if (_scheduleDate == now.Date && signature == _scheduleSignature)
             return;
-
-        // 已经过完启动阶段的"热重载"：重建后必须重新推导状态，
-        // 否则 FireDue 会把当天所有已过去的时点当作未触发逐个补发（等于重放一上午的铃声）。
-        var wasRunning = _initialized;
 
         _scheduleDate = now.Date;
         _scheduleSignature = signature;
+        _reconcileRequested = true;
         _fired.Clear();
         Current = null;
 
@@ -254,8 +307,6 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
 
         _moments = BellTimelineCalculator.Build(slots, _settings.ToOptions(), now);
 
-        if (wasRunning) SeedStateFromHistory(now);
-
         _logger.LogInformation("已重建今日预备铃时间轴，共 {Count} 个事件。", _moments.Count);
     }
 
@@ -294,25 +345,24 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}";
     }
 
-    private void FireMakeup(DateTimeOffset now)
+    /// <summary>
+    /// 启动、热重载或休眠恢复后，用已经过去的时点直接推导当前状态，不补发历史铃声。
+    /// </summary>
+    private void ReconcileState(DateTimeOffset now)
     {
-        var window = TimeSpan.FromSeconds(Math.Max(0, _settings.MakeupWindowSeconds));
-        var makeup = BellTimelineCalculator.FindMakeup(_moments, now, window);
-        if (makeup == null) return;
-        // 只补发最近一个：更早的时点直接标记为已处理，避免启动时一次性弹出多条。
-        foreach (var earlier in _moments.Where(m => m.At < makeup.At)) _fired.Add(Key(earlier));
-        _logger.LogInformation("补发错过的预备铃事件：{Kind} @ {At}", makeup.Kind, makeup.At);
-        Fire(makeup);
+        _initialized = true;
+        _reconcileRequested = false;
+        _lastStateReconcileAt = now;
+        SeedStateFromHistory(now);
     }
 
     /// <summary>
-    /// 启动（或长时间休眠恢复）后，用"已经过去的时点"直接推导当前状态。
-    /// 不这么做的话 FireDue 会从当天最早的事件开始逐 tick 补发，等于把一上午的铃声
-    /// 与提醒全部回放一遍（实测午休启动连发 5 次上课状态切换）。
+    /// 用"已经过去的时点"直接推导当前状态。没有过去时点（包括无课表）时恢复 None，
+    /// 避免保留昨天或上一个课表的虚拟状态。
     /// </summary>
     private void SeedStateFromHistory(DateTimeOffset now)
     {
-        var state = _virtualState;
+        var state = VirtualTimeState.None;
         BellMoment? last = null;
         foreach (var moment in _moments.OrderBy(m => m.At))
         {
@@ -340,6 +390,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         lock (_stateLock)
         {
             previous = _forcedState ?? _virtualState;
+            if (_moments.Count == 0) _forcedState = null;
             _virtualState = state;
             current = _forcedState ?? _virtualState;
         }
@@ -414,8 +465,14 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     private void UpdateCurrentSegment(DateTimeOffset now) =>
         CurrentSegment = _segments.FirstOrDefault(s => s.Start <= now && now < s.End);
 
-    private void UpdateNext(DateTimeOffset now) =>
+    private void UpdateNext(DateTimeOffset now)
+    {
         NextBellAt = BellTimelineCalculator.NextAfter(_moments, now)?.At;
+        NextPrepareBell = _moments
+            .Where(m => m.Kind == BellMomentKind.PrepareBell && m.At > now)
+            .OrderBy(m => m.At)
+            .FirstOrDefault();
+    }
 
     private static string Key(BellMoment moment) =>
         $"{moment.At:O}|{(int)moment.Kind}|{moment.TimeLayoutItemId}";

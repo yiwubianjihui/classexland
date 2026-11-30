@@ -206,11 +206,12 @@ if (!$fastForward) {
 // parent 必须是父「提交 id」，不是 tree hash（history 的 head 存的就是提交 id）。
 $parent = $hasCommits ? (string)($history['devices'][$deviceName]['head'] ?? '') : '';
 $newHead = cx_tree_hash($flat);
-$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes);
+$newVersion = cx_new_version();
+$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes, $newVersion);
 if (!cx_save_history($history)) {
     cx_json_out(500, ['error' => 'history_write_failed']);
 }
-$version = cx_publish_files($state, $deviceName, $flat, $newHead, $baseHashes);
+$version = cx_publish_files($state, $deviceName, $flat, $newHead, $baseHashes, $newVersion);
 if (!cx_save_state($state)) {
     cx_json_out(500, ['error' => 'state_write_failed']);
 }

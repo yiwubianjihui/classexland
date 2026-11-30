@@ -51,6 +51,7 @@ internal sealed class DutyPopupWindow : Window
         DutyView view,
         string? message,
         TimeSpan autoCloseAfter,
+        string? title,
         Action<DutyPopupWindow> onClosed,
         ILogger logger)
     {
@@ -69,7 +70,7 @@ internal sealed class DutyPopupWindow : Window
 
         var primary = Screens.Primary;
         Width = primary is null ? PreferredWidth : GetFittingWidth(primary);
-        _card = BuildCard(view, message);
+        _card = BuildCard(view, message, title);
         if (primary is not null)
         {
             _card.MaxHeight = GetFittingMaxHeight(primary);
@@ -96,8 +97,9 @@ internal sealed class DutyPopupWindow : Window
         _autoClose.Tick += (_, _) => Dismiss();
     }
 
-    private static Border BuildCard(DutyView view, string? message)
+    private static Border BuildCard(DutyView view, string? message, string? title)
     {
+        var resolvedTitle = string.IsNullOrWhiteSpace(title) ? "值日提醒" : title.Trim();
         var accent = FindAccent(view);
         var primaryText = Color.FromArgb(255, 247, 249, 255);
         var secondaryText = Color.FromArgb(175, 185, 201, 222);
@@ -247,7 +249,7 @@ internal sealed class DutyPopupWindow : Window
                 },
                 new TextBlock
                 {
-                    Text = "值日提醒",
+                    Text = resolvedTitle,
                     FontSize = 11,
                     Foreground = new SolidColorBrush(Color.FromArgb(110, 185, 201, 222))
                 }
