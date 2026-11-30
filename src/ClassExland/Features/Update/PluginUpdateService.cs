@@ -155,16 +155,17 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
     /// </summary>
     public async Task<PluginUpdateResult> AutoCheckOnceAsync(CancellationToken ct = default)
     {
+        var snapshot = Status;
         if (File.Exists(_paths.Get(AutoCheckDisableFile)))
-            return new PluginUpdateResult { Ok = true, Stage = _state.Stage, Message = "自动检查已由标记文件关闭。" };
-        if (_state.Stage is PluginUpdateStage.Staged or PluginUpdateStage.RestartPending or PluginUpdateStage.Applying)
-            return new PluginUpdateResult { Ok = true, Stage = _state.Stage, Message = "已有待应用的更新，跳过自动检查。" };
+            return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "自动检查已由标记文件关闭。" };
+        if (snapshot.Staged || snapshot.Stage == PluginUpdateStage.Applying)
+            return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "已有待应用的更新，跳过自动检查。" };
         var now = _clock.UtcNow;
-        if (_state.LastCheckedAt is { } last && now - last < AutoCheckInterval)
-            return new PluginUpdateResult { Ok = true, Stage = _state.Stage, Message = "未到自动检查间隔。" };
+        if (snapshot.LastCheckedAt is { } last && now - last < AutoCheckInterval)
+            return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "未到自动检查间隔。" };
         var config = _configStore.Load();
         if (!config.CanSync() || string.IsNullOrWhiteSpace(config.HmacSecret) || File.Exists(_paths.Get("remote.disabled")))
-            return new PluginUpdateResult { Ok = true, Stage = _state.Stage, Message = "远程同步未启用或缺少 HMAC，跳过自动检查。" };
+            return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "远程同步未启用或缺少 HMAC，跳过自动检查。" };
         MarkChecked(now);
         // UpdateAsync 内部已捕获异常并把错误写进状态；这里只触发一次「检查 + 按需暂存」。
         return await UpdateAsync(true, false, ct);
