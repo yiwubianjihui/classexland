@@ -3,15 +3,21 @@ name: build
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
+    tags: [ 'v*', '[0-9]*' ]
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     name: 构建与发版
     runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
 
     steps:
       - name: 检出代码
@@ -21,6 +27,20 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
+      - name: 校验源码版本、PluginIndex 与 tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=(--source-only)
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            ARGS+=(--tag "$GITHUB_REF_NAME")
+          fi
+          python tools/verify_release_assets.py "${ARGS[@]}"
+
+      - name: 运行发布资产校验测试
+        shell: bash
+        run: python -m unittest discover -s tests -p test_verify_release_assets.py -v
 
       - name: 还原依赖
         run: dotnet restore ClassExland.sln
@@ -33,90 +53,110 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p cipx
-          CIPX=$(find src -type f -name '*.cipx' | head -n 1)
-          if [ -z "$CIPX" ]; then
-            echo "::error::未找到 .cipx 构建产物"
+          mapfile -t CIPX_FILES < <(find src -type f -name '*.cipx')
+          if [ "${#CIPX_FILES[@]}" -ne 1 ]; then
+            echo "::error::预期恰好一个 .cipx 构建产物，实际 ${#CIPX_FILES[@]} 个"
             exit 1
           fi
-          cp "$CIPX" cipx/ClassExland.cipx
-          echo "cipx: $CIPX -> cipx/ClassExland.cipx"
+          cp "${CIPX_FILES[0]}" cipx/ClassExland.cipx
+          echo "cipx: ${CIPX_FILES[0]} -> cipx/ClassExland.cipx"
 
-      - name: 校验包内 manifest.yml 与 csproj 版本一致
+      - name: 生成校验和与更新清单
         shell: bash
-        env:
-          PYTHONIOENCODING: utf-8
         run: |
-          python - <<'PY'
-          import re, sys, zipfile
+          set -euo pipefail
+          VERSION=$(python -c 'import re; from pathlib import Path; print(re.search(r"<Version>\s*([^<]+?)\s*</Version>", Path("src/ClassExland/ClassExland.csproj").read_text(encoding="utf-8-sig")).group(1))')
+          RELEASE_TAG="$VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          fi
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+          (
+            cd cipx
+            sha256sum ClassExland.cipx > SHA256SUMS
+            md5sum ClassExland.cipx > MD5SUMS
+          )
+          # 等价更新清单生成逻辑：cipx 的 SHA256/size 是唯一事实来源。
+          python - "$VERSION" "$RELEASE_URL" <<'PY'
+          import hashlib
+          import json
+          import re
+          import sys
+          from datetime import datetime, timezone
           from pathlib import Path
 
-          # Windows runner 的 Python 默认用 cp1252 输出，中文会抛 UnicodeEncodeError
-          try:
-              sys.stdout.reconfigure(encoding="utf-8")
-              sys.stderr.reconfigure(encoding="utf-8")
-          except Exception:
-              pass
-
-          csproj = Path("src/ClassExland/ClassExland.csproj").read_text(encoding="utf-8-sig")
-          m = re.search(r"<Version>\s*([^<]+?)\s*</Version>", csproj)
-          if not m:
-              sys.exit("csproj: 未找到 <Version>")
-          csproj_ver = m.group(1).strip()
-
+          version, release_url = sys.argv[1:]
           cipx = Path("cipx/ClassExland.cipx")
-          if not cipx.is_file():
-              sys.exit("未找到 cipx/ClassExland.cipx")
-          with zipfile.ZipFile(cipx) as z:
-              names = [n for n in z.namelist()
-                       if n.replace("\\", "/").split("/")[-1].lower() == "manifest.yml"]
-              if not names:
-                  sys.exit("cipx 包内未找到 manifest.yml")
-              manifest = z.read(names[0]).decode("utf-8-sig")
+          data = cipx.read_bytes()
+          download_path = "/remote/downloads/classexland/" + version + "/ClassExland.cipx"
+          entry = {
+              "version": version,
+              "downloadPath": download_path,
+              "downloadUrl": "https://classisland.yibianhui.cn" + download_path,
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "size": len(data),
+              "releaseUrl": release_url,
+              "publishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "minSupportedVersion": "1.0.0.21",
+              "cohort": "all",
+          }
+          update = {
+              "pluginId": "yibianhui.classexland",
+              "channel": "stable",
+              "latestVersion": version,
+              **entry,
+              "versions": {version: entry},
+          }
+          Path("cipx/update.json").write_text(
+              json.dumps(update, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+          )
 
-          mv = re.search(r"(?m)^\s*version:\s*(\S+)\s*$", manifest)
-          if not mv:
-              sys.exit("manifest.yml: 未找到 version")
-          manifest_ver = mv.group(1).strip()
-
-          print(f"csproj={csproj_ver}  manifest={manifest_ver}")
-          if csproj_ver != manifest_ver:
-              sys.exit(f"版本不一致: csproj={csproj_ver} manifest={manifest_ver}")
-          print("版本校验通过")
+          # 插件市场只认 Release 正文里的 CLASSISLAND_PKG_MD5 注释块，正文取自 CHANGELOG 对应版本段落。
+          md5 = Path("cipx/MD5SUMS").read_text(encoding="ascii").split()[0]
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8-sig")
+          section = re.search(
+              r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              changelog, re.M | re.S,
+          )
+          notes = "## ClassExland " + version + "\n\n" + (section.group(1).strip() if section else "") + "\n\n"
+          notes += '<!-- CLASSISLAND_PKG_MD5 {"ClassExland.cipx": "' + md5 + '"} -->\n'
+          Path("cipx/RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           PY
 
-      - name: 检查 tag 与版本是否一致（提示性）
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: 发布前校验全部资产
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          VER=$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' src/ClassExland/ClassExland.csproj | tr -d '[:space:]')
-          echo "tag=$TAG  csproj=$VER"
-          if [ "$TAG" != "$VER" ]; then
-            echo "::warning::tag 与 csproj 版本不一致，请确认是否故意为之"
+          set -euo pipefail
+          VERSION=$(python -c 'import re; from pathlib import Path; print(re.search(r"<Version>\s*([^<]+?)\s*</Version>", Path("src/ClassExland/ClassExland.csproj").read_text(encoding="utf-8-sig")).group(1))')
+          ARGS=(--assets-dir cipx --version "$VERSION")
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            ARGS+=(--tag "$GITHUB_REF_NAME")
           fi
+          python tools/verify_release_assets.py "${ARGS[@]}"
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: ClassExland-${{ github.sha }}
-          path: cipx/ClassExland.cipx
+          path: |
+            cipx/ClassExland.cipx
+            cipx/SHA256SUMS
+            cipx/MD5SUMS
+            cipx/update.json
+            cipx/RELEASE_NOTES.md
           if-no-files-found: error
 
-      - name: 生成 SHA256SUMS
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd cipx
-          sha256sum ClassExland.cipx > SHA256SUMS
-          cat SHA256SUMS
-
       - name: 发布 Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          # vX.Y.Z.W 兼容手动标签；PluginIndex 只发现数字标签 X.Y.Z.W。
+          tag_name: ${{ github.ref_name }}
+          # 正文必须带 CLASSISLAND_PKG_MD5 块，插件市场靠它确认包完整性。
+          body_path: cipx/RELEASE_NOTES.md
           files: |
             cipx/ClassExland.cipx
             cipx/SHA256SUMS
-          generate_release_notes: true
+            cipx/MD5SUMS
+            cipx/update.json
           fail_on_unmatched_files: true

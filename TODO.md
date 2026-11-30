@@ -87,3 +87,32 @@
 - [x] 同步成功且版本变化时通知，最短间隔 10 分钟，不含姓名。
 - [x] 允许本地校验后推送配置快照；插件二进制仍不发布。
 - [x] D 盘不足时，新增长期构建/临时产物转 F 盘。
+
+---
+
+## 2026-12-01 双通道插件发布与远程自动更新
+
+> 分支：`feat/remote-plugin-update-20261201`。目标：插件市场发布 + 现有服务器远程自动更新。
+
+| # | 任务 | 状态 | 负责 | 产物 |
+|---|---|---|---|---|
+| 46 | 核查 ClassIsland 更新 API 与市场格式 | ✅ | research-team | 官方文档 + 程序集证据 |
+| 47 | 建立分支与更新协议设计 | ✅ | team-lead | 本文件 + `docs/DESIGN-REMOTE-PLUGIN-UPDATE-20261201.md` |
+| 48 | 服务端版本清单与下载端点 | ✅ | server-dev | `server/remote-station/update.php` + `update-channel.example.json` |
+| 49 | 客户端签名更新器 | ✅ | updater-dev | `src/ClassExland.Updater/`（等待退出/改名切换/失败回滚/重启） |
+| 50 | 远程命令、状态与通知 | ✅ | remote-dev | `plugin.check` / `plugin.update` / `plugin.status` |
+| 51 | 插件市场发布 | 🔄 | release-dev | `plugin-index.yml` 已按官方字段修正；tag/Release/PR **待用户确认** |
+| 52 | 测试、构建与文档收尾 | ✅ | team-lead | 373 单测全绿；Python 工具测试通过；PHP lint 待部署时执行 |
+| 53 | 自动更新档位收敛为「只暂存、不自动重启」 | ✅ | team-lead | `PluginUpdateService.AutoCheckOnceAsync`（6 小时节流 + `plugin-update.disabled`） |
+| 54 | 设置页与看板拆成「检查 / 下载暂存 / 应用并重启」 | ✅ | team-lead | `RemoteSettingsPage`、`LoopbackWebPage`、`LoopbackCommandCatalog` |
+| 55 | Release 正文补插件市场 MD5 块 | ✅ | docs-dev | `.github/workflows/build.yml` + `tools/verify_release_assets.py` |
+| 56 | 服务端部署与发布 | ⬜ | 用户确认后执行 | 见 `docs/HANDOVER-20261201.md` 第 4 节清单 |
+
+### 安全默认值
+
+- [x] 更新包必须校验 SHA256 与 HMAC，拒绝路径穿越和错误插件 ID。
+- [x] 替换前备份当前插件，失败自动回滚。
+- [x] **插件永不自动重启宿主**：后台每 6 小时检查，发现新版本只下载校验并暂存；应用与重启必须由人显式触发。
+- [x] 远程立即更新必须显式确认（`restart=now` + `confirm=yes`）。
+- [x] 插件市场路线只发布经过验证的 `1.0.0.22`，不复用已发布 tag。
+- [x] 本轮不执行任何对外动作：不 push `main`、不打 tag、不发 Release、不部署服务端、不提 PluginIndex PR。

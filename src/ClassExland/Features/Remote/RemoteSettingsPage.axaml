@@ -23,6 +23,26 @@
                 </StackPanel>
             </Border>
 
+            <Border CornerRadius="6" Padding="12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="5">
+                    <TextBlock Text="插件更新" FontWeight="SemiBold" />
+                    <TextBlock x:Name="PluginCurrentVersionText" />
+                    <TextBlock x:Name="PluginRemoteVersionText" />
+                    <TextBlock x:Name="PluginStageText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="PluginErrorText" TextWrapping="Wrap" Opacity="0.8" />
+                    <TextBlock x:Name="PluginUpdateStatusText" TextWrapping="Wrap" Opacity="0.8" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="PluginCheckButton" Content="检查插件更新" Click="ButtonPluginCheck_OnClick" />
+                        <Button x:Name="PluginUpdateButton" Content="下载更新（暂存）" Click="ButtonPluginUpdate_OnClick" />
+                        <Button x:Name="PluginApplyButton" Content="应用并重启" Click="ButtonPluginApply_OnClick" />
+                    </StackPanel>
+                    <TextBlock Text="插件不会自动重启：后台每 6 小时检查一次，发现新版本只下载校验并暂存；何时应用由你决定。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button x:Name="RefreshButton" Content="刷新状态" Click="ButtonRefresh_OnClick" />
                 <Button x:Name="PollButton" Content="检查更新" Click="ButtonPoll_OnClick" />

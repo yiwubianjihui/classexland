@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using ClassExland.Contracts;
+using ClassExland.Features.Bridge;
 using ClassExland.Infra;
 using ClassIsland.Core.Abstractions.Controls;
 
@@ -17,17 +18,22 @@ public partial class RemoteSettingsPage : SettingsPageBase
     private readonly IRemoteSyncService _sync;
     private readonly RemoteConfigStore _configStore;
     private readonly IPluginPaths _paths;
+    private readonly ICommandDispatcher _commands;
+    private JsonElement _pluginStatus;
+    private string? _pluginActionMessage;
     private RemoteVersionPage? _versionPage;
     private bool _busy;
 
     public RemoteSettingsPage(
         IRemoteSyncService sync,
         RemoteConfigStore configStore,
-        IPluginPaths paths)
+        IPluginPaths paths,
+        ICommandDispatcher commands)
     {
         _sync = sync;
         _configStore = configStore;
         _paths = paths;
+        _commands = commands;
         InitializeComponent();
         DataContext = this;
         PluginVersionText.Text = $"ClassExland 插件版本：{typeof(RemoteSettingsPage).Assembly.GetName().Version}";
@@ -56,7 +62,77 @@ public partial class RemoteSettingsPage : SettingsPageBase
             .Where(text => !string.IsNullOrWhiteSpace(text)));
         MessageText.Text = RemoteSettingsRedaction.Sanitize(message, cfg);
         MessageText.IsVisible = !string.IsNullOrWhiteSpace(MessageText.Text);
+        RefreshPluginStatus();
     }
+
+    private async void RefreshPluginStatus()
+    {
+        var cfg = _configStore.Load();
+        try
+        {
+            var result = await _commands.ExecuteAsync(
+                new CommandRequest(CommandNames.Plugin.Status, new Dictionary<string, string?>(), "settings", false, true));
+            _pluginStatus = result.Ok ? ReadCommandData(result.Data) : default;
+            var current = DisplayPluginField("currentVersion", $"ClassExland {typeof(RemoteSettingsPage).Assembly.GetName().Version}");
+            var latest = DisplayPluginField("latestVersion");
+            var stage = DisplayPluginField("stage", "尚未检查");
+            var error = DisplayPluginField("lastError");
+            var staged = ReadPluginBool(_pluginStatus, "staged");
+            PluginCurrentVersionText.Text = $"当前插件版本：{current}";
+            PluginRemoteVersionText.Text = $"远端插件版本：{latest}";
+            PluginStageText.Text = $"更新阶段：{stage}；已暂存待应用：{(staged switch { true => "是", false => "否", _ => "未知" })}";
+            PluginErrorText.Text = string.IsNullOrWhiteSpace(error) ? "上次错误：无" : "上次错误：" + error;
+            PluginErrorText.IsVisible = !string.IsNullOrWhiteSpace(error);
+            PluginUpdateStatusText.Text = RemoteSettingsRedaction.Sanitize(
+                _pluginActionMessage ?? (result.Ok ? DisplayPluginField("message") : result.Message), cfg);
+        }
+        catch (Exception ex)
+        {
+            _pluginStatus = default;
+            PluginCurrentVersionText.Text = $"当前插件版本：{typeof(RemoteSettingsPage).Assembly.GetName().Version}";
+            PluginRemoteVersionText.Text = "远端插件版本：不可用";
+            PluginStageText.Text = "更新阶段：不可用";
+            PluginErrorText.Text = "上次错误：" + RemoteSettingsRedaction.Sanitize(ex.Message, cfg);
+            PluginErrorText.IsVisible = true;
+            PluginUpdateStatusText.Text = "更新服务暂不可用。";
+        }
+    }
+
+    private string DisplayPluginField(string name, string fallback = "尚无")
+    {
+        if (!TryGetPluginField(_pluginStatus, name, out var value)) return fallback;
+        var text = RemoteSettingsRedaction.Sanitize(value);
+        return string.IsNullOrWhiteSpace(text) ? fallback : text;
+    }
+
+    private static JsonElement ReadCommandData(object? data)
+    {
+        var element = data is JsonElement json ? json.Clone() : JsonSerializer.SerializeToElement(data);
+        if (element.ValueKind != JsonValueKind.Object) return element;
+        foreach (var key in new[] { "Data", "data" })
+            if (element.TryGetProperty(key, out var nested) && nested.ValueKind == JsonValueKind.Object)
+                return nested.Clone();
+        return element;
+    }
+
+    private static bool TryGetPluginField(JsonElement element, string name, out string value)
+    {
+        value = "";
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        foreach (var property in element.EnumerateObject())
+        {
+            if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+            {
+                value = property.Value.ToString();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool? ReadPluginBool(JsonElement element, string name)
+        => TryGetPluginField(element, name, out var value) && bool.TryParse(value, out var parsed) ? parsed : null;
 
     private void SetBusy(bool value)
     {
@@ -68,6 +144,9 @@ public partial class RemoteSettingsPage : SettingsPageBase
         LoadVersionsButton.IsEnabled = !value;
         DiffButton.IsEnabled = !value;
         RollbackButton.IsEnabled = !value;
+        PluginCheckButton.IsEnabled = !value;
+        PluginUpdateButton.IsEnabled = !value;
+        PluginApplyButton.IsEnabled = !value;
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -87,6 +166,53 @@ public partial class RemoteSettingsPage : SettingsPageBase
     }
 
     private void ButtonRefresh_OnClick(object? sender, RoutedEventArgs e) => RefreshStatus();
+
+    private async void ButtonPluginCheck_OnClick(object? sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            _pluginActionMessage = null;
+            var result = await _commands.ExecuteAsync(
+                new CommandRequest(CommandNames.Plugin.Check, new Dictionary<string, string?>(), "settings", false, true));
+            _pluginActionMessage = result.Message;
+            if (result.Ok) _pluginStatus = ReadCommandData(result.Data);
+            PluginUpdateStatusText.Text = RemoteSettingsRedaction.Sanitize(result.Message, _configStore.Load());
+        });
+    }
+
+    private async void ButtonPluginUpdate_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (!await SettingsConfirmation.ConfirmAsync(owner, "下载插件更新",
+                "将下载并校验插件更新包，校验通过后暂存在插件目录旁；此步骤不会应用、也不会重启 ClassIsland。确定继续吗？", "确认下载"))
+            return;
+        await RunAsync(async () =>
+        {
+            _pluginActionMessage = null;
+            var result = await _commands.ExecuteAsync(new CommandRequest(CommandNames.Plugin.Update,
+                new Dictionary<string, string?> { ["restart"] = "auto", ["confirm"] = "yes" }, "settings", true, false));
+            _pluginActionMessage = result.Message;
+            if (result.Ok) _pluginStatus = ReadCommandData(result.Data);
+            PluginUpdateStatusText.Text = RemoteSettingsRedaction.Sanitize(result.Message, _configStore.Load());
+        });
+    }
+
+    private async void ButtonPluginApply_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (!await SettingsConfirmation.ConfirmAsync(owner, "应用并重启",
+                "将用已暂存的更新替换插件目录，ClassIsland 会立即正常退出并由更新器重新启动。上课期间请不要执行。确定继续吗？", "确认应用"))
+            return;
+        await RunAsync(async () =>
+        {
+            _pluginActionMessage = null;
+            var result = await _commands.ExecuteAsync(new CommandRequest(CommandNames.Plugin.Update,
+                new Dictionary<string, string?> { ["restart"] = "now", ["confirm"] = "yes" }, "settings", true, false));
+            _pluginActionMessage = result.Message;
+            if (result.Ok) _pluginStatus = ReadCommandData(result.Data);
+            PluginUpdateStatusText.Text = RemoteSettingsRedaction.Sanitize(result.Message, _configStore.Load());
+        });
+    }
 
     private async void ButtonPoll_OnClick(object? sender, RoutedEventArgs e)
     {

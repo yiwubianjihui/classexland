@@ -31,6 +31,11 @@ public static class LoopbackCommandCatalog
     {
         Def(CommandNames.Status, "运行状态", "状态", "读取当前上课状态、下一节课与 IPC 状态。", "{}"),
         Def(CommandNames.Version, "插件版本", "状态", "读取插件版本与桥协议版本。", "{}"),
+        Def(CommandNames.Plugin.Status, "插件更新状态", "更新", "读取当前/远端插件版本、更新阶段、上次错误与待重启状态。", "{}"),
+        Def(CommandNames.Plugin.Check, "检查插件更新", "更新", "只读检查远端插件版本，不下载、不应用更新。", "{}"),
+        Def(CommandNames.Plugin.Update, "下载或应用插件更新", "更新", "下载、校验并暂存更新；默认只暂存不重启，restart=now 才应用并重启。高危操作。", """{"restart":"auto","confirm":""}""",
+            Arg("restart", "重启方式", hint: "auto：仅下载暂存，不重启；now：应用并请求重启"),
+            Arg("confirm", "二次确认", hint: "Apply 时必须填 yes")),
         Def(CommandNames.Web.Commands, "命令清单", "状态", "读取本白名单及参数元数据。", "{}"),
         Def(CommandNames.Remote.Status, "远程同步状态", "远程", "读取远程开关、版本、同步结果与最近上传时间。", "{}"),
         Def(CommandNames.Remote.Sync, "立即同步", "远程", "拉取并应用服务端配置；本地有未上传改动时不会覆盖。", "{}"),

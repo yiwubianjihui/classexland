@@ -87,6 +87,25 @@ public static class LoopbackWebPage
             <p class="hint">上传会发生服务器确认；高危版本操作还需二次确认。本机回滚不恢复 bridge/remote 等密钥文件。</p>
           </section>
 
+          <section class="card" id="pluginUpdateCard">
+            <div class="row"><h2 style="flex:1">插件版本与更新</h2><span class="badge" id="pluginUpdateBadge">未知</span></div>
+            <div class="metrics">
+              <div class="metric"><span>当前插件版本</span><strong id="pluginCurrentVersion">—</strong></div>
+              <div class="metric"><span>远端插件版本</span><strong id="pluginLatestVersion">—</strong></div>
+              <div class="metric"><span>更新阶段</span><strong id="pluginUpdateStage">—</strong></div>
+              <div class="metric"><span>暂存状态</span><strong id="pluginRestartPending">—</strong></div>
+              <div class="metric"><span>最近检查</span><strong id="pluginCheckedAt">—</strong></div>
+              <div class="metric"><span>更新说明</span><strong id="pluginUpdateDetail">—</strong></div>
+            </div>
+            <p class="hint" id="pluginUpdateError" hidden></p>
+            <div class="row">
+              <button class="primary" id="pluginCheckBtn" onclick="checkPluginUpdate()">检查插件更新</button>
+              <button id="pluginStageBtn" onclick="stagePluginUpdate()">下载更新（暂存）</button>
+              <button class="danger" id="pluginUpdateBtn" onclick="applyPluginUpdate()">应用并重启</button>
+            </div>
+            <p class="hint">检查不会下载；下载只做校验与暂存，不会重启 ClassIsland；应用会立即正常退出并重启宿主，上课期间请勿执行。</p>
+          </section>
+
           <div class="grid">
             <button onclick="switchLayout('class')">切到上课布局</button>
             <button onclick="switchLayout('break')">切到下课布局</button>
@@ -163,7 +182,7 @@ public static class LoopbackWebPage
         function currentCommand() { return COMMANDS.find(function (c) { return c.name === $('commandSelect').value; }) || null; }
         function setBusy(value) {
           busy = value;
-          ['syncBtn', 'uploadBtn', 'dryRunBtn', 'applyBtn', 'commandSelect', 'categorySelect', 'argsEditor'].forEach(function (id) { $(id).disabled = value; });
+          ['syncBtn', 'uploadBtn', 'pluginCheckBtn', 'pluginUpdateBtn', 'dryRunBtn', 'applyBtn', 'commandSelect', 'categorySelect', 'argsEditor'].forEach(function (id) { $(id).disabled = value; });
           $('commandState').textContent = value ? '执行中…' : '';
           updateApplyState();
         }
@@ -266,6 +285,48 @@ public static class LoopbackWebPage
         async function createSnapshot() {
           if (busy || !confirm('创建当前安全配置快照？')) return;
           await runNamed('config.snapshot', {}, true); await refreshVersions();
+        }
+
+        async function checkPluginUpdate() {
+          if (busy) return;
+          await runNamed('plugin.check', {}, false);
+          await refreshPluginUpdate();
+        }
+
+        async function stagePluginUpdate() {
+          if (busy) return;
+          if (!confirm('将下载并校验插件更新包，校验通过后暂存；此步骤不会应用、也不会重启 ClassIsland。确定继续吗？')) return;
+          const r = await runNamed('plugin.update', { restart: 'auto', confirm: 'yes' }, true);
+          if (r && r.ok) await refreshPluginUpdate();
+        }
+
+        async function applyPluginUpdate() {
+          if (busy) return;
+          if (!confirm('将用已暂存的更新替换插件目录，ClassIsland 会立即退出并重启。上课期间请勿执行。确定继续吗？')) return;
+          const r = await runNamed('plugin.update', { restart: 'now', confirm: 'yes' }, true);
+          if (r && r.ok) await refreshPluginUpdate();
+        }
+
+        async function refreshPluginUpdate() {
+          try {
+            const r = await post('/api/command', { command: 'plugin.status', args: {}, apply: false, dryRun: true });
+            if (!r.ok) { $('pluginUpdateBadge').textContent = '不可用'; $('pluginUpdateBadge').className = 'badge warn'; $('pluginUpdateDetail').textContent = r.message || '更新服务不可用'; return; }
+            const d = payload(r);
+            $('pluginCurrentVersion').textContent = d.currentVersion || '—';
+            $('pluginLatestVersion').textContent = d.latestVersion || '—';
+            $('pluginUpdateStage').textContent = d.stage || '尚未检查';
+            $('pluginRestartPending').textContent = d.staged === true ? '已暂存待应用' : '无暂存更新';
+            $('pluginCheckedAt').textContent = fmtTime(d.lastCheckedAt);
+            $('pluginUpdateDetail').textContent = d.message || '—';
+            $('pluginUpdateError').hidden = !d.lastError;
+            $('pluginUpdateError').textContent = d.lastError ? '上次错误：' + d.lastError : '';
+            const stage = String(d.stage || '').toLowerCase();
+            let text = d.updateAvailable === true ? '有可用更新' : '已是最新'; let cls = d.updateAvailable === true ? 'warn' : 'ok';
+            if (stage === 'failed') { text = '更新失败'; cls = 'error'; }
+            else if (d.staged === true) { text = '待应用'; cls = 'warn'; }
+            else if (['checking', 'downloading', 'applying'].indexOf(stage) >= 0) { text = '更新中'; cls = 'warn'; }
+            $('pluginUpdateBadge').textContent = text; $('pluginUpdateBadge').className = 'badge ' + cls;
+          } catch (_) { $('pluginUpdateBadge').textContent = '不可用'; $('pluginUpdateBadge').className = 'badge warn'; }
         }
 
         async function refreshRemote() {
@@ -390,8 +451,9 @@ public static class LoopbackWebPage
         refresh();
         refreshRemote();
         refreshVersions();
+        refreshPluginUpdate();
         loadCommands();
-        setInterval(function () { if (!busy) { refresh(); refreshRemote(); } }, 30000);
+        setInterval(function () { if (!busy) { refresh(); refreshRemote(); refreshPluginUpdate(); } }, 30000);
         </script>
         </body></html>
         """;

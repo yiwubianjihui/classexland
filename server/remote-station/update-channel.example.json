@@ -1,0 +1,19 @@
+{
+  "pluginId": "yibianhui.classexland",
+  "channel": "stable",
+  "latestVersion": "1.0.0.22",
+  "versions": {
+    "1.0.0.22": {
+      "version": "1.0.0.22",
+      "downloadPath": "/remote/downloads/classexland/1.0.0.22/ClassExland.cipx",
+      "downloadUrl": "https://classisland.yibianhui.cn/remote/downloads/classexland/1.0.0.22/ClassExland.cipx",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 1,
+      "releaseUrl": "https://github.com/yiwubianjihui/classexland/releases/tag/1.0.0.22",
+      "publishedAt": "2026-12-01T00:00:00+00:00",
+      "minSupportedVersion": "1.0.0.21",
+      "cohort": "all"
+    }
+  },
+  "_comment": "示例中的 SHA256/size 必须由 generate_plugin_update_manifest.py 按真实 cipx 替换；发布工具会输出带 PHP guard 的 data/update-channel.php。"
+}

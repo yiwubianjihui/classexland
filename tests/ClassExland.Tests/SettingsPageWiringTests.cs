@@ -59,9 +59,31 @@ public sealed class SettingsPageWiringTests
 
         Assert.Contains("打开 remote.json", xaml);
         Assert.Contains("版本管理", xaml);
+        Assert.Contains("PluginCurrentVersionText", xaml);
+        Assert.Contains("PluginRemoteVersionText", xaml);
+        Assert.Contains("PluginStageText", xaml);
+        Assert.Contains("PluginErrorText", xaml);
+        Assert.Contains("检查插件更新", xaml);
+        Assert.Contains("下载更新（暂存）", xaml);
+        Assert.Contains("应用并重启", xaml);
         Assert.DoesNotContain("ServerUrl", xaml);
         Assert.DoesNotContain("BearerToken", xaml);
         Assert.DoesNotContain("HmacSecret", xaml);
+    }
+
+    [Fact]
+    public void Remote设置页插件更新入口复用命令安全链()
+    {
+        var code = File.ReadAllText(Path.Combine(RepoRoot, "src", "ClassExland", "Features", "Remote", "RemoteSettingsPage.axaml.cs"));
+
+        Assert.Contains("CommandNames.Plugin.Status", code);
+        Assert.Contains("CommandNames.Plugin.Check", code);
+        Assert.Contains("CommandNames.Plugin.Update", code);
+        Assert.Contains("[\"confirm\"] = \"yes\"", code);
+        Assert.Contains("\"settings\", true, false", code);
+        Assert.Contains("SettingsConfirmation.ConfirmAsync", code);
+        Assert.Contains("PluginStageText.Text", code);
+        Assert.Contains("PluginErrorText.Text", code);
     }
 
     [Fact]

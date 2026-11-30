@@ -39,7 +39,7 @@ public class LoopbackWebViewTests
             CommandNames.Config.Set, CommandNames.Config.Rollback,
             CommandNames.Remote.Upload, CommandNames.Remote.Rollback,
             CommandNames.Profile.Switch, CommandNames.ClassState.Set,
-            CommandNames.Web.Stop
+            CommandNames.Plugin.Update, CommandNames.Web.Stop
         })
         {
             var definition = LoopbackCommandCatalog.Find(command);
@@ -61,6 +61,17 @@ public class LoopbackWebViewTests
         Assert.Contains("/api/upload", html);
         Assert.Contains("config.rollback", html);
         Assert.Contains("remote.rollback", html);
+        Assert.Contains("id=\"pluginUpdateCard\"", html);
+        Assert.Contains("id=\"pluginCurrentVersion\"", html);
+        Assert.Contains("id=\"pluginLatestVersion\"", html);
+        Assert.Contains("id=\"pluginUpdateStage\"", html);
+        Assert.Contains("id=\"pluginUpdateError\"", html);
+        Assert.Contains("checkPluginUpdate()", html);
+        Assert.Contains("stagePluginUpdate()", html);
+        Assert.Contains("applyPluginUpdate()", html);
+        Assert.Contains("plugin.update", html);
+        Assert.Contains("restart: 'auto', confirm: 'yes'", html);
+        Assert.Contains("restart: 'now', confirm: 'yes'", html);
         Assert.Contains("headers.Authorization = 'Bearer ' + token", html, StringComparison.Ordinal);
         Assert.DoesNotContain("TODO", html, StringComparison.OrdinalIgnoreCase);
     }

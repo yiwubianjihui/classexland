@@ -569,3 +569,39 @@ NullReferenceException at MainWindowLine.PreProcessNotificationContent line 660
 （"单节课四个时刻"改成"前面有课间才响铃"、`-1` 从"回落默认"改成"关闭"），
 新增"连排两节之间不插预备铃""新建节次默认不启用"等用例。
 实机：1.0.0.16 已部署（md5 `5DCEAFF1…`），宿主运行中，重启生效。
+
+## 2026-12-01 00:30 · 1.0.0.22（远程自动更新收敛为「只暂存、不自动重启」）
+
+上一轮四路并行（服务端端点 / 客户端更新器 / 远程命令与看板 / 插件市场 CI）代码已合到
+`feat/remote-plugin-update-20261201`，但集成阶段断在「后台检查没接线」和「插件市场清单字段」两处。
+本轮按用户决策收口：
+
+**① 自动更新档位定稿：检查 + 下载暂存，永不自动重启。**
+`PluginUpdateService` 原来的 `PeriodicTimer` 只做一件事——发现 `RestartPending` 就自动应用，
+这等于让插件自己重启宿主。现在换成 `RunAutoCheckLoopAsync`：启动 90 秒后首次检查，之后每 5 分钟醒一次、
+按 6 小时节流；`UpdateAsync(apply:true, restartNow:false)` 停在 `Staged` 就返回，
+只有显式 `restartNow:true` 才进 `ApplyStagedCore`。节流时间写进状态文件（`LastCheckedAt`），跨重启有效。
+远程未配置、缺 HMAC 或存在 `remote.disabled` 时安静跳过；要彻底关掉自动检查就放 `plugin-update.disabled`。
+
+**② 三个动作分开，避免「点一下就重启」。**
+设置页、本机看板、CLI 统一成「检查 / 下载暂存 / 应用并重启」：`plugin.update --restart auto` 只下载，
+`--restart now` 才应用。`plugin.status` 增加 `staged` 与 `lastCheckedAt`，看板把「重启状态」改成「暂存状态」。
+
+**③ 两个真实缺陷顺手修掉。**
+- 上次停在 `Applying`（宿主退出、更新器没来得及收尾）会让状态永远卡住、自动检查永久跳过。
+  启动时按「已加载版本是否等于目标版本」收敛：相等 → `Succeeded` 并补发一次性通知；否则 → `Failed` 并提示查备份。
+- `StartAsync` 里解析安装目录失败会直接抛出，拖垮插件加载。现在整体 try/catch，退化为 `Disabled` 并记录原因。
+
+**④ 插件市场清单按官方字段修正。**
+官方定义 `assetsRoot = <默认分支>/<插件项目相对路径>`，本项目应为 `main/src/ClassExland`（索引还要用它取 README/icon），
+原来写的 `main` 取不到；`tagPattern` 不是官方字段，删掉。同时补上市场强制要求的 Release 正文校验块
+`<!-- CLASSISLAND_PKG_MD5 {"ClassExland.cipx": "<md5>"} -->`，CI 从 CHANGELOG 对应版本段落生成
+`cipx/RELEASE_NOTES.md` 并用 `body_path` 发布（原来只有 `generate_release_notes`，市场认不出包）。
+
+验证：构建 0 错误；单测 **373/373**（新增自动检查节流、标记文件关闭、中断恢复、暂存不重启等 9 例）；
+`verify_release_assets.py` 源码校验通过；用真实 cipx 走了一遍「SHA256SUMS / MD5SUMS / update.json /
+RELEASE_NOTES.md」全量资产校验，`release verification passed`。本机无 PHP，`update.php` 的
+`php -l` 与 6 条端点集成测试留到部署时在服务器执行。
+
+对外动作（推 main、打 tag、发 Release、上传服务端、提交 PluginIndex PR）本轮全部未执行，清单见
+`docs/HANDOVER-20261201.md`。
