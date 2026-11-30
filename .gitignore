@@ -10,6 +10,9 @@ TestResults/
 *.log
 build*.log
 
+# 仅放行已脱敏、带索引的 v1.0.0.21 部署证据日志
+!docs/deploy-evidence/v1.0.0.21/20261130/logs/*.log
+
 # 本地运行产物
 data/
 

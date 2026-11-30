@@ -1,0 +1,73 @@
+
+-------------------------------------------------------------------------------
+   ROBOCOPY     ::     Windows 的可靠文件复制
+-------------------------------------------------------------------------------
+
+  开始时间: 2026年11月30日 8:37:31
+        源= E:\ClassExland-v1.0.0.21-部署包\ClassIsland-20\
+      目标: D:\ClassIsland-20\
+
+      文件: *.*
+
+  执行目录: Backups
+	    Cache
+	    Logs
+
+      选项: *.* /NDL /NFL /S /E /DCOPY:DA /COPY:DAT /PURGE /MIR /Z /NP /MT:16 /R:2 /W:2
+
+------------------------------------------------------------------------------
+
+	  *多余文件   		   19067	D:\ClassIsland-20\data\Settings.json.bak
+	  *多余文件   		      41	D:\ClassIsland-20\data\Config\EnabledThemes.json.bak
+	*多余目录         -1	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\
+	  *多余文件   		       0	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\.disabled
+	  *多余文件   		       2	D:\ClassIsland-20\data\Config\ReadAnnouncements.json.bak
+	  *多余文件   		     296	D:\ClassIsland-20\data\Config\Tutorial.json.bak
+	  *多余文件   		   83968	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\DutyListPlugin.dll
+	  *多余文件   		   34556	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\DutyListPlugin.pdb
+	  *多余文件   		    2058	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\icon.png
+	  *多余文件   		     402	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\manifest.yml
+	  *多余文件   		    5680	D:\ClassIsland-20\data\Plugins\dutylist.jimmyxiao\README.md
+	  *多余文件   		   93891	D:\ClassIsland-20\data\Profiles\YBH.json.bak
+	*多余目录         -1	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\
+	  *多余文件   		       0	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\.disabled
+	  *多余文件   		  111104	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\ClassIsland.DutyRoster.dll
+	  *多余文件   		    4913	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\icon.png
+	  *多余文件   		     464	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\manifest.yml
+	  *多余文件   		    2311	D:\ClassIsland-20\data\Plugins\gordon.dutyroster\README.md
+	  *多余文件   		    1854	D:\ClassIsland-20\data\Config\Automations\Default.json.bak
+	  *多余文件   		    5656	D:\ClassIsland-20\data\Config\ComponentLayouts\Default.json.bak
+	  *多余文件   		    9975	D:\ClassIsland-20\data\Config\ComponentLayouts\offclass.json.bak
+	  *多余文件   		     288	D:\ClassIsland-20\data\Config\Management\Credentials.json.bak
+	  *多余文件   		     305	D:\ClassIsland-20\data\Config\Management\Policy.json.bak
+	*多余目录         -1	D:\ClassIsland-20\data\Config\Plugins\yibianhui.trialhomework\
+	  *多余文件   		     960	D:\ClassIsland-20\data\Config\Plugins\yibianhui.trialhomework\Settings.json
+	  *多余文件   		     960	D:\ClassIsland-20\data\Config\Plugins\yibianhui.trialhomework\Settings.json.bak
+	  *多余文件   		    5835	D:\ClassIsland-20\data\Config\Plugins\dutylist.jimmyxiao\duty.json.bak
+	  *多余文件   		    1589	D:\ClassIsland-20\data\Config\Plugins\gordon.dutyroster\值日表.txt.bak-20261105-164231
+	  *多余文件   		    4909	D:\ClassIsland-20\data\Config\Plugins\dutylist.jimmyxiao\duty.json.bak-20261105-164231
+	  *多余文件   		     925
+D:\ClassIsland-20\data\Config\Plugins\gordon.dutyroster\值日表.txt.bak-20261105-234824	  *多余文件   		   53877	D:\ClassIsland-20\data\Config\PluginsIndex\Default\index.v2.json.bak
+	  *多余文件   		    4914	D:\ClassIsland-20\data\Config\Plugins\dutylist.jimmyxiao\duty.json.bak-20261105-234824
+	  *多余文件   		    2210	D:\ClassIsland-20\data\Config\PluginsIndex\Default\themes.json.bak
+	  *多余文件   		    3791
+D:\ClassIsland-20\data\Config\Plugins\gordon.dutyroster\值日表.txt.bak-20261106-124607	  *多余文件   		    6251	D:\ClassIsland-20\data\Config\Plugins\dutylist.jimmyxiao\duty.json.bak-20261106-124607
+	  *多余文件   		    9592	D:\ClassIsland-20\data\Config\Plugins\dutylist.jimmyxiao\duty.json.bak-before-fix-20261105-163011
+	  *多余文件   		     637	D:\ClassIsland-20\data\Config\Plugins\ink.lipoly.ext.extraisland\Main.json.bak
+	  *多余文件   		      66	D:\ClassIsland-20\data\Config\Plugins\ink.lipoly.ext.lychee\config.json.bak
+	  *多余文件   		    1437	D:\ClassIsland-20\data\Config\Plugins\lrs2187.duty\Config.json.bak
+	  *多余文件   		      17	D:\ClassIsland-20\data\Config\Plugins\ink.lipoly.ext.extraisland\Persisted\Flags.json.bak
+	  *多余文件   		     440	D:\ClassIsland-20\data\Config\Plugins\ink.lipoly.ext.extraisland\Persisted\OnDuty.json.bak
+
+------------------------------------------------------------------------------
+
+                  总数        复制        跳过       不匹配        失败        其他
+       目录:        92        92        83         0         0         6
+       文件:       628        29       599         0         0        38
+       字节:  282.95 m    1.11 m  281.83 m         0         0   464.1 k
+       时间:   0:00:00   0:00:00                       0:00:00   0:00:00
+
+
+       速度:            22874607 字节/秒。
+       速度:            1308.895 MB/分钟。
+   结束时间: 2026年11月30日 8:37:31
