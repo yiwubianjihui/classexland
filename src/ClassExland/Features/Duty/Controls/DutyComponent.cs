@@ -19,8 +19,6 @@ namespace ClassExland.Features.Duty.Controls;
     "单行显示当前时段的值日名单，课间与上课均可用。")]
 public partial class DutyComponent : ComponentBase<DutyComponentSettings>
 {
-    private const string EmptyPlaceholder = "暂无安排";
-
     private readonly DutyService _dutyService;
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessonsService;
@@ -98,14 +96,19 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
             TitleText.Text = Settings.Title;
             BadgeText.Text = view == null ? "" : $"[{view.SlotLabel}]";
             BadgeText.IsVisible = !isEmpty && _dutyService.Settings.ShowSlotBadge;
-            ItemsText.Text = isEmpty ? EmptyPlaceholder : text;
-            ItemsText.Opacity = isEmpty ? 0.5 : 0.85;
+            // 没有值日安排时不再显示「暂无安排」和一个孤零零的分隔点：
+            // 没内容就整行不收，避免第二段留白（20 班关掉值日后就是这个样子）。
+            ItemsText.Text = isEmpty ? "" : text;
+            ItemsText.IsVisible = !isEmpty;
+            ItemsText.Opacity = 0.85;
+            SeparatorText.IsVisible = !isEmpty && !string.IsNullOrWhiteSpace(Settings.Title);
 
             var visible = DutyFeaturePolicy.IsComponentVisible(
                 _dutyService.Settings,
                 Settings,
                 _lessonsService.CurrentState,
-                _componentsService.IsManagementMode);
+                _componentsService.IsManagementMode)
+                && (!isEmpty || !string.IsNullOrWhiteSpace(Settings.Title));
 
             RootCard.IsVisible = visible;
         }
