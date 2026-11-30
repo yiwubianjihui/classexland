@@ -10,6 +10,7 @@ using ClassExland.Features.Duty.Views.SettingsPages;
 using ClassExland.Features.Layout;
 using ClassExland.Features.Lucky;
 using ClassExland.Features.Remote;
+using ClassExland.Features.Update;
 using ClassExland.Infra;
 using ClassExland.Views.SettingsPages;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,6 +40,7 @@ public class Plugin : PluginBase
         services.AddDuty();
         services.AddLayout();
         services.AddRemoteSync();
+        services.AddPluginUpdate();
         services.AddLucky();
         services.AddCommandBridge();
 

@@ -12,9 +12,18 @@
 - 新增统一 ClassExland 设置页与 LuckyPicker 联动设置，远程页集中显示版本、同步状态、同步/上传与版本管理入口。
 - 本机远程看板增加配置版本卡、同步/上传操作、版本历史与命令节点，支持 Dry-run / Apply。
 - 远程同步成功且版本变化时发送低频 Windows 通知，默认冷却 10 分钟。
+- 插件发布支持双通道：ClassIsland PluginIndex 插件市场与自建远程自动更新共用同一个 cipx，Release 同时提供 `ClassExland.cipx`、`SHA256SUMS`、`MD5SUMS` 和 `update.json`。
+- CI 支持 `main`、`v*` 与数字标签推送；标签必须严格匹配 csproj/manifest 版本，发布前自动校验包内清单、入口程序集、双校验和与更新清单的版本、SHA256、大小及下载地址。
+- 新增 `plugin-index.yml`，接入 ClassIsland 插件市场；`update.json` 提供版本、SHA256、大小、下载路径/URL 与 Release 地址，供远程自动更新使用。
+- 插件更新改为后台节流：启动 90 秒后首次检查，之后按 6 小时一次；发现新版本只下载、校验并暂存，**绝不自动重启 ClassIsland**。
+- 设置页与本机看板拆成「检查更新 / 下载更新（暂存）/ 应用并重启」三个动作；CLI `plugin update --restart auto|now` 语义相应收敛。
+- 自动检查可用配置目录下的 `plugin-update.disabled` 标记关闭；远程未配置或缺 HMAC 时安静跳过。
 
 ### 修复
 
+- 修复停在 `Applying` 的中断状态没有收敛的问题：启动时按已加载版本判断成功（补发一次通知）或失败（提示检查备份）。
+- 修复插件更新服务启动失败会拖垮插件加载的问题，改为退化为「已停用」并记录原因。
+- 补上插件市场要求的 Release 正文校验块 `CLASSISLAND_PKG_MD5`，并把 `plugin-index.yml` 的 `assetsRoot` 修正为 `main/src/ClassExland`。
 - 修复连续无课间的第二节课被上一节延迟下课事件切成下课界面的问题。
 - 修复零时长课间邻接判断、开机状态为 `None` 时不重试、同日恢复补发历史事件等状态问题。
 - 修复 Duty 设置离开页面前未保存、无效开关、远程停用状态、指令失败确认与快照清单遗漏。

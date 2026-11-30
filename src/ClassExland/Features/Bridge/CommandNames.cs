@@ -69,6 +69,13 @@ public static class CommandNames
         public const string Rollback = "remote.rollback";
     }
 
+    public static class Plugin
+    {
+        public const string Status = "plugin.status";
+        public const string Check = "plugin.check";
+        public const string Update = "plugin.update";
+    }
+
     public static class Backup
     {
         public const string List = "backup.list";
@@ -117,6 +124,7 @@ public static class CommandNames
         Layout.Switch,
         Config.Set, Config.Rollback, Config.Snapshot,
         Remote.Sync, Remote.Poll, Remote.Upload, Remote.Enable, Remote.Disable, Remote.Server, Remote.Rollback,
+        Plugin.Update,
         Backup.Create, Backup.Restore,
         Migrate,
         Web.Start, Web.Stop,
@@ -129,6 +137,7 @@ public static class CommandNames
     public static readonly HashSet<string> DangerousCommands = new(StringComparer.OrdinalIgnoreCase)
     {
         Backup.Restore,
+        Plugin.Update,
         Migrate,
         Remote.Server, Remote.Upload, Remote.Rollback,
         Config.Set, Config.Rollback,

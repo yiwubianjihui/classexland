@@ -1,0 +1,18 @@
+id: yibianhui.classexland
+name: ClassExland
+description: 预备铃时间轴、值日表、特殊活动、界面切换、LuckyPicker 联动、远程同步与本机控制看板。
+entranceAssembly: ClassExland.dll
+url: https://github.com/yiwubianjihui/classexland
+version: 1.0.0.22
+apiVersion: 2.0.0.0
+author: yibianhui
+repoOwner: yiwubianjihui
+repoName: classexland
+# 官方定义：<默认分支>/<插件项目相对存储库的路径>。本项目插件工程在 src/ClassExland，
+# 索引生成器也据此读取该目录下的 README.md 与 icon.png。
+assetsRoot: main/src/ClassExland
+artifactName: ClassExland.cipx
+readme: README.md
+icon: icon.png
+supportedOSPlatforms:
+  - Windows
