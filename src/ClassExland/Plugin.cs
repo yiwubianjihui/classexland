@@ -59,5 +59,6 @@ public class Plugin : PluginBase
         services.AddSettingsPage<LayoutSettingsPage>();
         services.AddSettingsPage<LuckySettingsPage>();
         services.AddSettingsPage<RemoteSettingsPage>();
+        services.AddSettingsPage<ClassFlowSettingsPage>();
     }
 }

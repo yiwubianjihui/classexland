@@ -23,11 +23,14 @@ from urllib.parse import urlparse
 TIPS_GUID = "08f0d9c3-c770-4093-a3d0-02f3d90c24bc"
 DEFAULT_ROOT = Path(r"D:\我的文档\教学喵喵包")
 ROOMS = ("19", "20")
-FIELDS = ("prepText", "outdoorPrepText", "onMaskText", "offMaskText", "offOverlayText", "deltaSeconds")
+FIELDS = ("prepText", "prepMaskText", "outdoorPrepText", "outdoorMaskText",
+          "onMaskText", "offMaskText", "offOverlayText", "deltaSeconds")
 # 字段名 <-> 宿主 JSON 键
 FIELD_KEYS = {
     "prepText": "ClassOnPreparingText",
+    "prepMaskText": "ClassOnPreparingMaskText",
     "outdoorPrepText": "OutdoorClassOnPreparingText",
+    "outdoorMaskText": "OutdoorClassOnPreparingMaskText",
     "onMaskText": "ClassOnMaskText",
     "offMaskText": "ClassOffMaskText",
     "offOverlayText": "ClassOffOverlayText",

@@ -14,8 +14,8 @@ public sealed class SettingsPageWiringTests
     {
         var plugin = File.ReadAllText(Path.Combine(RepoRoot, "src", "ClassExland", "Plugin.cs"));
 
-        Assert.Equal(5, Count(plugin, "AddSettingsPage<"));
-        foreach (var page in new[] { "BellSettingsPage", "DutySettingsPage", "LayoutSettingsPage", "LuckySettingsPage", "RemoteSettingsPage" })
+        Assert.Equal(6, Count(plugin, "AddSettingsPage<"));
+        foreach (var page in new[] { "BellSettingsPage", "DutySettingsPage", "LayoutSettingsPage", "LuckySettingsPage", "RemoteSettingsPage", "ClassFlowSettingsPage" })
             Assert.Contains($"AddSettingsPage<{page}>()", plugin);
         Assert.DoesNotContain("ClassExlandSettingsPage", plugin);
     }
@@ -29,7 +29,8 @@ public sealed class SettingsPageWiringTests
             ("src/ClassExland/Features/Duty/Views/SettingsPages/DutySettingsPage.axaml.cs", "yibianhui.classexland.duty"),
             ("src/ClassExland/Features/Layout/LayoutSettingsPage.axaml.cs", "yibianhui.classexland.layout"),
             ("src/ClassExland/Features/Lucky/LuckySettingsPage.axaml.cs", "yibianhui.classexland.lucky"),
-            ("src/ClassExland/Features/Remote/RemoteSettingsPage.axaml.cs", "yibianhui.classexland.remote")
+            ("src/ClassExland/Features/Remote/RemoteSettingsPage.axaml.cs", "yibianhui.classexland.remote"),
+            ("src/ClassExland/Features/ClassFlow/ClassFlowSettingsPage.axaml.cs", "yibianhui.classexland.flow")
         };
         var ids = new HashSet<string>();
         foreach (var (path, id) in pages)
