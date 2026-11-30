@@ -115,6 +115,8 @@ public sealed partial class CommandDispatcher
             lastError = DisplayPluginUpdateText(status.LastError),
             restartPending = status.RestartPending,
             staged = status.Staged,
+            autoApply = status.AutoApply,
+            autoCheck = status.AutoCheck,
             lastCheckedAt = status.LastCheckedAt,
             updatedAt = status.UpdatedAt,
             message = DisplayPluginUpdateText(status.StatusText)

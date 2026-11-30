@@ -103,7 +103,7 @@
 | 50 | 远程命令、状态与通知 | ✅ | remote-dev | `plugin.check` / `plugin.update` / `plugin.status` |
 | 51 | 插件市场发布 | 🔄 | release-dev | `plugin-index.yml` 已按官方字段修正；tag/Release/PR **待用户确认** |
 | 52 | 测试、构建与文档收尾 | ✅ | team-lead | 373 单测全绿；Python 工具测试通过；PHP lint 待部署时执行 |
-| 53 | 自动更新档位收敛为「只暂存、不自动重启」 | ✅ | team-lead | `PluginUpdateService.AutoCheckOnceAsync`（6 小时节流 + `plugin-update.disabled`） |
+| 53 | 自动更新档位：默认自动应用并重启，设置页可关 | ✅ | team-lead | `PluginUpdateService.AutoCheckOnceAsync`/`TryAutoApplyAsync`、`UpdateOptions`（`update-options.json`） |
 | 54 | 设置页与看板拆成「检查 / 下载暂存 / 应用并重启」 | ✅ | team-lead | `RemoteSettingsPage`、`LoopbackWebPage`、`LoopbackCommandCatalog` |
 | 55 | Release 正文补插件市场 MD5 块 | ✅ | docs-dev | `.github/workflows/build.yml` + `tools/verify_release_assets.py` |
 | 56 | 服务端部署与发布 | ⬜ | 用户确认后执行 | 见 `docs/HANDOVER-20261201.md` 第 4 节清单 |
@@ -112,7 +112,7 @@
 
 - [x] 更新包必须校验 SHA256 与 HMAC，拒绝路径穿越和错误插件 ID。
 - [x] 替换前备份当前插件，失败自动回滚。
-- [x] **插件永不自动重启宿主**：后台每 6 小时检查，发现新版本只下载校验并暂存；应用与重启必须由人显式触发。
+- [x] **默认自动应用并重启，但设置页可关**：后台每 6 小时检查，发现新版本下载校验暂存后，在课间/放学窗口自动替换并重启；`AutoApply` 默认开，关掉则只暂存等人工点「应用并重启」。
 - [x] 远程立即更新必须显式确认（`restart=now` + `confirm=yes`）。
 - [x] 插件市场路线只发布经过验证的 `1.0.0.22`，不复用已发布 tag。
 - [x] 本轮不执行任何对外动作：不 push `main`、不打 tag、不发 Release、不部署服务端、不提 PluginIndex PR。

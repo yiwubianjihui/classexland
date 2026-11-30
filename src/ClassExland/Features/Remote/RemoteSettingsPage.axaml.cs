@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using ClassExland.Contracts;
 using ClassExland.Features.Bridge;
+using ClassExland.Features.Update;
 using ClassExland.Infra;
 using ClassIsland.Core.Abstractions.Controls;
 
@@ -19,6 +20,7 @@ public partial class RemoteSettingsPage : SettingsPageBase
     private readonly RemoteConfigStore _configStore;
     private readonly IPluginPaths _paths;
     private readonly ICommandDispatcher _commands;
+    private readonly UpdateOptionsStore _updateOptions;
     private JsonElement _pluginStatus;
     private string? _pluginActionMessage;
     private RemoteVersionPage? _versionPage;
@@ -28,22 +30,62 @@ public partial class RemoteSettingsPage : SettingsPageBase
         IRemoteSyncService sync,
         RemoteConfigStore configStore,
         IPluginPaths paths,
-        ICommandDispatcher commands)
+        ICommandDispatcher commands,
+        UpdateOptionsStore updateOptions)
     {
         _sync = sync;
         _configStore = configStore;
         _paths = paths;
         _commands = commands;
+        _updateOptions = updateOptions;
         InitializeComponent();
         DataContext = this;
         PluginVersionText.Text = $"ClassExland 插件版本：{typeof(RemoteSettingsPage).Assembly.GetName().Version}";
         ConfigPathText.Text = $"配置文件：{GetConfigPath()}";
+        RefreshPluginOptions();
         RefreshStatus();
     }
 
     public ObservableCollection<RemoteVersionRow> Versions { get; } = new();
 
     private string GetConfigPath() => _paths.Get(ConfigFiles.Remote);
+
+    /// <summary>把 update-options.json 的当前值同步到两个开关上（不触发保存）。</summary>
+    private void RefreshPluginOptions()
+    {
+        try
+        {
+            var options = _updateOptions.Load();
+            PluginAutoApplyCheckBox.IsChecked = options.AutoApply;
+            PluginAutoCheckCheckBox.IsChecked = options.AutoCheck;
+        }
+        catch (Exception ex)
+        {
+            PluginUpdateStatusText.Text = "读取更新开关失败：" + RemoteSettingsRedaction.Sanitize(ex.Message, _configStore.Load());
+        }
+    }
+
+    private void CheckBoxPluginAutoApply_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var options = _updateOptions.Load();
+        options.AutoApply = PluginAutoApplyCheckBox.IsChecked == true;
+        _updateOptions.Save(options);
+        PluginUpdateStatusText.Text = options.AutoApply
+            ? "已开启自动应用：下课或放学后会自动替换插件并重启 ClassIsland。"
+            : "已关闭自动应用：更新包只会暂存，需手动点「应用并重启」。";
+        RefreshPluginStatus();
+    }
+
+    private void CheckBoxPluginAutoCheck_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var options = _updateOptions.Load();
+        options.AutoCheck = PluginAutoCheckCheckBox.IsChecked == true;
+        _updateOptions.Save(options);
+        PluginUpdateStatusText.Text = options.AutoCheck
+            ? "已开启后台自动检查（每 6 小时一次）。"
+            : "已关闭后台自动检查，只能手动检查更新。";
+        RefreshPluginStatus();
+    }
 
     private void RefreshStatus()
     {

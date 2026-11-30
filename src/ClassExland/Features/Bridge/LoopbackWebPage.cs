@@ -94,6 +94,7 @@ public static class LoopbackWebPage
               <div class="metric"><span>远端插件版本</span><strong id="pluginLatestVersion">—</strong></div>
               <div class="metric"><span>更新阶段</span><strong id="pluginUpdateStage">—</strong></div>
               <div class="metric"><span>暂存状态</span><strong id="pluginRestartPending">—</strong></div>
+              <div class="metric"><span>自动应用</span><strong id="pluginAutoApply">—</strong></div>
               <div class="metric"><span>最近检查</span><strong id="pluginCheckedAt">—</strong></div>
               <div class="metric"><span>更新说明</span><strong id="pluginUpdateDetail">—</strong></div>
             </div>
@@ -103,7 +104,7 @@ public static class LoopbackWebPage
               <button id="pluginStageBtn" onclick="stagePluginUpdate()">下载更新（暂存）</button>
               <button class="danger" id="pluginUpdateBtn" onclick="applyPluginUpdate()">应用并重启</button>
             </div>
-            <p class="hint">检查不会下载；下载只做校验与暂存，不会重启 ClassIsland；应用会立即正常退出并重启宿主，上课期间请勿执行。</p>
+            <p class="hint">检查不会下载；下载只做校验与暂存；开「自动应用」时会在下课/放学窗口自动替换并重启，关闭后需手动应用。</p>
           </section>
 
           <div class="grid">
@@ -316,6 +317,7 @@ public static class LoopbackWebPage
             $('pluginLatestVersion').textContent = d.latestVersion || '—';
             $('pluginUpdateStage').textContent = d.stage || '尚未检查';
             $('pluginRestartPending').textContent = d.staged === true ? '已暂存待应用' : '无暂存更新';
+            $('pluginAutoApply').textContent = d.autoApply === true ? '开（下课/放学自动重启）' : '关（仅暂存）';
             $('pluginCheckedAt').textContent = fmtTime(d.lastCheckedAt);
             $('pluginUpdateDetail').textContent = d.message || '—';
             $('pluginUpdateError').hidden = !d.lastError;

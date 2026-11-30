@@ -15,9 +15,9 @@
 - 插件发布支持双通道：ClassIsland PluginIndex 插件市场与自建远程自动更新共用同一个 cipx，Release 同时提供 `ClassExland.cipx`、`SHA256SUMS`、`MD5SUMS` 和 `update.json`。
 - CI 支持 `main`、`v*` 与数字标签推送；标签必须严格匹配 csproj/manifest 版本，发布前自动校验包内清单、入口程序集、双校验和与更新清单的版本、SHA256、大小及下载地址。
 - 新增 `plugin-index.yml`，接入 ClassIsland 插件市场；`update.json` 提供版本、SHA256、大小、下载路径/URL 与 Release 地址，供远程自动更新使用。
-- 插件更新改为后台节流：启动 90 秒后首次检查，之后按 6 小时一次；发现新版本只下载、校验并暂存，**绝不自动重启 ClassIsland**。
+- 插件更新改为后台节流：启动 90 秒后首次检查，之后按 6 小时一次；发现新版本自动下载、校验并暂存，随后在下课/放学窗口自动替换并重启 ClassIsland。
 - 设置页与本机看板拆成「检查更新 / 下载更新（暂存）/ 应用并重启」三个动作；CLI `plugin update --restart auto|now` 语义相应收敛。
-- 自动检查可用配置目录下的 `plugin-update.disabled` 标记关闭；远程未配置或缺 HMAC 时安静跳过。
+- 自动检查与自动应用都尊重 `AutoApply`/`AutoCheck`；另保留 `plugin-update.disabled` 运维级开关；远程未配置或缺 HMAC 时安静跳过。
 
 ### 修复
 
