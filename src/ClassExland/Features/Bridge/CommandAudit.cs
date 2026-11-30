@@ -6,11 +6,6 @@ namespace ClassExland.Features.Bridge;
 /// <summary>所有命令（含只读）写入 IPluginPaths.AuditLogPath，JSON Lines 格式，参数脱敏。</summary>
 public sealed class CommandAudit
 {
-    private static readonly HashSet<string> SensitiveKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "token", "password", "secret", "credential", "authorization", "apikey", "api-key", "key"
-    };
-
     private readonly IPluginPaths _paths;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -29,8 +24,8 @@ public sealed class CommandAudit
             dryRun = request.DryRun,
             ok = result?.Ok ?? false,
             exitCode,
-            message = result?.Message,
-            error = error?.Message
+            message = BridgeRedaction.SanitizeText(result?.Message),
+            error = BridgeRedaction.SanitizeText(error?.Message)
         };
         var line = JsonSerializer.Serialize(record, BridgeProtocol.Json);
         await _gate.WaitAsync();
@@ -79,7 +74,9 @@ public sealed class CommandAudit
     {
         var result = new Dictionary<string, string?>();
         foreach (var kv in args)
-            result[kv.Key] = SensitiveKeys.Contains(kv.Key) ? "***" : kv.Value;
+            result[kv.Key] = BridgeRedaction.IsSensitiveKey(kv.Key)
+                ? "***"
+                : BridgeRedaction.SanitizeText(kv.Value);
         return result;
     }
 }

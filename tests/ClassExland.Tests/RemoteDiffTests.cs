@@ -151,7 +151,7 @@ public class RemoteDiffTests
     }
 
     [Fact]
-    public void StateStore_指令id去重且保留最近200条()
+    public void StateStore_指令id去重且不淘汰旧记录()
     {
         var dir = NewTempDir();
         try
@@ -165,7 +165,8 @@ public class RemoteDiffTests
             Assert.Equal(new[] { "a", "b" }, ids.OrderBy(x => x).ToArray());
 
             for (var i = 0; i < 205; i++) store.MarkCommandApplied("id" + i);
-            Assert.Equal(200, store.LoadAppliedCommandIds().Count);
+            Assert.Equal(207, store.LoadAppliedCommandIds().Count);
+            Assert.Contains("a", store.LoadAppliedCommandIds());
         }
         finally { Directory.Delete(dir, true); }
     }

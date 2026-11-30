@@ -4,11 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ClassExland.Features.Lucky;
 
 /// <summary>
-/// LuckyPicker 联动注册。
-///
-/// 刻意不提供设置页：与远程控制同理，避免课堂上被误点。
-/// 配置放在插件配置目录的 lucky.json，默认关闭（Enabled=false），
-/// 由管理员打开后才会读 LuckyPicker 的历史文件。
+/// LuckyPicker 联动注册。设置控件由统一 Class-Exland 设置页的“幸运摇人”标签承载，
+/// 不单独注册导航入口；配置仍保存在插件配置目录的 lucky.json。
 /// </summary>
 public static class LuckyRegistration
 {

@@ -194,7 +194,8 @@ function cx_commit_snapshot(
     string $message,
     string $author,
     string $parent,
-    array $baseHashes = []
+    array $baseHashes = [],
+    string $version = ''
 ): array {
     if (!isset($history['devices'][$device])) {
         $history['devices'][$device] = ['head' => '', 'commits' => [], 'pending' => []];
@@ -252,6 +253,7 @@ function cx_commit_snapshot(
         'diff'       => $diff,
         'message'    => mb_substr($message, 0, 120),
         'author'     => mb_substr($author, 0, 40),
+        'version'    => $version,
         'at'         => date('Y-m-d H:i:s'),
     ];
 
@@ -303,6 +305,18 @@ function cx_commit_files(array $history, array $commit): array
     return $files;
 }
 
+/** 回滚前必须确认目标 tree 的每个 blob 都存在且内容哈希匹配。 */
+function cx_commit_tree_complete(array $history, array $commit): bool
+{
+    $tree = is_array($commit['tree'] ?? null) ? $commit['tree'] : [];
+    if (!$tree) return false;
+    foreach ($tree as $name => $hash) {
+        if (!cx_is_allowed_key((string)$name) || !isset($history['blobs'][$hash])) return false;
+        if (!hash_equals((string)$hash, cx_blob_hash((string)$history['blobs'][$hash]))) return false;
+    }
+    return true;
+}
+
 /**
  * 更新 state.php 里的当前快照（manifest 直接读它，保证旧协议不变）。
  *
@@ -310,14 +324,20 @@ function cx_commit_files(array $history, array $commit): array
  * $head       本次快照的 tree hash；etag 必须把它算进去（S4）。
  * $baseHashes core 条目的基准哈希，随快照一起写回，供 manifest 下发。
  */
+function cx_new_version(): string
+{
+    return date('Ymd-His') . '-' . substr(bin2hex(random_bytes(2)), 0, 4);
+}
+
 function cx_publish_files(
     array &$state,
     string $device,
     array $flat,
     string $head = '',
-    array $baseHashes = []
+    array $baseHashes = [],
+    string $version = ''
 ): string {
-    $version = date('Ymd-His') . '-' . substr(bin2hex(random_bytes(2)), 0, 4);
+    if ($version === '') $version = cx_new_version();
     if (!isset($state['devices'][$device])) {
         $state['devices'][$device] = cx_default_device();
     }

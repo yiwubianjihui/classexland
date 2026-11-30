@@ -97,14 +97,8 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
 /// <summary>倒计时组件的晚间食显示策略与物理边界计算。</summary>
 public static class CountdownComponentPolicy
 {
-    private static readonly TimeSpan DinnerStart = new(17, 5, 0);
-    private static readonly TimeSpan DinnerEnd = new(17, 45, 0);
-
     public static bool ShouldShow(DateTime local, bool isManagementMode) =>
-        isManagementMode
-        || (local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
-            && local.TimeOfDay >= DinnerStart
-            && local.TimeOfDay < DinnerEnd);
+        isManagementMode || DinnerSchedule.Contains(local);
 
     public static CountdownView? Resolve(TimelineSegment? currentSegment, DateTimeOffset now)
     {

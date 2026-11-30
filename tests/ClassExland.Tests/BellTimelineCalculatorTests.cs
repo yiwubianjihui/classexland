@@ -71,6 +71,50 @@ public class BellTimelineCalculatorTests
     }
 
     [Fact]
+    public void Build_连续第二段无预备铃时正式上课压制上节延迟下课()
+    {
+        var moments = BellTimelineCalculator.Build(new[]
+        {
+            Class("A", "07:00", "07:05"),
+            Class("B", "07:05", "07:25", prep: BellSettings.NoPrep)
+        }, Default, Day);
+
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "A");
+        Assert.Contains(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "B");
+        Assert.Contains(moments, m => m.Kind == BellMomentKind.ClassOnNotice && m.TimeLayoutItemId == "B");
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PrepareBell);
+    }
+
+    [Fact]
+    public void Build_零时长课间不算真正课间且不产生预备铃()
+    {
+        var moments = BellTimelineCalculator.Build(new[]
+        {
+            Class("A", "07:00", "07:05"),
+            Break("ZERO", "07:05", "07:05"),
+            Class("B", "07:05", "07:25")
+        }, Default, Day);
+
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PrepareBell);
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PreClassNotice);
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "A");
+    }
+
+    [Fact]
+    public void Build_下课后真实课间才允许下一节预备铃()
+    {
+        var moments = BellTimelineCalculator.Build(new[]
+        {
+            Class("A", "07:00", "07:05"),
+            Break("REAL", "07:05", "07:15"),
+            Class("B", "07:15", "07:25")
+        }, Default, Day);
+
+        Assert.Contains(moments, m => m.Kind == BellMomentKind.PrepareBell && m.TimeLayoutItemId == "B");
+        Assert.Contains(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "A");
+    }
+
+    [Fact]
     public void Build_下课事件严格延迟到物理下课60秒后()
     {
         var options = Default with { ClassEndDelaySeconds = 60 };

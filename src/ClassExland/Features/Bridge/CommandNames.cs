@@ -49,6 +49,10 @@ public static class CommandNames
         public const string Set = "config.set";
         public const string Diff = "config.diff";
         public const string Doctor = "config.doctor";
+        public const string Versions = "config.versions";
+        public const string VersionDiff = "config.version.diff";
+        public const string Rollback = "config.rollback";
+        public const string Snapshot = "config.snapshot";
     }
 
     public static class Remote
@@ -60,6 +64,9 @@ public static class CommandNames
         public const string Enable = "remote.enable";
         public const string Disable = "remote.disable";
         public const string Server = "remote.server";
+        public const string Versions = "remote.versions";
+        public const string VersionDiff = "remote.version.diff";
+        public const string Rollback = "remote.rollback";
     }
 
     public static class Backup
@@ -79,6 +86,7 @@ public static class CommandNames
     {
         public const string Start = "web.start";
         public const string Stop = "web.stop";
+        public const string Commands = "web.commands";
     }
 
     public static class ClassState
@@ -107,8 +115,8 @@ public static class CommandNames
         Duty.Edit, Duty.Import, Duty.Rotate, Duty.Complete,
         Activity.Add, Activity.Edit, Activity.Test,
         Layout.Switch,
-        Config.Set,
-        Remote.Sync, Remote.Enable, Remote.Disable, Remote.Server,
+        Config.Set, Config.Rollback, Config.Snapshot,
+        Remote.Sync, Remote.Poll, Remote.Upload, Remote.Enable, Remote.Disable, Remote.Server, Remote.Rollback,
         Backup.Create, Backup.Restore,
         Migrate,
         Web.Start, Web.Stop,
@@ -122,10 +130,10 @@ public static class CommandNames
     {
         Backup.Restore,
         Migrate,
-        Remote.Server,
-        Config.Set,
+        Remote.Server, Remote.Upload, Remote.Rollback,
+        Config.Set, Config.Rollback,
         ClassState.Set,
-        Web.Start,
+        Web.Start, Web.Stop,
         Profile.Switch
     };
 

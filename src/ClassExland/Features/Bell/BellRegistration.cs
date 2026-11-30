@@ -32,8 +32,8 @@ public static class BellRegistration
 
         // AddNotificationProvider<T> 只登记为 IHostedService，不注册 T 本身。
         services.AddNotificationProvider<BellNotificationProvider>();
-        services.AddSettingsPage<BellSettingsPage>();
 
+        // 设置入口统一由 Plugin 注册到 ClassExlandSettingsPage 的“预备铃”标签。
         return services;
     }
 }

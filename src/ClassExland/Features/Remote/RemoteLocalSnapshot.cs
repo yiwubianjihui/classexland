@@ -5,7 +5,7 @@ using ClassExland.Contracts;
 namespace ClassExland.Features.Remote;
 
 /// <summary>
-/// 本地配置快照的指纹与原文读取。只处理服务端白名单里的六个插件配置，
+/// 本地配置快照的指纹与原文读取。只处理服务端白名单里的七个插件配置，
 /// 以及纳入同步的核心配置（Settings.json / Profiles / ComponentLayouts）。
 /// 绝不碰 remote.json / remote-state.json / remote.disabled / bridge.json 等同步自身文件。
 ///
@@ -15,11 +15,11 @@ namespace ClassExland.Features.Remote;
 /// </summary>
 public static class RemoteLocalSnapshot
 {
-    /// <summary>插件配置白名单：六个单层文件名。</summary>
+    /// <summary>插件配置白名单：七个单层文件名。</summary>
     public static readonly string[] FileNames =
     {
         ConfigFiles.Bell, ConfigFiles.Duty, ConfigFiles.Activity, ConfigFiles.Layout,
-        "bell-options.json", ConfigFiles.Lucky
+        "bell-options.json", "activity-options.json", ConfigFiles.Lucky
     };
 
     public const string CoreSettingsKey = "core:Settings.json";

@@ -31,8 +31,15 @@ public static class RemoteRegistration
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<RemoteSyncModule>());
         services.AddSingleton<IRemoteSyncService>(sp => sp.GetRequiredService<RemoteSyncModule>());
 
-        // 刻意不注册设置页：远程配置只由管理员编辑 remote.json。
-        // 教室里任何人都能进 ClassIsland 的设置页，把地址/令牌/开关暴露在那里容易被误改。
+        // 远程设置只展示脱敏状态与操作入口，由统一 Class-Exland 设置页承载。
+        // 地址、令牌、HMAC 等服务器配置只能编辑 remote.json，不在设置页暴露。
+        services.AddSingleton(sp => new RemoteNotificationService(
+            sp.GetRequiredService<RemoteStateStore>(),
+            sp.GetRequiredService<RemoteConfigStore>(),
+            sp.GetRequiredService<Contracts.IPluginPaths>(),
+            sp.GetRequiredService<RemoteAuditLogger>(),
+            () => sp.GetRequiredService<Bridge.BridgeEndpoint>().Ensure().WebUrl ?? ""));
+
         return services;
     }
 }

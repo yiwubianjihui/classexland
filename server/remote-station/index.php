@@ -436,11 +436,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $baseHashes = is_array($target['baseHashes'] ?? null) ? $target['baseHashes'] : [];
         $parent = (string)($history['devices'][$name]['head'] ?? '');
         $head = cx_tree_hash($flat);
+        $newVersion = cx_new_version();
         $commit = cx_commit_snapshot(
             $history, $name, $flat,
-            '采用待审上传：' . (string)($target['message'] ?? ''), '管理员', $parent, $baseHashes
+            '采用待审上传：' . (string)($target['message'] ?? ''), '管理员', $parent, $baseHashes, $newVersion
         );
-        cx_publish_files($state, $name, $flat, $head, $baseHashes);
+        cx_publish_files($state, $name, $flat, $head, $baseHashes, $newVersion);
         $history['devices'][$name]['pending'] = array_values(array_filter(
             $history['devices'][$name]['pending'],
             static fn($p) => (string)($p['id'] ?? '') !== $id
@@ -471,15 +472,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($target === null) cx_redirect('找不到这个版本。');
 
+        if (!cx_commit_tree_complete($history, $target)) cx_redirect('目标版本内容不完整，已拒绝回滚。');
         $flat = cx_commit_files($history, $target);
         $baseHashes = is_array($target['baseHashes'] ?? null) ? $target['baseHashes'] : [];
         $parent = (string)($history['devices'][$name]['head'] ?? '');
         $head = cx_tree_hash($flat);
+        $newVersion = cx_new_version();
+        $historyBefore = $history;
+        $stateBefore = $state;
         $commit = cx_commit_snapshot(
-            $history, $name, $flat, '回滚到 ' . substr($id, 0, 10), '管理员', $parent, $baseHashes
+            $history, $name, $flat, '回滚到 ' . substr($id, 0, 10), '管理员', $parent, $baseHashes, $newVersion
         );
-        cx_publish_files($state, $name, $flat, $head, $baseHashes);
-        if (!cx_save_history($history) || !cx_save_state($state)) cx_redirect('写入失败，请检查 data 目录权限。');
+        cx_publish_files($state, $name, $flat, $head, $baseHashes, $newVersion);
+        if (!cx_save_history($history)) {
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('回滚历史写入失败，当前快照未变更。');
+        }
+        if (!cx_save_state($state)) {
+            cx_save_history($historyBefore);
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('回滚快照写入失败，已补偿恢复历史。');
+        }
         cx_log_request('rollback', 200, $name . ' -> ' . substr($id, 0, 10));
         cx_redirect('已回滚到该版本；这次回滚本身也是一条新提交，可以再滚回来。');
     }

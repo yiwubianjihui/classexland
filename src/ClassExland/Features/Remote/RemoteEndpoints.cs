@@ -36,6 +36,23 @@ public static class RemoteEndpoints
         return AppendQuery(url, "device", cfg.DeviceName);
     }
 
+    public static string BuildVersionApiUrl(RemoteConfig cfg, string serverUrl, string resource,
+        IReadOnlyDictionary<string, string?>? query = null)
+    {
+        var path = cfg.ManifestPath.EndsWith("manifest.php", StringComparison.OrdinalIgnoreCase)
+            ? cfg.ManifestPath[..^"manifest.php".Length] + "api.php"
+            : "/remote/api.php";
+        var url = Build(serverUrl, path);
+        url = AppendQuery(url, "resource", resource);
+        if (!string.IsNullOrWhiteSpace(cfg.DeviceName))
+            url = AppendQuery(url, "device", cfg.DeviceName);
+        if (query is not null)
+            foreach (var pair in query)
+                if (!string.IsNullOrWhiteSpace(pair.Value))
+                    url = AppendQuery(url, pair.Key, pair.Value);
+        return url;
+    }
+
     public static string? GetFallbackHost(string serverUrl, string primaryServerUrl)
     {
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var backup)

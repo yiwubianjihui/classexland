@@ -5,7 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassExland.Contracts;
 using ClassIsland.Core.Abstractions.Controls;
-using ClassIsland.Core.Attributes;
+using ClassExland.Infra;
 
 namespace ClassExland.Features.Layout;
 
@@ -13,7 +13,6 @@ namespace ClassExland.Features.Layout;
 /// 界面切换设置页：上课 / 下课两套布局、推荐自动化片段的下课延迟与时间规则。
 /// 所有事件处理器都包 try/catch，避免插件异常导致 ClassIsland 自动禁用插件。
 /// </summary>
-[SettingsPageInfo("yibianhui.classexland.layout", "ClassExland 界面切换", "\uE823", "\uE823")]
 public partial class LayoutSettingsPage : SettingsPageBase
 {
     private readonly LayoutConfigStore _store;
@@ -54,6 +53,7 @@ public partial class LayoutSettingsPage : SettingsPageBase
             BreakScaleBox.Text = config.BreakScale.ToString("0.##", CultureInfo.InvariantCulture);
             BreakOpacityBox.Text = config.BreakOpacity.ToString("0.##", CultureInfo.InvariantCulture);
             ClassEndDelayBox.Text = config.ClassEndDelaySeconds.ToString(CultureInfo.InvariantCulture);
+            PrepareLayoutSwitchLeadBox.Text = config.PrepareLayoutSwitchLeadSeconds.ToString(CultureInfo.InvariantCulture);
             TimeRulesBox.Text = JsonSerializer.Serialize(config.TimeRules, new JsonSerializerOptions { WriteIndented = true });
 
             var names = _applier.GetComponentConfigNames();
@@ -110,8 +110,8 @@ public partial class LayoutSettingsPage : SettingsPageBase
             StatusText.Text = config.Enabled
                 ? $"已保存并重应用。上课：{config.ClassComponentConfig}（{config.ClassScale:0.##} / {config.ClassOpacity:0.##}）；"
                   + $"下课：{config.BreakComponentConfig}（{config.BreakScale:0.##} / {config.BreakOpacity:0.##}）；"
-                  + $"宿主自动化延迟 {config.ClassEndDelaySeconds} 秒；命名目标 {config.Targets.Count} 个；"
-                  + $"时间规则 {config.TimeRules.Count} 条。"
+                  + $"宿主自动化延迟 {config.ClassEndDelaySeconds} 秒；预备铃前提前切换 {config.PrepareLayoutSwitchLeadSeconds} 秒；"
+                  + $"命名目标 {config.Targets.Count} 个；时间规则 {config.TimeRules.Count} 条。"
                 : "已保存，但自动切换处于关闭状态（仍可用下面的按钮手动切换）。";
         }
         catch (Exception ex)
@@ -134,12 +134,14 @@ public partial class LayoutSettingsPage : SettingsPageBase
         if (!TryDouble(BreakScaleBox.Text, 0.1, 3.0, out var breakScale, out error)) return false;
         if (!TryDouble(BreakOpacityBox.Text, 0.05, 1.0, out var breakOpacity, out error)) return false;
         if (!TryInt(ClassEndDelayBox.Text, 0, 300, "宿主自动化下课延迟", out var delay, out error)) return false;
+        if (!TryInt(PrepareLayoutSwitchLeadBox.Text, 0, 600, "预备铃前提前切换秒数", out var prepareLead, out error)) return false;
 
         config.ClassScale = classScale;
         config.ClassOpacity = classOpacity;
         config.BreakScale = breakScale;
         config.BreakOpacity = breakOpacity;
         config.ClassEndDelaySeconds = delay;
+        config.PrepareLayoutSwitchLeadSeconds = prepareLead;
 
         if (!TryParseTimeRules(TimeRulesBox.Text, out var rules, out error)) return false;
         config.TimeRules = rules;
@@ -208,9 +210,16 @@ public partial class LayoutSettingsPage : SettingsPageBase
     {
         try
         {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            var label = target == "class" ? "上课布局" : "下课布局";
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "立即切换布局",
+                    $"确定立即切换到{label}吗？这会立刻改变当前正在显示的主界面。", "确认切换"))
+                return;
             StatusText.Text = target == "class" ? "正在切到上课布局…" : "正在切到下课布局…";
-            await _layout.SwitchToAsync(target).ConfigureAwait(true);
-            StatusText.Text = target == "class" ? "已切到上课布局。" : "已切到下课布局。";
+            var applied = await _layout.SwitchToAsync(target).ConfigureAwait(true);
+            StatusText.Text = applied
+                ? (target == "class" ? "已切到上课布局。" : "已切到下课布局。")
+                : "切换失败，布局服务未确认生效。";
         }
         catch (Exception ex)
         {
@@ -222,6 +231,10 @@ public partial class LayoutSettingsPage : SettingsPageBase
     {
         try
         {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "恢复默认布局",
+                    "确定覆盖当前布局设置并恢复默认值吗？", "恢复默认"))
+                return;
             if (!_store.TrySave(new LayoutConfig()))
             {
                 StatusText.Text = "恢复默认失败：无法写入 layout.json。";
@@ -230,7 +243,7 @@ public partial class LayoutSettingsPage : SettingsPageBase
 
             if (_layoutReload is not null) await _layoutReload.ReloadAndReapplyAsync().ConfigureAwait(true);
             LoadToUi();
-            StatusText.Text = "已恢复默认：上课 Default 0.7/0.5，下课 offclass 1/0.7，延迟 120 秒。";
+            StatusText.Text = "已恢复默认：上课 Default 0.75/0.5，下课 offclass 1/0.7，延迟 120 秒，预备铃前提前切换 60 秒。";
         }
         catch (Exception ex)
         {

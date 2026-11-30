@@ -54,6 +54,8 @@ public interface IBellTimeline
     VirtualTimeState VirtualState { get; }
     BellMoment? Current { get; }
     DateTimeOffset? NextBellAt { get; }
+    /// <summary>下一条实际预备铃。旧实现或测试替身未提供时返回 null，布局仍按现有事件切换。</summary>
+    BellMoment? NextPrepareBell => null;
     IReadOnlyList<TimelineSegment> Segments { get; }
     TimelineSegment? CurrentSegment { get; }
     event EventHandler<BellMoment>? MomentReached;

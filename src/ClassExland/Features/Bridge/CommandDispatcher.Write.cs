@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ClassExland.Contracts;
 using ClassExland.Features.Bell;
 using ClassExland.Features.Layout;
+using ClassExland.Features.Remote;
 
 namespace ClassExland.Features.Bridge;
 
@@ -53,7 +54,6 @@ public sealed partial class CommandDispatcher
 
         try
         {
-            var backup = _store.Backup(ConfigFiles.Bell);
             var (bellRoot, array) = LoadRootAndArray(_store.ReadRaw(ConfigFiles.Bell), "items", "slots", "bells");
             var found = false;
             foreach (var item in array)
@@ -69,7 +69,7 @@ public sealed partial class CommandDispatcher
             if (!found)
                 array.Add(new JsonObject { ["id"] = slot, ["prepSeconds"] = prep, ["enabled"] = true, ["slot"] = label });
 
-            _store.Write(ConfigFiles.Bell, bellRoot);
+            var backup = WriteConfigFile(ConfigFiles.Bell, bellRoot);
             var appliedToProfile = RefreshBellAfterWrite();
             return Task.FromResult(Ok(new
             {
@@ -101,10 +101,9 @@ public sealed partial class CommandDispatcher
             var preview = new { source = from, incomingCount = incoming.Count, action = "append to bell.json" };
             if (!r.Apply) return Task.FromResult(Preview(preview));
 
-            var backup = _store.Backup(ConfigFiles.Bell);
             var (bellRoot, target) = LoadRootAndArray(_store.ReadRaw(ConfigFiles.Bell), "items", "slots", "bells");
             foreach (var item in incoming) target.Add(item?.DeepClone());
-            _store.Write(ConfigFiles.Bell, bellRoot);
+            var backup = WriteConfigFile(ConfigFiles.Bell, bellRoot);
             var appliedToProfile = RefreshBellAfterWrite();
             return Task.FromResult(Ok(new { imported = incoming.Count, appliedToProfile, backup }));
         }
@@ -156,14 +155,13 @@ public sealed partial class CommandDispatcher
             var preview = new { source = from, plan, action = "append to duty.json plans" };
             if (!r.Apply) return Task.FromResult(Preview(preview));
 
-            var backup = _store.Backup(ConfigFiles.Duty);
             var root = _store.ReadRaw(ConfigFiles.Duty) is null
                 ? new JsonObject { ["plans"] = new JsonArray() }
                 : JsonNode.Parse(_store.ReadRaw(ConfigFiles.Duty)!) as JsonObject ?? new JsonObject { ["plans"] = new JsonArray() };
             var plans = root["plans"] as JsonArray ?? new JsonArray();
             plans.Add(node.DeepClone());
             root["plans"] = plans;
-            _store.Write(ConfigFiles.Duty, root);
+            var backup = WriteConfigFile(ConfigFiles.Duty, root);
             return Task.FromResult(Ok(new { plan, imported = true, backup }));
         }
         catch (JsonException ex) { return Task.FromResult(Fail(ExitCodes.Validation, "源文件 JSON 无效：" + ex.Message)); }
@@ -195,13 +193,11 @@ public sealed partial class CommandDispatcher
             return Task.FromResult(Preview(new { current = CurrentRotationIndex(), target, action = "rotate duty" }));
         try
         {
-            var backup = _store.Backup(ConfigFiles.Duty);
-            // 真实模型：批次数组在根级 plans，当前索引是根级 activePlanIndex（不是 rotation.currentIndex）
             var root = JsonNode.Parse(_store.ReadRaw(ConfigFiles.Duty) ?? "{}") as JsonObject ?? new JsonObject();
             var previous = root["activePlanIndex"]?.GetValue<int>() ?? 0;
             root["activePlanIndex"] = target;
             // rotation 内 startDate/periodDays/mode/skipWeekdays 保持原样，不写 currentIndex
-            _store.Write(ConfigFiles.Duty, root);
+            var backup = WriteConfigFile(ConfigFiles.Duty, root);
             return Task.FromResult(Ok(new { previous, current = target, backup }));
         }
         catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
@@ -219,8 +215,8 @@ public sealed partial class CommandDispatcher
         {
             var root = JsonNode.Parse(_store.ReadRaw(file) ?? "[]") as JsonArray ?? new JsonArray();
             root.Add(new JsonObject { ["date"] = date, ["item"] = item, ["at"] = DateTimeOffset.UtcNow.ToString("O") });
-            _store.Write(file, root);
-            return Task.FromResult(Ok(new { date, item, recorded = true }));
+            var backup = WriteConfigFile(file, root);
+            return Task.FromResult(Ok(new { date, item, recorded = true, backup }));
         }
         catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
         catch (JsonException ex) { return Task.FromResult(Fail(ExitCodes.Validation, "完成记录文件无效：" + ex.Message)); }
@@ -246,10 +242,9 @@ public sealed partial class CommandDispatcher
         if (!r.Apply) return Task.FromResult(Preview(new { id, name, action = "add activity" }));
         try
         {
-            var backup = _store.Backup(ConfigFiles.Activity);
             var (activityRoot, array) = LoadRootAndArray(_store.ReadRaw(ConfigFiles.Activity), "activities");
             array.Add(node);
-            _store.Write(ConfigFiles.Activity, activityRoot);
+            var backup = WriteConfigFile(ConfigFiles.Activity, activityRoot);
             return Task.FromResult(Ok(new { id, name, backup }));
         }
         catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
@@ -265,7 +260,6 @@ public sealed partial class CommandDispatcher
         if (!r.Apply) return Task.FromResult(Preview(new { id, path, value, action = "edit activity" }));
         try
         {
-            var backup = _store.Backup(ConfigFiles.Activity);
             var (activityRoot, array) = LoadRootAndArray(_store.ReadRaw(ConfigFiles.Activity), "activities");
             var found = false;
             foreach (var item in array)
@@ -278,7 +272,7 @@ public sealed partial class CommandDispatcher
                 }
             }
             if (!found) return Task.FromResult(Fail(ExitCodes.Validation, $"未找到活动 id={id}"));
-            _store.Write(ConfigFiles.Activity, activityRoot);
+            var backup = WriteConfigFile(ConfigFiles.Activity, activityRoot);
             return Task.FromResult(Ok(new { id, path, value, backup }));
         }
         catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
@@ -309,21 +303,14 @@ public sealed partial class CommandDispatcher
         if (!r.Apply) return Preview(new { from = TryService<IBellTimeline>()?.VirtualState.ToString(), to = target, action = "switch layout" });
 
         var svc = TryResolveInterface("ClassExland.Features.Layout.ILayoutService");
+        if (svc is null)
+            return Fail(ExitCodes.IpcUnavailable, "布局服务不可用（LayoutModule 未注册）");
         var invoked = await TryInvokeAsync(svc, "SwitchToAsync", new object?[] { target }, ct).ConfigureAwait(false);
-        if (invoked is null)
-        {
-            // 回退：写 layout.json 当前布局字段（在线服务不可用时按文件方式切换）
-            try
-            {
-                var backup = _store.Backup(ConfigFiles.Layout);
-                var root = JsonNode.Parse(_store.ReadRaw(ConfigFiles.Layout) ?? "{}") as JsonObject ?? new JsonObject();
-                root["current"] = target;
-                _store.Write(ConfigFiles.Layout, root);
-                return Ok(new { to = target, via = "file", backup });
-            }
-            catch (CommandAbortedException ex) { return Fail(ex.ExitCode, ex.Message); }
-        }
-        return Ok(new { to = target, via = "LayoutModule" });
+        if (invoked is not bool ok)
+            return Fail(ExitCodes.IpcUnavailable, "布局服务未返回明确结果，未确认切换");
+        return ok
+            ? Ok(new { to = target, via = "LayoutModule" })
+            : Fail(ExitCodes.Validation, "布局切换失败，未确认生效");
     }
 
     // ---------- Config ----------
@@ -341,11 +328,10 @@ public sealed partial class CommandDispatcher
             return Preview(new { file, path, value, action = "set json path" });
         try
         {
-            var backup = _store.Backup(file);
             var raw = _store.ReadRaw(file) ?? "{}";
             var root = JsonNode.Parse(raw) ?? new JsonObject();
             SetJsonPath(root, path, value);
-            _store.Write(file, root);
+            var backup = WriteConfigFile(file, root);
             var bellRefreshed = IsBellConfigFile(file) && RefreshBellAfterWrite();
             var layoutReapplied = file.Equals(ConfigFiles.Layout, StringComparison.OrdinalIgnoreCase)
                                   && await ReloadLayoutAsync(ct).ConfigureAwait(false);
@@ -485,26 +471,16 @@ public sealed partial class CommandDispatcher
     {
         if (!r.Apply) return Preview(new { enable, action = "toggle remote sync" });
 
-        // 优先调用 RemoteSyncModule 的 Enable()/Disable()（同步生效），失败再回退写 remote.json
         var module = TryResolveInterface("ClassExland.Features.Remote.RemoteSyncModule");
-        if (module is not null)
-        {
-            var method = enable ? "Enable" : "Disable";
-            var invoked = await TryInvokeAsync(module, method, Array.Empty<object?>(), ct).ConfigureAwait(false);
-            if (invoked is not null)
-                return Ok(new { enabled = enable, via = "RemoteSyncModule" });
-        }
-
-        try
-        {
-            var backup = _store.Backup(ConfigFiles.Remote);
-            var root = JsonNode.Parse(_store.ReadRaw(ConfigFiles.Remote) ?? "{}") as JsonObject ?? new JsonObject();
-            root["enabled"] = enable;
-            _store.Write(ConfigFiles.Remote, root);
-            return Ok(new { enabled = enable, via = "file", backup });
-        }
-        catch (CommandAbortedException ex) { return Fail(ex.ExitCode, ex.Message); }
-        catch (JsonException ex) { return Fail(ExitCodes.Validation, "remote.json 无效：" + ex.Message); }
+        if (module is null)
+            return Fail(ExitCodes.IpcUnavailable, "远程同步模块不可用，未修改开关");
+        var method = enable ? "Enable" : "Disable";
+        var invoked = await TryInvokeAsync(module, method, Array.Empty<object?>(), ct).ConfigureAwait(false);
+        if (invoked is not bool ok)
+            return Fail(ExitCodes.IpcUnavailable, "远程同步模块未返回明确结果，未确认开关变更");
+        return ok
+            ? Ok(new { enabled = enable, via = "RemoteSyncModule" })
+            : Fail(ExitCodes.Validation, "远程同步开关变更失败，未确认生效");
     }
 
     private Task<CommandResult> WriteRemoteServerAsync(CommandRequest r, CancellationToken ct)
@@ -513,16 +489,16 @@ public sealed partial class CommandDispatcher
         var server = GetArg(r, "set") ?? GetArg(r, "url") ?? GetArg(r, "server");
         if (!clear && string.IsNullOrWhiteSpace(server))
             return Task.FromResult(Fail(ExitCodes.Validation, "需要 --set <服务器地址> 或 --clear"));
-        if (!clear && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
-            return Task.FromResult(Fail(ExitCodes.Validation, "服务器地址必须是合法 http/https URL"));
+        if (!clear && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+                       !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)))
+            return Task.FromResult(Fail(ExitCodes.Validation, "服务器地址必须是合法的 http/https 基地址，不能包含凭据、查询串或片段"));
         if (!r.Apply) return Task.FromResult(Preview(new { server, clear, action = "set remote server" }));
         try
         {
-            var backup = _store.Backup(ConfigFiles.Remote);
             var root = JsonNode.Parse(_store.ReadRaw(ConfigFiles.Remote) ?? "{}") as JsonObject ?? new JsonObject();
             if (clear) root.Remove("ServerUrl");
             else root["ServerUrl"] = server;
-            _store.Write(ConfigFiles.Remote, root);
+            var backup = WriteConfigFile(ConfigFiles.Remote, root);
             return Task.FromResult(Ok(new { server, clear, backup, note = "地址保存在外部配置文件，未硬编码" }));
         }
         catch (CommandAbortedException ex) { return Task.FromResult(Fail(ex.ExitCode, ex.Message)); }
@@ -646,6 +622,27 @@ public sealed partial class CommandDispatcher
     }
 
     // ---------- 反射 / JSON 工具 ----------
+
+    /// <summary>
+    /// 配置写命令在插件进程内运行时复用 Remote 的安全写入器（备份 + 校验 + 原子替换）；
+    /// 未注册该服务时才使用 Bridge 的离线写保护。所有调用仍由 CommandDispatcher 统一审计。
+    /// </summary>
+    private string WriteConfigFile(string file, JsonNode root)
+    {
+        var writer = TryResolveInterface("ClassExland.Features.Remote.SafeConfigWriter") as SafeConfigWriter;
+        if (writer is not null)
+        {
+            var result = writer.ApplyFile(_paths.Get(file), JsonSerializer.Serialize(root, BridgeProtocol.Json));
+            if (!result.Ok)
+                throw new CommandAbortedException(ExitCodes.Validation,
+                    $"写入 {file} 失败：{BridgeRedaction.SanitizeText(result.Message)}");
+            return result.BackupPath ?? "";
+        }
+
+        var backup = _store.Backup(file);
+        _store.Write(file, root);
+        return backup ?? "";
+    }
 
     private async Task<bool> ReloadLayoutAsync(CancellationToken ct)
     {

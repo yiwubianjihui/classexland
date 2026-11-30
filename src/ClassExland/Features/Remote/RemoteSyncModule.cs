@@ -25,8 +25,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     private readonly ICommandDispatcher? _dispatcher;
     private readonly IServiceProvider _services;
     private readonly IPluginPaths _paths;
+    private readonly RemoteNotificationService _notifications;
 
     private CancellationTokenSource? _lifetime;
+    private bool _backgroundStarted;
 
     private readonly object _statusGate = new();
     private SyncReport? _lastReport;
@@ -40,7 +42,8 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         SafeConfigWriter writer,
         CoreConfigWriter coreWriter,
         IPluginPaths paths,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        RemoteNotificationService? notifications = null)
     {
         _configStore = configStore;
         _state = state;
@@ -51,6 +54,35 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         _services = serviceProvider;
         // 命令层可能稍后由 AddCommandBridge 注册，这里用 IServiceProvider 安全解析，缺失也不抛。
         _dispatcher = serviceProvider.GetService(typeof(ICommandDispatcher)) as ICommandDispatcher;
+        _notifications = notifications ?? new RemoteNotificationService(
+            state, configStore, paths, audit, GetDashboardUrl);
+    }
+
+    private string GetDashboardUrl()
+    {
+        var cfg = _configStore.Load();
+        if (!cfg.Loopback.Enabled) return "";
+        try
+        {
+            var path = _paths.Get(ConfigFiles.Bridge);
+            if (!File.Exists(path)) return "";
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            foreach (var name in new[] { "WebUrl", "webUrl" })
+                if (doc.RootElement.TryGetProperty(name, out var value)
+                    && value.ValueKind == JsonValueKind.String)
+                    return value.GetString() ?? "";
+        }
+        catch { /* 看板尚未启动或端点文件不可读 */ }
+        return "";
+    }
+
+    private bool IsOperational(RemoteConfig cfg) => cfg.CanSync() && !File.Exists(_paths.Get("remote.disabled"));
+
+    private static SyncReport DisabledReport()
+    {
+        var report = new SyncReport { Ok = false };
+        report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
+        return report;
     }
 
     /// <summary>无冲突才覆盖的纯判定：轮询到新版本且本地相对基线干净时才下发。</summary>
@@ -58,51 +90,98 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
     // ---- IRemoteSyncService（反射契约：零参数）----
 
-    public object? Status
+    public RemotePublicStatus Status => BuildStatus();
+
+    private RemotePublicStatus BuildStatus()
     {
-        get
+        try
         {
-            try
+            lock (_statusGate)
             {
-                lock (_statusGate)
+                var cfg = _configStore.Load();
+                var (version, etag) = _state.Load();
+                var (lastConflict, lastUploadAt) = _state.LoadUploadInfo();
+                var disabledByMarker = File.Exists(_paths.Get("remote.disabled"));
+                var enabled = cfg.Enabled && !disabledByMarker;
+                var canSync = enabled && cfg.CanSync();
+                var lastMessage = _lastReport?.Notes.Count > 0 ? _lastReport.Notes[^1] : "";
+                var state = !enabled ? SyncState.Disabled
+                    : _busy ? SyncState.Syncing
+                    : _lastReport is { Ok: false } ? SyncState.Failed
+                    : _lastReport is { Operation: "upload", Ok: true } ? SyncState.Uploaded
+                    : _lastReport is { NeedApply: true } ? SyncState.UpdateAvailable
+                    : version.Length > 0 ? SyncState.UpToDate
+                    : SyncState.Idle;
+                return new RemotePublicStatus
                 {
-                    var (version, etag) = _state.Load();
-                    var cfg = _configStore.Load();
-                    // 属性名用 PascalCase，便于 Bridge 按 Enabled/CanSync/LastOk 等关键名字段读取。
-                    return new
+                    Enabled = enabled,
+                    DisabledByMarker = disabledByMarker,
+                    CanSync = canSync,
+                    SyncState = state,
+                    StatusText = state switch
                     {
-                        Enabled = cfg.Enabled,
-                        CanSync = cfg.CanSync(),
-                        CoreSyncEnabled = cfg.EnableCoreConfigSync,
-                        LastVersion = version,
-                        LastETag = etag,
-                        LastRunAt = _lastRunAt,
-                        Busy = _busy,
-                        LastOk = _lastReport?.Ok,
-                        LastMessage = _lastReport?.Notes.Count > 0 ? _lastReport.Notes[^1] : "",
-                        AutoUpload = cfg.AutoUpload,
-                        PollIntervalSeconds = cfg.PollIntervalSeconds,
-                        HeadHash = _state.LoadHead(),
-                        LocalDirty = _lastReport?.LocalDirty ?? false,
-                        LastConflict = _state.LoadUploadInfo().LastConflict,
-                        LastUploadAt = _state.LoadUploadInfo().LastUploadAt
-                    };
-                }
-            }
-            catch (Exception ex)
-            {
-                _audit.Log("status-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-                return new { Enabled = false, CanSync = false, CoreSyncEnabled = false, LastVersion = "", LastETag = "", LastRunAt = (DateTimeOffset?)null, Busy = false, LastOk = (bool?)null, LastMessage = ex.Message };
+                        SyncState.Disabled => "已停用",
+                        SyncState.Syncing => "同步中",
+                        SyncState.Failed => "同步失败",
+                        SyncState.Uploaded => "上传成功",
+                        SyncState.UpdateAvailable => "发现新版本",
+                        SyncState.UpToDate => "已同步",
+                        _ => canSync ? "待同步" : "配置不完整"
+                    },
+                    ConfigurationVersion = Safe(NullIfEmpty(version), cfg),
+                    ConfigurationETag = Safe(NullIfEmpty(etag), cfg),
+                    ConfigurationHead = Safe(NullIfEmpty(_state.LoadHead()), cfg),
+                    ServerVersion = Safe(NullIfEmpty(_state.LoadServerVersion()), cfg),
+                    ServerETag = Safe(NullIfEmpty(_state.LoadServerETag()), cfg),
+                    UpdateAvailable = _lastReport?.NeedApply ?? false,
+                    LocalDirty = _lastReport?.LocalDirty ?? false,
+                    LastRunAt = _lastRunAt,
+                    LastSuccessfulSyncAt = _state.LoadLastSuccessfulSyncAt(),
+                    LastSuccessfulUploadAt = _state.LoadLastSuccessfulUploadAt() ?? lastUploadAt,
+                    LastSuccessAt = _state.LoadLastSuccessfulSyncAt() ?? _state.LoadLastSuccessfulUploadAt(),
+                    LastOk = _lastReport?.Ok,
+                    LastMessage = RemotePublicData.Redact(lastMessage, cfg),
+                    LastConflict = RemotePublicData.Redact(lastConflict, cfg),
+                    Busy = _busy,
+                    CoreSyncEnabled = cfg.EnableCoreConfigSync,
+                    SnapshotSyncEnabled = cfg.EnableSnapshotSync,
+                    CommandQueueEnabled = cfg.EnableCommandQueue,
+                    AutoUpload = cfg.AutoUpload,
+                    PollIntervalSeconds = cfg.PollIntervalSeconds,
+                    CommandPollSeconds = cfg.CommandPollSeconds,
+                    FailedCommandCount = _lastReport?.FailedCommandCount ?? 0
+                };
             }
         }
+        catch (Exception ex)
+        {
+            _audit.Log("status-exception", RemotePublicData.Redact($"{ex.GetType().Name}: {ex.Message}"), ok: false);
+            return new RemotePublicStatus
+            {
+                SyncState = SyncState.Failed,
+                StatusText = "状态读取失败",
+                LastOk = false,
+                LastMessage = RemotePublicData.Redact(ex.Message)
+            };
+        }
     }
+
+    private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
+    private static string? Safe(string? value, RemoteConfig cfg) => RemotePublicData.Redact(value, cfg);
 
     public async Task<string> SyncNowAsync()
     {
         try
         {
             lock (_statusGate) { _busy = true; }
-            var report = await SyncOnceAsync(_configStore.Load()).ConfigureAwait(false);
+            var cfg = _configStore.Load();
+            if (!IsOperational(cfg))
+            {
+                var disabled = DisabledReport();
+                SetLast(disabled);
+                return Summarize(disabled);
+            }
+            var report = await SyncOnceAsync(cfg).ConfigureAwait(false);
             SetLast(report);
             return Summarize(report);
         }
@@ -125,7 +204,14 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         try
         {
             lock (_statusGate) { _busy = true; }
-            var report = await PollAsync(_configStore.Load()).ConfigureAwait(false);
+            var cfg = _configStore.Load();
+            if (!IsOperational(cfg))
+            {
+                var disabled = DisabledReport();
+                SetLast(disabled);
+                return Summarize(disabled);
+            }
+            var report = await PollAsync(cfg).ConfigureAwait(false);
             SetLast(report);
             return Summarize(report);
         }
@@ -147,49 +233,46 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     {
         lock (_statusGate)
         {
+            var cfg = _configStore.Load();
+            for (var i = 0; i < report.Notes.Count; i++)
+                report.Notes[i] = RemotePublicData.Redact(report.Notes[i], cfg);
             _lastReport = report;
             _lastRunAt = DateTimeOffset.Now;
         }
     }
 
     private static string Summarize(SyncReport report)
-        => JsonSerializer.Serialize(new
+        => RemotePublicData.SanitizeObject(new
         {
             ok = report.Ok,
+            state = report.Ok ? "succeeded" : "failed",
             version = report.Version,
             etag = report.ETag,
+            head = report.Head,
+            needApply = report.NeedApply,
+            localDirty = report.LocalDirty,
+            failedCommands = report.FailedCommandCount,
             message = report.Notes.Count > 0 ? report.Notes[^1] : ""
-        });
+        }).GetRawText();
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         try
         {
-            // 一键停用：存在 remote.disabled 文件时，无论配置如何都不发起请求。
-            if (File.Exists(_paths.Get("remote.disabled")))
-            {
-                _audit.Log("disabled", "检测到 remote.disabled，跳过本次同步");
-                return Task.CompletedTask;
-            }
-
+            if (_backgroundStarted) return Task.CompletedTask;
             var cfg = _configStore.Load();
-            if (!cfg.CanSync())
-            {
-                _audit.Log("skip", "未配置有效的 https 地址/令牌，或开关关闭；完全离线可用");
-                return Task.CompletedTask;
-            }
-
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var token = _lifetime.Token;
-            // 后台任务 + 超时：不在启动路径做阻塞网络请求。
-            _ = Task.Run(() => SyncOnceAsync(cfg, token), CancellationToken.None);
-            // 之后按配置周期轮询：先检查服务端新版本，再检查本地变更并上传。
+            _backgroundStarted = true;
+            // 循环即使处于停用状态也保持运行，启用开关后无需重启插件即可恢复。
+            if (IsOperational(cfg))
+                _ = Task.Run(() => SyncOnceAsync(cfg, token), CancellationToken.None);
             _ = Task.Run(() => RunPollLoopAsync(token), CancellationToken.None);
-            // 指令单独短周期拉取（默认 10 秒），让管理页点「立即下发」很快生效。
             _ = Task.Run(() => RunCommandLoopAsync(token), CancellationToken.None);
         }
         catch (Exception ex)
         {
+            _backgroundStarted = false;
             _audit.Log("start-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
         }
         return Task.CompletedTask;
@@ -202,6 +285,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _lifetime?.Cancel();
             _lifetime?.Dispose();
             _lifetime = null;
+            _backgroundStarted = false;
         }
         catch { /* 忽略 */ }
         return Task.CompletedTask;
@@ -210,10 +294,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// <summary>手动触发一次同步（Web 管理页 / CLI 可复用）。</summary>
     public async Task<SyncReport> SyncOnceAsync(RemoteConfig cfg, CancellationToken ct = default)
     {
-        var report = new SyncReport();
-        if (!cfg.CanSync())
+        var report = new SyncReport { Operation = "sync" };
+        if (!IsOperational(cfg))
         {
-            report.Add("配置无效或开关关闭");
+            report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
             return report;
         }
 
@@ -266,6 +350,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             }
 
             var manifest = JsonSerializer.Deserialize<RemoteManifest>(raw) ?? new RemoteManifest();
+            if (!IsOperational(cfg)) throw new OperationCanceledException("同步期间远程同步被停用");
             report.Version = manifest.Version;
             report.ETag = manifest.ETag;
             report.Head = manifest.Head;
@@ -294,6 +379,9 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
             // 3) 版本/etag 去重，避免重复应用
             var (lastVersion, lastETag) = _state.Load();
+            var configurationChanged = !string.IsNullOrEmpty(manifest.Version)
+                && (!string.Equals(manifest.Version, lastVersion, StringComparison.Ordinal)
+                    || !string.Equals(manifest.ETag, lastETag, StringComparison.Ordinal));
             if (!string.IsNullOrEmpty(manifest.Version) &&
                 manifest.Version == lastVersion && manifest.ETag == lastETag)
             {
@@ -374,8 +462,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             //    本机已有的配置会因此被识别为新变更，在下一次轮询里整体上传。
             var localHashes = RemoteLocalSnapshot.HashAll(_paths);
             _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, localHashes);
-            report.Ok = true;
-            _audit.Log("applied", $"version={manifest.Version} etag={manifest.ETag}", ok: true);
+            report.Ok = report.FailedCommandCount == 0;
+            _audit.Log("applied", $"version={manifest.Version} etag={manifest.ETag}", ok: report.Ok);
+            if (report.Ok)
+                _notifications.NotifyConfigurationApplied(true, configurationChanged, manifest.Version);
             return report;
         }
         catch (Exception ex)
@@ -392,10 +482,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// <summary>只拉取清单并检查版本/etag，不应用任何配置（供 remote.poll 命令使用）。</summary>
     public async Task<SyncReport> PollAsync(RemoteConfig cfg, CancellationToken ct = default)
     {
-        var report = new SyncReport();
-        if (!cfg.CanSync())
+        var report = new SyncReport { Operation = "poll" };
+        if (!IsOperational(cfg))
         {
-            report.Add("配置无效或开关关闭");
+            report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
             return report;
         }
 
@@ -449,6 +539,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                            && manifest.Version == lastVersion && manifest.ETag == lastETag;
             report.Ok = true;
             report.NeedApply = !upToDate;
+            _state.SavePolled(manifest.Version, manifest.ETag, manifest.Head);
             var localHashes = RemoteLocalSnapshot.HashAll(_paths);
             report.LocalDirty = RemoteLocalSnapshot.IsLocalDirty(_state.LoadLocalHashes(), localHashes);
             report.Add(upToDate
@@ -467,33 +558,41 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     }
 
     /// <summary>一键停用：写入 remote.disabled 并在内存中生效。</summary>
-    public void Disable()
+    public bool Disable()
     {
         try
         {
-            File.WriteAllText(_paths.Get("remote.disabled"),
-                DateTimeOffset.Now.ToString("o"));
-            _lifetime?.Cancel();
+            var cfg = _configStore.Load();
+            cfg.Enabled = false;
+            if (!_configStore.Save(cfg)) return false;
+            File.WriteAllText(_paths.Get("remote.disabled"), DateTimeOffset.Now.ToString("o"));
             _audit.Log("disable", "已通过开关停用远程同步");
+            return true;
         }
         catch (Exception ex)
         {
-            _audit.Log("disable-fail", ex.Message, ok: false);
+            _audit.Log("disable-fail", RemotePublicData.Redact(ex.Message), ok: false);
+            return false;
         }
     }
 
-    /// <summary>重新启用：删除停用标记。</summary>
-    public void Enable()
+    /// <summary>重新启用：同时删除停用标记并恢复配置开关。</summary>
+    public bool Enable()
     {
         try
         {
+            var cfg = _configStore.Load();
+            cfg.Enabled = true;
+            if (!_configStore.Save(cfg)) return false;
             var marker = _paths.Get("remote.disabled");
             if (File.Exists(marker)) File.Delete(marker);
-            _audit.Log("enable", "已重新启用远程同步（下次启动生效）");
+            _audit.Log("enable", "已重新启用远程同步");
+            return true;
         }
         catch (Exception ex)
         {
-            _audit.Log("enable-fail", ex.Message, ok: false);
+            _audit.Log("enable-fail", RemotePublicData.Redact(ex.Message), ok: false);
+            return false;
         }
     }
 
@@ -628,10 +727,8 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     public async Task<(bool Ok, string Message, IReadOnlyList<RemoteDeviceInfo> Devices)> FetchDevicesAsync(
         RemoteConfig cfg, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(cfg.ServerUrl) || string.IsNullOrWhiteSpace(cfg.BearerToken))
-        {
-            return (false, "先填服务器地址与访问令牌。", Array.Empty<RemoteDeviceInfo>());
-        }
+        if (!IsOperational(cfg))
+            return (false, "远程同步已停用（remote.disabled 或 enabled=false）", Array.Empty<RemoteDeviceInfo>());
 
         try
         {

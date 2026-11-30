@@ -30,9 +30,11 @@ public sealed class RemoteAuditLogger
                 sb.Append(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"));
                 sb.Append(ok ? " [OK] " : " [FAIL] ");
                 sb.Append("remote ");
-                sb.Append(action);
+                var safeAction = RemotePublicData.Redact(action).Replace('\r', ' ').Replace('\n', ' ');
+                var safeDetail = RemotePublicData.Redact(detail).Replace('\r', ' ').Replace('\n', ' ');
+                sb.Append(safeAction);
                 sb.Append(" :: ");
-                sb.Append(detail.Replace('\r', ' ').Replace('\n', ' '));
+                sb.Append(safeDetail);
                 sb.AppendLine();
                 File.AppendAllText(_path, sb.ToString(), Encoding.UTF8);
             }

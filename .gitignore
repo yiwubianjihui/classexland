@@ -5,10 +5,15 @@ cipx/
 .vs/
 .idea/
 TestResults/
+__pycache__/
+*.pyc
 
 # 构建日志（本地排障用，不入库）
 *.log
 build*.log
+
+# 仅放行已脱敏、带索引的 v1.0.0.21 部署证据日志
+!docs/deploy-evidence/v1.0.0.21/20261130/logs/*.log
 
 # 本地运行产物
 data/

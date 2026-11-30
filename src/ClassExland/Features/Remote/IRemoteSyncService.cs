@@ -8,8 +8,8 @@ namespace ClassExland.Features.Remote;
 /// </summary>
 public interface IRemoteSyncService
 {
-    /// <summary>当前状态快照（可被 CLI 序列化）。</summary>
-    object? Status { get; }
+    /// <summary>强类型公开状态；字段均为 UI/CLI 可安全展示的数据。</summary>
+    RemotePublicStatus Status { get; }
 
     /// <summary>立即执行一次完整同步（下载 + 校验 + 应用 + 回滚保护）。</summary>
     Task<string> SyncNowAsync();
@@ -19,4 +19,13 @@ public interface IRemoteSyncService
 
     /// <summary>把本机现有配置整体上传到服务器（零参数反射契约）。</summary>
     Task<string> UploadNowAsync();
+
+    /// <summary>版本历史分页；offset 从 0 开始，limit 1..100。</summary>
+    Task<RemoteVersionPage> GetVersionsAsync(int offset = 0, int limit = 20, CancellationToken ct = default);
+
+    /// <summary>两个历史提交之间的文本差异。</summary>
+    Task<RemoteVersionDiff> GetVersionDiffAsync(string fromVersion, string toVersion, CancellationToken ct = default);
+
+    /// <summary>回滚到指定历史提交；必须显式确认并携带当前 history head 做乐观并发校验。</summary>
+    Task<RemoteRollbackResult> RollbackVersionAsync(RemoteRollbackRequest request, CancellationToken ct = default);
 }

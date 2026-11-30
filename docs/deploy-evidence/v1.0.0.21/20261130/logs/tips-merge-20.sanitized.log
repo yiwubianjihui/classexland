@@ -1,0 +1,26 @@
+[2026-11-30 08:37:30] MODE=Backup ROOM=20 TARGET=D:\ClassIsland-20\data\Profiles\YBH.json
+[2026-11-30 08:37:30] BACKUP_OK count=21 file=tips-backup-20-20261130-083730.tips.json
+[2026-11-30 08:37:32] MODE=Merge ROOM=20 TARGET=D:\ClassIsland-20\data\Profiles\YBH.json
+[2026-11-30 08:37:32] SAFETY_BACKUP=E:\ClassExland-v1.0.0.21-部署包\YBH-20-20261130-083730.merge-bak
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|97d0bf3f-137f-4f8a-87d6-ff387063bbd3
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|1154d452-5ede-4194-b4dd-cb40c956c8ed
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|3bbed0c0-bcf3-4dfe-a78d-5da9b02cf8bd
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a4a76e77-29d8-4103-882c-2f4c9d1e8077
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|d18e9906-0210-4f00-9dd6-b919f0dd8287
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|a41cc849-b4bc-4dfd-a464-7f4fa3e317ca
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|31380edc-400d-46c2-b993-a5c4a43db126
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|ec789f9c-8694-49e4-905a-c28fb69a0464
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=S|dac95d69-2412-4594-956a-fd3d61a7c89e
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|0
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|1
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|8
+[2026-11-30 08:37:32] WARN keep IsAttachSettingsEnabled unchanged (backup=true) key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|14
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|18
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b44c5ca5-3232-4559-ba64-6adfda4dcd5e|24
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|0
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|6
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|10
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|12
+[2026-11-30 08:37:32] WARN backup-only tips skipped key=T|b2ad8725-be3f-47ac-b9d9-e5121118695f|16
+[2026-11-30 08:37:32] WARN 20 target tips kept master default (no backup counterpart).
+[2026-11-30 08:37:32] MERGE_OK overwritten=12 keptMaster=20 skippedNoTarget=9 skippedField=11 verifiedCount=32

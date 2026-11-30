@@ -15,7 +15,9 @@
         <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,12">
             <TextBlock Text="值日表与提醒" FontSize="18" FontWeight="Bold"/>
             <TextBlock TextWrapping="Wrap" Opacity="0.8"
-                       Text="所有数据仅保存在本机。表格内可直接编辑，修改自动保存；下课后延迟弹出值日提醒，特殊活动开始前提前提示并附带值日名单。"/>
+                       Text="所有数据仅保存在本机。修改会自动保存；下课后延迟弹出值日提醒，特殊活动开始前提前提示并附带值日名单。"/>
+            <ToggleSwitch Content="启用值日模块（关闭后不显示组件和提醒，但保留本设置页）"
+                          IsChecked="{Binding Settings.Enabled}"/>
         </StackPanel>
 
         <TabControl Grid.Row="1">
@@ -119,8 +121,10 @@
                         <ToggleSwitch Content="人名朗读（走宿主语音通道，默认关）" IsChecked="{Binding Settings.EnableTtsSpeech}"/>
                         <ToggleSwitch Content="组件显示时段徽标" IsChecked="{Binding Settings.ShowSlotBadge}"/>
                         <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="提醒标题" VerticalAlignment="Center"/>
+                            <TextBox Width="220" Text="{Binding Settings.ReminderTitle}"/>
                             <TextBlock Text="提醒模板（{items} 替换名单）" VerticalAlignment="Center"/>
-                            <TextBox Width="340" Text="{Binding Settings.ReminderTemplate}"/>
+                            <TextBox Width="280" Text="{Binding Settings.ReminderTemplate}"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="测试值日提醒" Click="ButtonTestDuty_OnClick"/>
@@ -232,10 +236,9 @@
                             <Button Content="随机抽值日生" Click="ButtonLuckyDraw_OnClick"/>
                         </StackPanel>
                         <TextBlock Text="{Binding LuckyPickResult}" FontWeight="Bold"/>
-                        <ToggleSwitch Content="启用值日完成勾选" IsChecked="{Binding Settings.EnableChecklist}"/>
                         <ToggleSwitch Content="节假日跳过（本地校历）" IsChecked="{Binding Settings.EnableHolidaySkip}"/>
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="本地抽签名单文件" VerticalAlignment="Center"/>
+                            <TextBlock Text="随机抽值日生名单文件（可选，仅本地）" VerticalAlignment="Center"/>
                             <TextBox Width="340" Text="{Binding Settings.LuckyPickerNamesFile}"/>
                         </StackPanel>
                     </StackPanel>

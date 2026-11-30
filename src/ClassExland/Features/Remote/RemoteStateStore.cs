@@ -4,15 +4,14 @@ using ClassExland.Contracts;
 namespace ClassExland.Features.Remote;
 
 /// <summary>
-/// 记录上次成功应用的版本/etag，以及双向 diff 所需的两类指纹：
-///  - HeadHash：服务端当前快照的内容哈希（上传时当 base）；
-///  - LocalHashes：上次同步后本机各配置文件的内容哈希（用来发现本地改动）。
-/// 老文件只有 Version/ETag/AppliedAt，缺字段按空处理，升级无感。
+/// 记录已应用版本、上传基线、命令成功去重与通知冷却。
+/// 文件只存版本/哈希/时间等元数据，绝不存 Bearer、HMAC 或 loopback 访问令牌。
 /// </summary>
 public sealed class RemoteStateStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _path;
+    private readonly object _gate = new();
 
     public RemoteStateStore(IPluginPaths paths)
     {
@@ -22,141 +21,170 @@ public sealed class RemoteStateStore
     public (string Version, string ETag) Load()
     {
         var doc = Read();
-        return (doc?.Version ?? "", doc?.ETag ?? "");
+        return (doc.Version, doc.ETag);
     }
 
-    public string LoadHead()
-    {
-        var doc = Read();
-        return doc?.HeadHash ?? "";
-    }
+    public string LoadHead() => Read().HeadHash;
 
-    /// <summary>上次成功应用的时间；没有记录时返回 null（供设置页展示）。</summary>
-    public DateTimeOffset? LoadAppliedAt()
-    {
-        var doc = Read();
-        return doc?.AppliedAt == default ? null : doc?.AppliedAt;
-    }
+    public DateTimeOffset? LoadAppliedAt() => Read().AppliedAt;
 
-    /// <summary>上次同步后本机各配置文件的内容哈希。</summary>
-    public IReadOnlyDictionary<string, string> LoadLocalHashes()
-    {
-        var doc = Read();
-        return doc?.LocalHashes ?? new Dictionary<string, string>();
-    }
+    public DateTimeOffset? LoadLastSuccessfulSyncAt() => Read().LastSuccessfulSyncAt;
+
+    public DateTimeOffset? LoadLastSuccessfulUploadAt() => Read().LastSuccessfulUploadAt;
+
+    public DateTimeOffset? LoadLastNotificationAt() => Read().LastNotificationAt;
+
+    public IReadOnlyDictionary<string, string> LoadLocalHashes() => Read().LocalHashes;
 
     public (string LastConflict, DateTimeOffset? LastUploadAt) LoadUploadInfo()
     {
         var doc = Read();
-        return (doc?.LastConflict ?? "", doc?.LastUploadAt);
+        return (doc.LastConflict, doc.LastUploadAt);
     }
 
-    /// <summary>已执行过的指令 id（最近 200 条），防止同一条指令被重复执行。</summary>
-    public IReadOnlyList<string> LoadAppliedCommandIds()
-    {
-        var doc = Read();
-        return doc?.AppliedCommandIds ?? new List<string>();
-    }
+    /// <summary>仅成功执行的指令 id 可去重；失败与未知结果都不写入。</summary>
+    public IReadOnlyList<string> LoadAppliedCommandIds() => Read().AppliedCommandIds;
 
     public bool MarkCommandApplied(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return false;
-        try
+        lock (_gate)
         {
-            var doc = Read() ?? new StateDoc();
-            doc.AppliedCommandIds.Remove(id);
-            doc.AppliedCommandIds.Insert(0, id);
-            if (doc.AppliedCommandIds.Count > 200)
-                doc.AppliedCommandIds = doc.AppliedCommandIds.GetRange(0, 200);
-            return Write(doc);
-        }
-        catch
-        {
-            return false;
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.AppliedCommandIds.Remove(id);
+                doc.AppliedCommandIds.Insert(0, id);
+                return Write(doc);
+            }
+            catch { return false; }
         }
     }
 
-    public bool SaveApplied(string version, string etag, string head = "", IReadOnlyDictionary<string, string>? localHashes = null)
+    public bool SaveApplied(string version, string etag, string head = "",
+        IReadOnlyDictionary<string, string>? localHashes = null)
     {
-        try
+        lock (_gate)
         {
-            var doc = Read() ?? new StateDoc();
-            doc.Version = version;
-            doc.ETag = etag;
-            doc.AppliedAt = DateTimeOffset.Now;
-            if (!string.IsNullOrEmpty(head)) doc.HeadHash = head;
-            if (localHashes is not null) doc.LocalHashes = new Dictionary<string, string>(localHashes);
-            return Write(doc);
-        }
-        catch
-        {
-            return false;
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                var now = DateTimeOffset.Now;
+                doc.Version = version;
+                doc.ETag = etag;
+                doc.AppliedAt = now;
+                doc.LastSuccessfulSyncAt = now;
+                if (!string.IsNullOrEmpty(head)) doc.HeadHash = head;
+                doc.ServerVersion = version;
+                doc.ServerETag = etag;
+                doc.ServerHead = head;
+                if (localHashes is not null) doc.LocalHashes = new Dictionary<string, string>(localHashes);
+                doc.LastConflict = "";
+                return Write(doc);
+            }
+            catch { return false; }
         }
     }
 
-    public bool SaveUploaded(string head, IReadOnlyDictionary<string, string> localHashes)
+    public bool SaveUploaded(string head, string version, IReadOnlyDictionary<string, string> localHashes)
     {
-        try
+        lock (_gate)
         {
-            var doc = Read() ?? new StateDoc();
-            doc.HeadHash = head;
-            doc.LocalHashes = new Dictionary<string, string>(localHashes);
-            doc.LastUploadAt = DateTimeOffset.Now;
-            doc.LastConflict = "";
-            return Write(doc);
-        }
-        catch
-        {
-            return false;
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                var now = DateTimeOffset.Now;
+                doc.HeadHash = head;
+                doc.LocalHashes = new Dictionary<string, string>(localHashes);
+                doc.LastUploadAt = now;
+                doc.LastSuccessfulUploadAt = now;
+                if (!string.IsNullOrEmpty(version)) doc.LastUploadedVersion = version;
+                doc.ServerVersion = doc.LastUploadedVersion;
+                doc.ServerHead = head;
+                doc.LastConflict = "";
+                return Write(doc);
+            }
+            catch { return false; }
         }
     }
 
-    /// <summary>
-    /// 冲突时记下「这次本地内容已经上报过」，避免每轮轮询都重复入队同一份待审上传。
-    /// 服务端接受/发布新版本后，轮询会发现新版本并重新收敛。
-    /// </summary>
+    public bool SavePolled(string version, string etag, string head)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.ServerVersion = version;
+                doc.ServerETag = etag;
+                doc.ServerHead = head;
+                doc.LastPollAt = DateTimeOffset.Now;
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    public string LoadServerVersion() => Read().ServerVersion;
+    public string LoadServerETag() => Read().ServerETag;
+    public DateTimeOffset? LoadLastPollAt() => Read().LastPollAt;
+
     public bool SaveConflict(string message, string head = "", IReadOnlyDictionary<string, string>? localHashes = null)
     {
-        try
+        lock (_gate)
         {
-            var doc = Read() ?? new StateDoc();
-            doc.LastConflict = message.Length > 300 ? message[..300] : message;
-            if (!string.IsNullOrEmpty(head)) doc.HeadHash = head;
-            if (localHashes is not null) doc.LocalHashes = new Dictionary<string, string>(localHashes);
-            return Write(doc);
-        }
-        catch
-        {
-            return false;
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.LastConflict = RemotePublicData.Redact(message.Length > 300 ? message[..300] : message);
+                if (!string.IsNullOrEmpty(head)) doc.HeadHash = head;
+                if (localHashes is not null) doc.LocalHashes = new Dictionary<string, string>(localHashes);
+                return Write(doc);
+            }
+            catch { return false; }
         }
     }
 
-    private StateDoc? Read()
+    /// <summary>持久化冷却。写失败返回 false，调用方不得假装通知已送达。</summary>
+    public bool TryMarkNotificationShown(string version, DateTimeOffset? at = null)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.LastNotificationAt = at ?? DateTimeOffset.Now;
+                doc.LastNotifiedVersion = version;
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    private StateDoc Read() => ReadUnsafe() ?? new StateDoc();
+
+    private StateDoc? ReadUnsafe()
     {
         try
         {
             if (!File.Exists(_path)) return null;
-            return JsonSerializer.Deserialize<StateDoc>(File.ReadAllText(_path), JsonOptions);
+            return JsonSerializer.Deserialize<StateDoc>(File.ReadAllText(_path), JsonOptions) ?? new StateDoc();
         }
-        catch
-        {
-            return null;
-        }
+        catch { return null; }
     }
 
     private bool Write(StateDoc doc)
     {
         try
         {
+            var dir = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(doc, JsonOptions));
             File.Move(tmp, _path, overwrite: true);
             return true;
         }
-        catch
-        {
-            return false;
-        }
+        catch { return false; }
     }
 
     private sealed class StateDoc
@@ -164,10 +192,19 @@ public sealed class RemoteStateStore
         public string Version { get; set; } = "";
         public string ETag { get; set; } = "";
         public DateTimeOffset AppliedAt { get; set; }
+        public DateTimeOffset? LastSuccessfulSyncAt { get; set; }
         public string HeadHash { get; set; } = "";
         public Dictionary<string, string> LocalHashes { get; set; } = new();
         public DateTimeOffset? LastUploadAt { get; set; }
+        public DateTimeOffset? LastSuccessfulUploadAt { get; set; }
+        public string LastUploadedVersion { get; set; } = "";
         public string LastConflict { get; set; } = "";
         public List<string> AppliedCommandIds { get; set; } = new();
+        public string ServerVersion { get; set; } = "";
+        public string ServerETag { get; set; } = "";
+        public string ServerHead { get; set; } = "";
+        public DateTimeOffset? LastPollAt { get; set; }
+        public DateTimeOffset? LastNotificationAt { get; set; }
+        public string LastNotifiedVersion { get; set; } = "";
     }
 }

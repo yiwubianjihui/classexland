@@ -1,0 +1,59 @@
+<ci:SettingsPageBase xmlns="https://github.com/avaloniaui"
+                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                     x:Class="ClassExland.Features.Lucky.LuckySettingsPage">
+    <ScrollViewer>
+        <StackPanel Margin="16" Spacing="10" MaxWidth="900">
+            <TextBlock Text="LuckyPicker 幸运摇人" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock Text="读取 LuckyPicker 的抽选记录并在 ClassIsland 广播。默认关闭；测试广播不受总开关影响。切换标签或离开页面时自动保存。"
+                       Opacity="0.75" TextWrapping="Wrap" />
+
+            <ToggleSwitch x:Name="EnabledToggle" Content="启用 LuckyPicker 联动" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="抽选记录文件" VerticalAlignment="Center" />
+                <TextBox x:Name="HistoryPathBox" Width="480" Watermark="留空使用 %LOCALAPPDATA%\LuckyPicker\history.json" />
+                <Button Content="选择…" Click="ButtonBrowseHistory_OnClick" />
+            </StackPanel>
+            <TextBlock x:Name="HistoryStatusText" Opacity="0.7" TextWrapping="Wrap" />
+
+            <Separator />
+            <TextBlock Text="检测与显示" FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="轮询间隔（秒）" VerticalAlignment="Center" />
+                <NumericUpDown x:Name="PollIntervalBox" Minimum="1" Maximum="600" Width="110" Increment="1" />
+                <TextBlock Text="遮罩时长（秒）" VerticalAlignment="Center" Margin="12,0,0,0" />
+                <NumericUpDown x:Name="MaskDurationBox" Minimum="1" Maximum="120" Width="110" Increment="1" />
+                <TextBlock Text="正文时长（秒）" VerticalAlignment="Center" Margin="12,0,0,0" />
+                <NumericUpDown x:Name="OverlayDurationBox" Minimum="1" Maximum="300" Width="110" Increment="1" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="正文模板（{names} 替换人名）" VerticalAlignment="Center" />
+                <TextBox x:Name="OverlayTemplateBox" Width="480" />
+            </StackPanel>
+            <ToggleSwitch x:Name="EnableMaskToggle" Content="横幅显示完整遮罩时长（关闭时仅闪现约 1 秒）" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="左侧图标字形" VerticalAlignment="Center" />
+                <TextBox x:Name="MaskLeftIconBox" Width="100" />
+                <TextBlock Text="右侧图标字形（留空不显示）" VerticalAlignment="Center" />
+                <TextBox x:Name="MaskRightIconBox" Width="100" />
+            </StackPanel>
+            <ToggleSwitch x:Name="EnableSpeechToggle" Content="朗读广播正文（使用宿主语音引擎）" />
+            <ToggleSwitch x:Name="SkipExistingToggle" Content="启动时忽略已有抽选记录，只播新记录" />
+
+            <Separator />
+            <TextBlock Text="测试广播" FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox x:Name="TestText" Width="360" Text="测试同学" />
+                <Button Content="测试广播" Click="ButtonTestBroadcast_OnClick" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="保存设置" Click="ButtonSave_OnClick" />
+                <Button Content="恢复默认" Click="ButtonReset_OnClick" />
+                <Button Content="打开配置目录" Click="ButtonOpenFolder_OnClick" />
+                <Button Content="打开 lucky.json" Click="ButtonOpenFile_OnClick" />
+            </StackPanel>
+            <TextBlock x:Name="StatusText" Text="" Opacity="0.8" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</ci:SettingsPageBase>

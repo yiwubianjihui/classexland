@@ -36,10 +36,11 @@ public class RemoteCoreSyncC1C8Tests
     // ---- C1 ----
 
     [Fact]
-    public void C1_插件白名单扩到六个且排除同步自身文件()
+    public void C1_插件白名单扩到七个且排除同步自身文件()
     {
-        Assert.Equal(6, RemoteLocalSnapshot.FileNames.Length);
+        Assert.Equal(7, RemoteLocalSnapshot.FileNames.Length);
         Assert.Contains("bell-options.json", RemoteLocalSnapshot.FileNames);
+        Assert.Contains("activity-options.json", RemoteLocalSnapshot.FileNames);
         Assert.Contains("lucky.json", RemoteLocalSnapshot.FileNames);
         Assert.DoesNotContain("remote.json", RemoteLocalSnapshot.FileNames);
         Assert.DoesNotContain("remote-state.json", RemoteLocalSnapshot.FileNames);

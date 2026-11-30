@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ClassExland.Contracts;
@@ -70,7 +71,7 @@ public sealed class LoopbackWebHost : BackgroundService
         _running = true;
         _loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ = Task.Run(() => LoopAsync(_loopCts.Token), _loopCts.Token);
-        _logger.LogInformation("Loopback 管理页已启动: {Url}", _url);
+        _logger.LogInformation("Loopback 管理页已启动: 127.0.0.1:{Port}", _port);
         return _url;
     }
 
@@ -112,14 +113,14 @@ public sealed class LoopbackWebHost : BackgroundService
         FileStore.WriteAtomic(path, JsonSerializer.Serialize(doc, BridgeProtocol.Json));
     }
 
-    private static async Task<int> FindFreePortAsync(int preferred, CancellationToken ct)
+    private static Task<int> FindFreePortAsync(int preferred, CancellationToken ct)
     {
         for (var p = preferred; p < preferred + 100; p++)
         {
             ct.ThrowIfCancellationRequested();
-            if (!IsPortInUse(p)) return p;
+            if (!IsPortInUse(p)) return Task.FromResult(p);
         }
-        return 0;
+        return Task.FromResult(0);
     }
 
     private static bool IsPortInUse(int port)
@@ -148,16 +149,31 @@ public sealed class LoopbackWebHost : BackgroundService
     {
         try
         {
-            var q = ctx.Request.QueryString;
-            var headerToken = ctx.Request.Headers["Authorization"]?.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase);
-            var token = q["token"] ?? headerToken;
-            if (!string.Equals(token, _token, StringComparison.Ordinal))
+            if (!IsLoopbackRequest(ctx.Request))
+            {
+                await RespondAsync(ctx, 403, "{\"error\":\"forbidden\"}", "application/json").ConfigureAwait(false);
+                return;
+            }
+
+            var headerToken = ctx.Request.Headers["Authorization"];
+            if (headerToken?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true)
+                headerToken = headerToken[7..];
+            var token = ctx.Request.QueryString["token"] ?? headerToken;
+            if (token is null || token.Length != _token.Length ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(_token)))
             {
                 await RespondAsync(ctx, 403, "{\"error\":\"forbidden\"}", "application/json").ConfigureAwait(false);
                 return;
             }
 
             var path = ctx.Request.Url?.AbsolutePath ?? "/";
+            if ((path is "/api/status" or "/api/duty" or "/api/profiles" or "/api/commands" or
+                 "/api/versions" or "/api/remote" or "/" or "/index.html") &&
+                !string.Equals(ctx.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+            {
+                await RespondAsync(ctx, 405, "{\"error\":\"method not allowed\"}", "application/json").ConfigureAwait(false);
+                return;
+            }
             switch (path)
             {
                 case "/api/status":
@@ -169,7 +185,16 @@ public sealed class LoopbackWebHost : BackgroundService
                 case "/api/profiles":
                     await RunCommandAsync(ctx, CommandNames.Profile.List, new Dictionary<string, string?>(), ct).ConfigureAwait(false);
                     return;
-                case "/api/profile/switch" when string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase):
+                case "/api/commands":
+                    await RunCommandAsync(ctx, CommandNames.Web.Commands, new Dictionary<string, string?>(), ct).ConfigureAwait(false);
+                    return;
+                case "/api/versions":
+                    await RunCommandAsync(ctx, CommandNames.Config.Versions, new Dictionary<string, string?>(), ct).ConfigureAwait(false);
+                    return;
+                case "/api/remote":
+                    await RunCommandAsync(ctx, CommandNames.Remote.Status, new Dictionary<string, string?>(), ct).ConfigureAwait(false);
+                    return;
+                case "/api/profile/switch" when IsPost(ctx.Request):
                 {
                     var args = await ReadArgsAsync(ctx, ct).ConfigureAwait(false);
                     var name = FirstNonEmpty(args, "to", "name", "profile");
@@ -179,13 +204,12 @@ public sealed class LoopbackWebHost : BackgroundService
                         return;
                     }
                     args["to"] = name;
-                    // 高危命令二次确认语义：仅 confirm=yes 才真正执行，否则返回 dry-run 预览
                     var confirm = IsTruthy(FirstNonEmpty(args, "confirm"));
                     await RunCommandAsync(ctx, CommandNames.Profile.Switch, args, ct,
                         apply: confirm, dryRun: !confirm).ConfigureAwait(false);
                     return;
                 }
-                case "/api/sync" when string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase):
+                case "/api/sync" when IsPost(ctx.Request):
                 {
                     var args = await ReadArgsAsync(ctx, ct).ConfigureAwait(false);
                     var dryRun = IsTruthy(FirstNonEmpty(args, "dryRun", "dry_run"));
@@ -193,76 +217,182 @@ public sealed class LoopbackWebHost : BackgroundService
                         apply: !dryRun, dryRun: dryRun).ConfigureAwait(false);
                     return;
                 }
-                case "/api/command" when string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase):
+                case "/api/upload" when IsPost(ctx.Request):
                 {
-                    using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-                    var body = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-                    var req = JsonSerializer.Deserialize<BridgeRequest>(body, BridgeProtocol.Json);
-                    if (req is null)
-                    {
-                        await RespondAsync(ctx, 400, "{\"error\":\"bad request\"}", "application/json").ConfigureAwait(false);
-                        return;
-                    }
-                    await RunCommandAsync(ctx, req.Command, req.Args ?? new Dictionary<string, string?>(), ct, req.Apply, req.DryRun).ConfigureAwait(false);
+                    var args = await ReadArgsAsync(ctx, ct).ConfigureAwait(false);
+                    var dryRun = IsTruthy(FirstNonEmpty(args, "dryRun", "dry_run"));
+                    var confirm = IsTruthy(FirstNonEmpty(args, "confirm"));
+                    await RunCommandAsync(ctx, CommandNames.Remote.Upload, args, ct,
+                        apply: !dryRun && confirm, dryRun: dryRun || !confirm).ConfigureAwait(false);
                     return;
                 }
+                case "/api/command" when IsPost(ctx.Request):
+                {
+                    var body = await ReadBodyAsync(ctx, ct).ConfigureAwait(false);
+                    JsonDocument requestDoc;
+                    try { requestDoc = JsonDocument.Parse(body); }
+                    catch (JsonException)
+                    {
+                        await RespondAsync(ctx, 400, "{\"error\":\"invalid json\"}", "application/json").ConfigureAwait(false);
+                        return;
+                    }
+                    using (requestDoc)
+                    {
+                        if (requestDoc.RootElement.ValueKind != JsonValueKind.Object)
+                        {
+                            await RespondAsync(ctx, 400, "{\"error\":\"bad request\"}", "application/json").ConfigureAwait(false);
+                            return;
+                        }
+                        var command = ReadJsonString(requestDoc.RootElement, "command");
+                        if (string.IsNullOrWhiteSpace(command))
+                        {
+                            await RespondAsync(ctx, 400, "{\"error\":\"missing command\"}", "application/json").ConfigureAwait(false);
+                            return;
+                        }
+                        var apply = ReadJsonBool(requestDoc.RootElement, "apply") ?? false;
+                        var dryRun = ReadJsonBool(requestDoc.RootElement, "dryRun", "dry_run") ?? false;
+                        if (apply && dryRun)
+                        {
+                            await RespondAsync(ctx, 400, "{\"error\":\"apply and dryRun are mutually exclusive\"}", "application/json").ConfigureAwait(false);
+                            return;
+                        }
+                        var args = ReadCommandArgs(requestDoc.RootElement);
+                        // Source 永远由服务端固定为 web，避免调用方伪造审计来源。
+                        await RunCommandAsync(ctx, command, args, ct, apply, dryRun).ConfigureAwait(false);
+                    }
+                    return;
+                }
+                case "/api/command":
+                    await RespondAsync(ctx, 405, "{\"error\":\"method not allowed\"}", "application/json").ConfigureAwait(false);
+                    return;
+                case "/":
+                case "/index.html":
+                    await RespondAsync(ctx, 200, LoopbackWebPage.Build(), "text/html; charset=utf-8").ConfigureAwait(false);
+                    return;
                 default:
-                    await RespondAsync(ctx, 200, BuildPage(), "text/html; charset=utf-8").ConfigureAwait(false);
+                    await RespondAsync(ctx, 404, "{\"error\":\"not found\"}", "application/json").ConfigureAwait(false);
                     return;
             }
         }
+        catch (JsonException)
+        {
+            try { await RespondAsync(ctx, 400, "{\"error\":\"invalid json\"}", "application/json").ConfigureAwait(false); } catch { /* ignore */ }
+        }
+        catch (InvalidDataException)
+        {
+            try { await RespondAsync(ctx, 413, "{\"error\":\"request too large\"}", "application/json").ConfigureAwait(false); } catch { /* ignore */ }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* shutdown */ }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "处理管理页请求失败");
+            _logger.LogWarning("处理管理页请求失败 {ErrorType}: {Error}", ex.GetType().Name, BridgeRedaction.SanitizeText(ex.Message, _token));
             try { await RespondAsync(ctx, 500, "{\"error\":\"internal\"}", "application/json").ConfigureAwait(false); } catch { /* ignore */ }
         }
     }
 
     private async Task RunCommandAsync(HttpListenerContext ctx, string command, IReadOnlyDictionary<string, string?> args, CancellationToken ct, bool apply = false, bool dryRun = true)
     {
-        var result = await _dispatcher.ExecuteAsync(
+        var result = await _dispatcher.ExecuteWebAsync(
             new CommandRequest(command, args, "web", apply, dryRun), ct).ConfigureAwait(false);
-        var json = JsonSerializer.Serialize(new BridgeResponse(result.Ok, result.Message, result.Data), BridgeProtocol.Json);
+        var json = JsonSerializer.Serialize(new BridgeResponse(
+            result.Ok,
+            BridgeRedaction.SanitizeText(result.Message, _token),
+            BridgeRedaction.Sanitize(result.Data, _token)), BridgeProtocol.Json);
         await RespondAsync(ctx, 200, json, "application/json").ConfigureAwait(false);
+    }
+
+    private static bool IsPost(HttpListenerRequest request)
+        => string.Equals(request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLoopbackRequest(HttpListenerRequest request)
+    {
+        var host = request.Headers["Host"];
+        if (string.IsNullOrWhiteSpace(host) || !Uri.TryCreate("http://" + host, UriKind.Absolute, out var uri))
+            return false;
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        return IPAddress.TryParse(uri.Host, out var address) && IPAddress.IsLoopback(address);
+    }
+
+    private static async Task<string> ReadBodyAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        const int maxBytes = 128 * 1024;
+        if (ctx.Request.ContentLength64 > maxBytes) throw new InvalidDataException();
+        using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8, false, 1024, leaveOpen: true);
+        var body = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+        if (Encoding.UTF8.GetByteCount(body) > maxBytes) throw new InvalidDataException();
+        return body;
+    }
+
+    private static Dictionary<string, string?> ReadCommandArgs(JsonElement root)
+    {
+        var args = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (!TryGetJsonProperty(root, "args", out var node) || node.ValueKind == JsonValueKind.Null) return args;
+        if (node.ValueKind != JsonValueKind.Object) throw new JsonException("args must be an object");
+        foreach (var property in node.EnumerateObject())
+        {
+            if (property.Name.Equals("token", StringComparison.OrdinalIgnoreCase)) continue;
+            args[property.Name] = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => property.Value.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => property.Value.ToString(),
+                JsonValueKind.Null => null,
+                _ => property.Value.GetRawText()
+            };
+        }
+        return args;
+    }
+
+    private static string? ReadJsonString(JsonElement element, string name)
+        => TryGetJsonProperty(element, name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool? ReadJsonBool(JsonElement element, params string[] names)
+    {
+        foreach (var name in names)
+            if (TryGetJsonProperty(element, name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return value.GetBoolean();
+        return null;
+    }
+
+    private static bool TryGetJsonProperty(JsonElement element, string name, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if (element.TryGetProperty(name, out value)) return true;
+            foreach (var property in element.EnumerateObject())
+                if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+        }
+        value = default;
+        return false;
     }
 
     /// <summary>从 query string 与可选 JSON body 合并参数；body 优先。token 不进入命令参数。</summary>
     private static async Task<Dictionary<string, string?>> ReadArgsAsync(HttpListenerContext ctx, CancellationToken ct)
     {
         var args = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var query = ctx.Request.QueryString;
-        foreach (string? key in query.AllKeys)
+        foreach (string? key in ctx.Request.QueryString.AllKeys)
         {
             if (string.IsNullOrEmpty(key) || key.Equals("token", StringComparison.OrdinalIgnoreCase)) continue;
-            args[key] = query[key];
+            args[key] = ctx.Request.QueryString[key];
         }
 
-        try
+        var body = await ReadBodyAsync(ctx, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(body)) return args;
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("body must be an object");
+        foreach (var prop in doc.RootElement.EnumerateObject())
         {
-            using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8, false, 1024, leaveOpen: true);
-            var body = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(body))
+            if (prop.Name.Equals("token", StringComparison.OrdinalIgnoreCase)) continue;
+            args[prop.Name] = prop.Value.ValueKind switch
             {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var prop in doc.RootElement.EnumerateObject())
-                    {
-                        if (prop.Name.Equals("token", StringComparison.OrdinalIgnoreCase)) continue;
-                        args[prop.Name] = prop.Value.ValueKind switch
-                        {
-                            JsonValueKind.String => prop.Value.GetString(),
-                            JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.ToString(),
-                            JsonValueKind.Null => null,
-                            _ => prop.Value.GetRawText()
-                        };
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // 空 body 或非法 JSON 时仅使用 query 参数
+                JsonValueKind.String => prop.Value.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.ToString(),
+                JsonValueKind.Null => null,
+                _ => prop.Value.GetRawText()
+            };
         }
         return args;
     }
@@ -279,7 +409,7 @@ public sealed class LoopbackWebHost : BackgroundService
         => value is not null &&
            (value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-            value.Equals("1", StringComparison.Ordinal));
+            value == "1");
 
     private static Task RespondAsync(HttpListenerContext ctx, int status, string body, string contentType)
     {
@@ -287,196 +417,11 @@ public sealed class LoopbackWebHost : BackgroundService
         ctx.Response.StatusCode = status;
         ctx.Response.ContentType = contentType;
         ctx.Response.ContentLength64 = bytes.Length;
+        ctx.Response.Headers["Cache-Control"] = "no-store";
+        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+        ctx.Response.Headers["Content-Security-Policy"] =
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         return ctx.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length).ContinueWith(_ => ctx.Response.Close());
     }
-
-    private string BuildPage() => """
-        <!doctype html>
-        <html lang="zh-CN"><head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>ClassExland 控制台</title>
-        <style>
-          :root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#1b1f24;--muted:#6a737d;--line:#e3e6ea;--accent:#2f6fed;--ok:#1a7f37;--danger:#c0392b}
-          @media (prefers-color-scheme:dark){:root{--bg:#14171a;--card:#1c2024;--fg:#e9edf2;--muted:#98a2ad;--line:#2a3036;--accent:#6b9dff;--ok:#4ac26b;--danger:#ff7b72}}
-          *{box-sizing:border-box}
-          body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
-          .wrap{max-width:760px;margin:0 auto;padding:26px 18px 56px}
-          header{display:flex;align-items:baseline;gap:10px;margin-bottom:16px}
-          header h1{font-size:18px;margin:0}
-          .tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:2px 9px}
-          .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:13px}
-          .state{font-size:30px;font-weight:700;line-height:1.2}
-          .state[data-s="OnClass"]{color:var(--accent)}
-          .state[data-s="Breaking"]{color:var(--ok)}
-          .state[data-s="AfterSchool"],.state[data-s="None"]{color:var(--muted)}
-          .sub{color:var(--muted);font-size:14px}
-          .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:13px}
-          @media (max-width:520px){.grid{grid-template-columns:1fr}}
-          button{font:inherit;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-          button:hover{border-color:var(--accent)}
-          button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-          button:disabled{opacity:.5;cursor:default}
-          h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600}
-          .duty-item{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px dashed var(--line)}
-          .duty-item:first-of-type{border-top:0}
-          .duty-proj{color:var(--muted)}
-          .duty-names{font-weight:600;text-align:right}
-          .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-          select{font:inherit;padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--fg);min-width:190px}
-          .hint{color:var(--muted);font-size:12px}
-          details{margin-top:14px}
-          summary{cursor:pointer}
-          pre{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;font-size:12px}
-          #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:99px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;max-width:90vw}
-          #toast.show{opacity:.92}
-        </style></head>
-        <body><div class="wrap">
-          <header><h1>ClassExland 控制台</h1><span class="tag">仅本机可访问</span></header>
-
-          <section class="card">
-            <div class="state" id="state" data-s="">读取中…</div>
-            <div class="sub" id="next">—</div>
-            <div class="sub" id="meta">—</div>
-          </section>
-
-          <div class="grid">
-            <button onclick="switchLayout('class')">切到上课布局</button>
-            <button onclick="switchLayout('break')">切到下课布局</button>
-            <button onclick="refresh()">刷新状态</button>
-            <button onclick="loadDuty()">查看值日表</button>
-            <button onclick="loadProfiles()">切换班级档案</button>
-            <button onclick="syncNow()">立即同步配置</button>
-          </div>
-
-          <section class="card" id="profileCard" hidden>
-            <h2>切换班级档案</h2>
-            <div class="row">
-              <select id="profileSelect"></select>
-              <button class="primary" onclick="doSwitch()">切换</button>
-            </div>
-            <p class="hint">切换会改变当前班级的课表与值日人员，执行前会再确认一次。</p>
-          </section>
-
-          <section class="card">
-            <h2>值日表</h2>
-            <div id="dutyBox"><p class="hint">点上方「查看值日表」加载。</p></div>
-          </section>
-
-          <details><summary class="hint">原始数据（排查问题时用）</summary><pre id="out">—</pre></details>
-        </div>
-        <div id="toast"></div>
-        <script>
-        const token = new URLSearchParams(location.search).get('token') || '';
-        const STATE = { None: '空闲', PrepareOnClass: '预备铃', OnClass: '上课中', Breaking: '课间', AfterSchool: '放学' };
-        const $ = function (id) { return document.getElementById(id); };
-
-        function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-        function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(function () { t.classList.remove('show'); }, 2600); }
-        function hhmm(v) { return new Date(v).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); }
-        function left(sec) { if (sec == null) return ''; return sec >= 60 ? Math.floor(sec / 60) + ' 分 ' + (sec % 60) + ' 秒' : sec + ' 秒'; }
-        function baseName(p) { const s = String(p || ''); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; }
-        function dump(r) { $('out').textContent = JSON.stringify(r, null, 2); }
-
-        async function api(path, opt) {
-          const sep = path.indexOf('?') >= 0 ? '&' : '?';
-          const r = await fetch(path + sep + 'token=' + encodeURIComponent(token), opt);
-          return r.json();
-        }
-
-        async function refresh() {
-          try {
-            const r = await api('/api/status');
-            dump(r);
-            if (!r.ok) { toast(r.message || '状态读取失败'); return; }
-            const d = r.data || {};
-            const s = $('state');
-            s.textContent = STATE[d.virtualState] || d.virtualState || '未知';
-            s.dataset.s = d.virtualState || '';
-            $('next').textContent = d.nextBellAt
-              ? '下一次铃 ' + hhmm(d.nextBellAt) + (d.secondsToNextBell != null ? ' · ' + left(d.secondsToNextBell) + '后' : '')
-              : '今天没有更多铃声';
-            const bits = [];
-            if (d.currentMoment && d.currentMoment.subject) bits.push('当前：' + d.currentMoment.subject);
-            if (d.bellConfiguredSlots != null) bits.push('已配置 ' + d.bellConfiguredSlots + ' 节课');
-            if (d.profile) bits.push('档案：' + baseName(d.profile));
-            $('meta').textContent = bits.join(' · ') || '—';
-            if (d.duty) renderDuty(d.duty);
-          } catch (e) {
-            $('state').textContent = '连不上插件';
-            $('next').textContent = String(e);
-          }
-        }
-
-        function renderDuty(duty) {
-          const box = $('dutyBox');
-          box.replaceChildren();
-          if (!duty || !duty.items || duty.items.length === 0) { box.append(el('p', 'hint', '当前时段没有值日安排。')); return; }
-          box.append(el('p', 'hint', (duty.slotLabel || '') + (duty.date ? ' · ' + duty.date : '')));
-          duty.items.forEach(function (it) {
-            const row = el('div', 'duty-item');
-            row.append(el('span', 'duty-proj', it.project || ''));
-            const names = (it.persons || []).map(function (p) { return p.name; }).join('、') || '—';
-            row.append(el('span', 'duty-names', names));
-            box.append(row);
-          });
-        }
-
-        async function loadDuty() {
-          try {
-            const r = await api('/api/duty');
-            dump(r);
-            if (!r.ok) { toast(r.message || '读取失败'); return; }
-            const d = r.data || {};
-            renderDuty(d.current || (d.views && d.views[0]));
-          } catch (e) { toast('读取失败：' + e); }
-        }
-
-        async function loadProfiles() {
-          try {
-            const r = await api('/api/profiles');
-            dump(r);
-            if (!r.ok) { toast(r.message || '读取失败'); return; }
-            const list = (r.data && r.data.profiles) || [];
-            const sel = $('profileSelect');
-            sel.replaceChildren();
-            list.forEach(function (name) {
-              const o = document.createElement('option');
-              o.value = name;
-              o.textContent = baseName(name);
-              sel.append(o);
-            });
-            $('profileCard').hidden = list.length === 0;
-            if (!list.length) toast('没有可切换的档案');
-          } catch (e) { toast('读取失败：' + e); }
-        }
-
-        async function doSwitch() {
-          const name = $('profileSelect').value;
-          if (!name) return;
-          if (!confirm('确定切换到「' + name + '」？这会改变当前班级的课表与值日人员。')) return;
-          const r = await api('/api/profile/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: name, confirm: 'yes' }) });
-          dump(r);
-          toast(r.ok ? '已切换' : (r.message || '切换失败'));
-          if (r.ok) refresh();
-        }
-
-        async function switchLayout(to) {
-          if (!confirm(to === 'class' ? '切到上课布局？' : '切到下课布局？')) return;
-          const r = await api('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'layout.switch', args: { to: to }, apply: true, dryRun: false }) });
-          dump(r);
-          toast(r.ok ? '已切换布局' : (r.message || '切换失败'));
-        }
-
-        async function syncNow() {
-          const r = await api('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-          dump(r);
-          toast(r.ok ? '同步完成' : (r.message || '同步失败'));
-        }
-
-        refresh();
-        setInterval(refresh, 30000);
-        </script>
-        </body></html>
-        """;
 }

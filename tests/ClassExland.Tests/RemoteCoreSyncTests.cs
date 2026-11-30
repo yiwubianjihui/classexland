@@ -39,7 +39,7 @@ public class RemoteCoreSyncTests
     // ---- C1：哈希命名空间 ----
 
     [Fact]
-    public void C1_HashAll_六插件配置与核心配置各自分区且排除同步自身文件()
+    public void C1_HashAll_七插件配置与核心配置各自分区且排除同步自身文件()
     {
         var root = NewRoot();
         try
