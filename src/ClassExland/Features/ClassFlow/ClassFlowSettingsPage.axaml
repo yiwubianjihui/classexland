@@ -1,0 +1,83 @@
+<ci:SettingsPageBase xmlns="https://github.com/avaloniaui"
+                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                     x:Class="ClassExland.Features.ClassFlow.ClassFlowSettingsPage">
+    <ScrollViewer>
+        <StackPanel Margin="16" Spacing="12" MaxWidth="980">
+            <TextBlock Text="连堂与晚辅导" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                       Text="连堂：把相邻两节并成一节，衔接处不放学、不切下课界面、不弹值日，只发一条短提示。晚辅导：长课在分段时刻提示做题结束、开始讲课，不响铃、不切界面。按“星期 + 第几节”配置，不动作息时间本身。" />
+
+            <Border CornerRadius="6" Padding="12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <CheckBox x:Name="FlowEnabledBox" Content="启用（总开关）" />
+                        <CheckBox x:Name="ConsecutiveEnabledBox" Content="启用连堂" />
+                        <CheckBox x:Name="TutoringEnabledBox" Content="启用晚辅导" />
+                        <CheckBox x:Name="SuppressDutyBox" Content="期间不弹值日提醒" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="连堂提示文案" VerticalAlignment="Center" />
+                        <TextBox x:Name="ConsecutiveTextBox" Width="360" />
+                        <TextBlock Text="晚辅导提示文案" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <TextBox x:Name="TutoringTextBox" Width="360" />
+                        <TextBlock Text="显示秒数" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <NumericUpDown x:Name="SecondsBox" Minimum="3" Maximum="60" Increment="1" Width="110" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Grid ColumnDefinitions="*,16,*">
+                <StackPanel Grid.Column="0" Spacing="8">
+                    <TextBlock Text="连堂课（前一段的节次）" FontWeight="SemiBold" />
+                    <TextBlock Text="例如：星期二 第 4 节 → 第 4、5 节连上，中间课间不放学。" Opacity="0.7" TextWrapping="Wrap" />
+                    <ItemsControl x:Name="LinkItems">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="120,110,90,40" Margin="0,2">
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding WeekdayOptions}"
+                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}" />
+                                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="20" Increment="1"
+                                                   Value="{Binding ClassIndex, Mode=TwoWay}" Margin="6,0" />
+                                    <TextBlock Grid.Column="2" Text="与下一节连堂" VerticalAlignment="Center" Opacity="0.7" />
+                                    <Button Grid.Column="3" Content="删" Tag="{Binding}" Click="RemoveLink_OnClick" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Content="添加连堂" Click="AddLink_OnClick" HorizontalAlignment="Left" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Spacing="8">
+                    <TextBlock Text="晚辅导（做题 / 讲课分段）" FontWeight="SemiBold" />
+                    <TextBlock Text="例如：平日 第 12 节 分段 19:00；周六 第 8 节 分段 16:20。" Opacity="0.7" TextWrapping="Wrap" />
+                    <ItemsControl x:Name="TutorItems">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="120,110,90,40" Margin="0,2">
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding WeekdayOptions}"
+                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}" />
+                                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="20" Increment="1"
+                                                   Value="{Binding ClassIndex, Mode=TwoWay}" Margin="6,0" />
+                                    <TextBox Grid.Column="2" Text="{Binding SplitTime, Mode=TwoWay}"
+                                             Watermark="19:00" VerticalAlignment="Center" Width="72" />
+                                    <Button Grid.Column="3" Content="删" Tag="{Binding}" Click="RemoveTutor_OnClick" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Content="添加晚辅导" Click="AddTutor_OnClick" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="SaveButton" Content="保存" Click="Save_OnClick" />
+                <Button Content="重新载入" Click="Reload_OnClick" />
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock x:Name="PathText" Opacity="0.6" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</ci:SettingsPageBase>
