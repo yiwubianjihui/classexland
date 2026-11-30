@@ -73,7 +73,7 @@
 | 42 | 远程看板、命令发送与低频 Windows 通知 | ✅ | remote-dev | loopback 看板 + Toast 冷却 |
 | 43 | 调研免自有服务器远程托管方案 | ✅ | research-dev | `docs/REMOTE-HOSTING-RESEARCH-20261130.md` |
 | 44 | 增加预备铃前提前切换界面计时 | ✅ | layout-dev | `PrepareLayoutSwitchLeadSeconds=60` |
-| 45 | 构建、测试、文档与推送前确认 | 🔄 | team-lead | 构建/测试已绿；服务端与配置快照收尾中 |
+| 45 | 构建、测试、文档与推送前确认 | ✅ | team-lead | 307 测试全绿；服务端与配置快照已验证；开发分支已推送 |
 
 ### 无人值守决策清单
 
