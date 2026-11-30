@@ -20,7 +20,9 @@ public sealed record BellSlot(
     int PrepSeconds,
     string? Subject,
     BellPrepMode? Mode = null,
-    string? StableId = null);
+    string? StableId = null,
+    /// <summary>当天第几节（只数上课段，从 1 开始）；0 表示未知。</summary>
+    int ClassIndex = 0);
 
 /// <summary>时间轴计算选项（纯逻辑，可单测）。</summary>
 public sealed record BellTimelineOptions
@@ -35,6 +37,11 @@ public sealed record BellTimelineOptions
     public BellPrepMode PrepMode { get; init; } = BellPrepMode.Fixed;
     /// <summary>ByBreak 模式的规则表。</summary>
     public IReadOnlyList<BellBreakPrepRule>? BreakPrepRules { get; init; }
+
+    /// <summary>第 N 节是否与下一节连堂（中间课间不放学）。null = 不启用连堂。</summary>
+    public Func<int, bool>? ConsecutiveResolver { get; init; }
+    /// <summary>第 N 节晚辅导的分段时刻；null = 这节不是晚辅导。</summary>
+    public Func<int, TimeSpan?>? TutoringSplitResolver { get; init; }
 }
 
 /// <summary>
@@ -55,10 +62,28 @@ public static class BellTimelineCalculator
 
         var lead = TimeSpan.FromSeconds(Math.Max(0, options.PreNoticeLeadSeconds));
         var endDelay = TimeSpan.FromSeconds(Math.Max(0, options.ClassEndDelaySeconds));
+        var maxClassIndex = slots.Where(s => s.Kind == BellSlotKind.Class).Max(s => s.ClassIndex);
 
         foreach (var slot in slots)
         {
             if (slot.Kind != BellSlotKind.Class) continue;
+
+            // 连堂的第二段：中间课间不放学，因此不生成预备铃、预告和正式上课提示，
+            // 只保留这一节真正的下课事件。状态因此一直停在「上课」。
+            var isContinuation = slot.ClassIndex > 1 && options.ConsecutiveResolver?.Invoke(slot.ClassIndex - 1) == true;
+            // 连堂课的第一段：下课事件换成「继续上课」提示，不用等 120 秒下课延迟。
+            var isLinkedEnd = slot.ClassIndex < maxClassIndex && options.ConsecutiveResolver?.Invoke(slot.ClassIndex) == true;
+
+            if (isContinuation)
+            {
+                result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
+                    slot.Id, slot.Subject, 0)
+                {
+                    StableId = slot.StableId
+                });
+                AddTutoringSplit(result, slot, options, day);
+                continue;
+            }
 
             // 前一节到底是什么：课间 = 真的"下课"过，上课 = 连续上课段。
             var previousBreak = slots
@@ -107,11 +132,23 @@ public static class BellTimelineCalculator
                 {
                     StableId = slot.StableId
                 });
-                result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
-                    slot.Id, slot.Subject, 0)
+                if (isLinkedEnd)
                 {
-                    StableId = slot.StableId
-                });
+                    result.Add(new BellMoment(At(day, slot.End), BellMomentKind.ConsecutiveContinue,
+                        slot.Id, slot.Subject, 0)
+                    {
+                        StableId = slot.StableId
+                    });
+                }
+                else
+                {
+                    result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
+                        slot.Id, slot.Subject, 0)
+                    {
+                        StableId = slot.StableId
+                    });
+                }
+                AddTutoringSplit(result, slot, options, day);
                 continue;
             }
 
@@ -157,11 +194,23 @@ public static class BellTimelineCalculator
             {
                 StableId = slot.StableId
             });
-            result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
-                slot.Id, slot.Subject, prep)
+            if (isLinkedEnd)
             {
-                StableId = slot.StableId
-            });
+                result.Add(new BellMoment(At(day, slot.End), BellMomentKind.ConsecutiveContinue,
+                    slot.Id, slot.Subject, prep)
+                {
+                    StableId = slot.StableId
+                });
+            }
+            else
+            {
+                result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
+                    slot.Id, slot.Subject, prep)
+                {
+                    StableId = slot.StableId
+                });
+            }
+            AddTutoringSplit(result, slot, options, day);
         }
 
         result.Sort(static (a, b) =>
@@ -193,6 +242,19 @@ public static class BellTimelineCalculator
         }
 
         return result;
+    }
+
+    private static void AddTutoringSplit(List<BellMoment> result, BellSlot slot, BellTimelineOptions options,
+        DateTimeOffset day)
+    {
+        if (options.TutoringSplitResolver?.Invoke(slot.ClassIndex) is not { } split) return;
+        // 分段点必须落在这一节内部，否则配置错误，宁可不提示也不要打乱时间线。
+        if (split <= slot.Start || split >= slot.End) return;
+        result.Add(new BellMoment(At(day, split), BellMomentKind.TutoringSplit,
+            slot.Id, slot.Subject, 0)
+        {
+            StableId = slot.StableId
+        });
     }
 
     /// <summary>

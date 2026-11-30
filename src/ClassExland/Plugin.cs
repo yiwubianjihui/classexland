@@ -4,6 +4,7 @@ using ClassIsland.Core.Extensions.Registry;
 using ClassExland.Contracts;
 using ClassExland.Features.Bell;
 using ClassExland.Features.Bridge;
+using ClassExland.Features.ClassFlow;
 using ClassExland.Features.Duty;
 using ClassExland.Features.Duty.Services;
 using ClassExland.Features.Duty.Views.SettingsPages;
@@ -36,6 +37,8 @@ public class Plugin : PluginBase
         var dutySettings = DutyService.Load(paths);
         services.AddSingleton(dutySettings);
 
+        // 连堂/晚辅导要在 Bell 之前注册：铃声时间线构建时会读这份配置。
+        services.AddClassFlow();
         services.AddBell();
         services.AddDuty();
         services.AddLayout();

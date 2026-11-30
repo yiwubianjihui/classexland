@@ -41,6 +41,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     private readonly IExactTimeService _exactTime;
     private readonly BellSettings _settings;
     private readonly BellSoundService _sound;
+    private readonly ClassFlow.ClassFlowSettingsStore _flowStore;
     private readonly ILogger<BellTimelineService> _logger;
 
     private IReadOnlyList<BellMoment> _moments = Array.Empty<BellMoment>();
@@ -64,12 +65,14 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         IExactTimeService exactTime,
         BellSettings settings,
         BellSoundService sound,
+        ClassFlow.ClassFlowSettingsStore flowStore,
         ILogger<BellTimelineService> logger)
     {
         _lessonsService = lessonsService;
         _exactTime = exactTime;
         _settings = settings;
         _sound = sound;
+        _flowStore = flowStore;
         _logger = logger;
     }
 
@@ -257,6 +260,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var slots = new List<BellSlot>();
         var segments = new List<TimelineSegment>();
         var layoutId = plan!.TimeLayoutId;
+        var classIndex = 0;
         for (var index = 0; index < layout.Layouts.Count; index++)
         {
             var item = layout.Layouts[index];
@@ -280,6 +284,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
 
             // TimeLayoutItem 没有 GUID；用档案 ID + 原始槽位序号，避免改作息时间后锚点失效。
             var kind = item.TimeType == 0 ? BellSlotKind.Class : BellSlotKind.Break;
+            if (kind == BellSlotKind.Class) classIndex++;
             var stableId = $"{(kind == BellSlotKind.Class ? "class" : "break")}:{layoutId:D}|slot:{index}";
             slots.Add(new BellSlot(
                 key,
@@ -289,7 +294,8 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
                 prep,
                 null,
                 mode,
-                stableId));
+                stableId,
+                kind == BellSlotKind.Class ? classIndex : 0));
 
             segments.Add(new TimelineSegment(
                 kind == BellSlotKind.Class ? VirtualTimeState.OnClass : VirtualTimeState.Breaking,
@@ -305,7 +311,16 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
             .DefaultIfEmpty(TimeSpan.MinValue)
             .Max();
 
-        _moments = BellTimelineCalculator.Build(slots, _settings.ToOptions(), now);
+        // 连堂/晚辅导按「星期 + 第几节」配置，与时间表解耦；同一份作息在不同星期可以有不同结构。
+        var flow = _flowStore.Load();
+        var weekday = plan.TimeRule.WeekDay;
+        var options = _settings.ToOptions() with
+        {
+            ConsecutiveResolver = index => flow.IsConsecutive(weekday, index),
+            TutoringSplitResolver = index => flow.GetTutoringSplit(weekday, index)
+        };
+
+        _moments = BellTimelineCalculator.Build(slots, options, now);
 
         _logger.LogInformation("已重建今日预备铃时间轴，共 {Count} 个事件。", _moments.Count);
     }
@@ -342,7 +357,22 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var globalMode = _settings.DefaultPrepMode;
         var ruleSig = string.Join(",", _settings.BreakPrepRules.Select(r => $"{r.BreakMinutes}:{r.PrepSeconds}"));
 
-        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}";
+        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}|{FlowSignature(plan.TimeRule.WeekDay)}";
+    }
+
+    /// <summary>改 class-flow.json 后下一个 tick 就要重建时间线，不需要重启宿主。</summary>
+    private string FlowSignature(int weekday)
+    {
+        var flow = _flowStore.Load();
+        var links = string.Join(",", flow.ConsecutiveLinks
+            .Where(l => l.Weekday == weekday)
+            .OrderBy(l => l.ClassIndex)
+            .Select(l => l.ClassIndex));
+        var blocks = string.Join(",", flow.TutoringBlocks
+            .Where(b => b.Weekday == weekday)
+            .OrderBy(b => b.ClassIndex)
+            .Select(b => $"{b.ClassIndex}@{b.SplitTime}"));
+        return $"{flow.Enabled}/{flow.ConsecutiveEnabled}/{flow.TutoringEnabled}/{links}/{blocks}";
     }
 
     /// <summary>
