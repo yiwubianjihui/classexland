@@ -636,3 +636,19 @@ RELEASE_NOTES.md」全量资产校验，`release verification passed`。本机�
 `AB974937…`，manifest 1.0.0.22，含 Updater 三件套）；旧目录备份在 `_dll-backups/20261201-flow/`。
 配置侧：删「（旧）」布局、清 10:15 课间名、活动提前 10 分钟、`class-flow.json` 下发。
 `verify_classroom_config.py` 两班 `ok=true`。
+
+## 2026-12-01 06:55 · 提示字段补齐 / 删停用科目 / 连堂设置页
+
+- 上课提示「整理不全」的根因：工作台与汇总只暴露了 `ClassOnPreparingText`（预备铃文案）、
+  `ClassOnMaskText`（上课遮罩）、`ClassOffMaskText`（下课），漏了 `ClassOnPreparingMaskText`
+  （预备铃遮罩）——20 班数学那句“把你的破要饭兜子收起来”就存在这个字段里。
+  已在 `tools/tips_workbench/` 补上 `prepMaskText` 与户外两条映射，表格加一列。
+- 按用户要求删除两班不再使用的科目「分享」「早自习」（30 → 28），删除前确认课表零引用，
+  并在 `Profiles/` 留 `.bak-prune-<时间>` 备份。
+- 新增第六个设置入口「连堂 / 晚辅导」：可增删规则（星期 + 第几节）、改分段时刻、改两条提示文案、
+  四个开关（总开关 / 连堂 / 晚辅导 / 期间不弹值日）。
+- SDK 调研结论：NuGet 上有 2.1.2；实测把 `ClassIslandPluginSdkVersion` 提到 2.1.0.1 可 0 错误编译，
+  但 `SettingsPageInfo.GroupId` 的 setter 在 SDK 里是 **internal**，插件无法把页面挂进自定义分组，
+  `AddSettingsPageGroup` 只服务于宿主内置页面。因此回退到 2.0.0.2，设置入口保持 6 个平铺条目。
+- 验证：构建 0 错误、379 单测通过、`verify_classroom_config.py` 两班 ok；源包 DLL 已换
+  `3249C34A…`。
