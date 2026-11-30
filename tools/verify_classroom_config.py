@@ -99,7 +99,7 @@ def verify_room(root: Path, room: str) -> dict:
     if not slot_1015 or (slot_1015.get("BreakName") or "") != "":
         errors.append("10:15-10:30 课间名应为空（2026-12-01 起去掉“课间”字样）")
 
-    # 连堂与晚辅导：周二第 4-5 节连堂；平日第 12 节、周六第 8 节为晚辅导。
+    # 连堂与晚辅导：周二第 5、6 节（两节数学）连堂；平日第 12 节、周六第 8 节为晚辅导。
     flow_path = data / "Config" / "Plugins" / "yibianhui.classexland" / "class-flow.json"
     if not flow_path.exists():
         errors.append("缺少 class-flow.json")
@@ -109,8 +109,8 @@ def verify_room(root: Path, room: str) -> dict:
             errors.append("class-flow.json Enabled 应为 true")
         links = {(int(item.get("Weekday", -1)), int(item.get("ClassIndex", 0)))
                  for item in flow.get("ConsecutiveLinks") or []}
-        if (2, 4) not in links:
-            errors.append("缺少周二第 4 节连堂配置")
+        if (2, 5) not in links:
+            errors.append("缺少周二第 5 节连堂配置（第 5、6 节两节数学）")
         tutoring = {(int(item.get("Weekday", -1)), int(item.get("ClassIndex", 0))): item.get("SplitTime")
                     for item in flow.get("TutoringBlocks") or []}
         for weekday in (1, 2, 3, 4, 5):

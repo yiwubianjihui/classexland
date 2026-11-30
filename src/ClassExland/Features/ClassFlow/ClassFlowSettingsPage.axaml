@@ -3,10 +3,10 @@
                      xmlns:ci="http://classisland.tech/schemas/xaml/core"
                      x:Class="ClassExland.Features.ClassFlow.ClassFlowSettingsPage">
     <ScrollViewer>
-        <StackPanel Margin="16" Spacing="12" MaxWidth="980">
+        <StackPanel Margin="16" Spacing="12" MaxWidth="1040">
             <TextBlock Text="连堂与晚辅导" FontSize="18" FontWeight="SemiBold" />
             <TextBlock TextWrapping="Wrap" Opacity="0.75"
-                       Text="连堂：把相邻两节并成一节，衔接处不放学、不切下课界面、不弹值日，只发一条短提示。晚辅导：长课在分段时刻提示做题结束、开始讲课，不响铃、不切界面。按“星期 + 第几节”配置，不动作息时间本身。" />
+                       Text="连堂：把相邻两节并成一节，衔接处不放学、不切下课界面、不弹值日，只发一条短提示。晚辅导：长课在分段时刻提示做题结束、开始讲课，不响铃、不切界面。直接选具体课节，避免数错。" />
 
             <Border CornerRadius="6" Padding="12"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -19,30 +19,30 @@
                         <CheckBox x:Name="SuppressDutyBox" Content="期间不弹值日提醒" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="连堂提示文案" VerticalAlignment="Center" />
-                        <TextBox x:Name="ConsecutiveTextBox" Width="360" />
-                        <TextBlock Text="晚辅导提示文案" VerticalAlignment="Center" Margin="12,0,0,0" />
-                        <TextBox x:Name="TutoringTextBox" Width="360" />
+                        <TextBlock Text="连堂提示" VerticalAlignment="Center" />
+                        <TextBox x:Name="ConsecutiveTextBox" Width="300" />
+                        <TextBlock Text="晚辅导提示" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <TextBox x:Name="TutoringTextBox" Width="300" />
                         <TextBlock Text="显示秒数" VerticalAlignment="Center" Margin="12,0,0,0" />
                         <NumericUpDown x:Name="SecondsBox" Minimum="3" Maximum="60" Increment="1" Width="110" />
                     </StackPanel>
                 </StackPanel>
             </Border>
 
-            <Grid ColumnDefinitions="*,16,*">
+            <Grid ColumnDefinitions="*,20,*">
                 <StackPanel Grid.Column="0" Spacing="8">
-                    <TextBlock Text="连堂课（前一段的节次）" FontWeight="SemiBold" />
-                    <TextBlock Text="例如：星期二 第 4 节 → 第 4、5 节连上，中间课间不放学。" Opacity="0.7" TextWrapping="Wrap" />
+                    <TextBlock Text="连堂课" FontWeight="SemiBold" />
+                    <TextBlock Text="选“前一节”，它与下一节连上。例：周二 第 5 节（10:30–11:05）→ 与第 6 节（11:20–11:55）连上，中间 11:05–11:20 不放学。" Opacity="0.7" TextWrapping="Wrap" />
                     <ItemsControl x:Name="LinkItems">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid ColumnDefinitions="120,110,90,40" Margin="0,2">
+                                <Grid ColumnDefinitions="96,220,40" Margin="0,3">
                                     <ComboBox Grid.Column="0" ItemsSource="{Binding WeekdayOptions}"
-                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}" />
-                                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="20" Increment="1"
-                                                   Value="{Binding ClassIndex, Mode=TwoWay}" Margin="6,0" />
-                                    <TextBlock Grid.Column="2" Text="与下一节连堂" VerticalAlignment="Center" Opacity="0.7" />
-                                    <Button Grid.Column="3" Content="删" Tag="{Binding}" Click="RemoveLink_OnClick" />
+                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}"
+                                              SelectionChanged="Weekday_OnChanged" />
+                                    <ComboBox Grid.Column="1" Margin="8,0" ItemsSource="{Binding Options}"
+                                              SelectedItem="{Binding Selected, Mode=TwoWay}" />
+                                    <Button Grid.Column="2" Content="删" Tag="{Binding}" Click="RemoveLink_OnClick" />
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -51,18 +51,19 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Spacing="8">
-                    <TextBlock Text="晚辅导（做题 / 讲课分段）" FontWeight="SemiBold" />
-                    <TextBlock Text="例如：平日 第 12 节 分段 19:00；周六 第 8 节 分段 16:20。" Opacity="0.7" TextWrapping="Wrap" />
+                    <TextBlock Text="晚辅导（做题 / 讲课）" FontWeight="SemiBold" />
+                    <TextBlock Text="选具体那一节，再填分段时刻（HH:mm）。例：平日 第 12 节 17:45–19:40，分段 19:00。" Opacity="0.7" TextWrapping="Wrap" />
                     <ItemsControl x:Name="TutorItems">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid ColumnDefinitions="120,110,90,40" Margin="0,2">
+                                <Grid ColumnDefinitions="96,220,80,40" Margin="0,3">
                                     <ComboBox Grid.Column="0" ItemsSource="{Binding WeekdayOptions}"
-                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}" />
-                                    <NumericUpDown Grid.Column="1" Minimum="1" Maximum="20" Increment="1"
-                                                   Value="{Binding ClassIndex, Mode=TwoWay}" Margin="6,0" />
+                                              SelectedIndex="{Binding Weekday, Mode=TwoWay}"
+                                              SelectionChanged="Weekday_OnChanged" />
+                                    <ComboBox Grid.Column="1" Margin="8,0" ItemsSource="{Binding Options}"
+                                              SelectedItem="{Binding Selected, Mode=TwoWay}" />
                                     <TextBox Grid.Column="2" Text="{Binding SplitTime, Mode=TwoWay}"
-                                             Watermark="19:00" VerticalAlignment="Center" Width="72" />
+                                             Watermark="19:00" VerticalAlignment="Center" Margin="0,0,6,0" />
                                     <Button Grid.Column="3" Content="删" Tag="{Binding}" Click="RemoveTutor_OnClick" />
                                 </Grid>
                             </DataTemplate>

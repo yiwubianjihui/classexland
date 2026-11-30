@@ -652,3 +652,14 @@ RELEASE_NOTES.md」全量资产校验，`release verification passed`。本机�
   `AddSettingsPageGroup` 只服务于宿主内置页面。因此回退到 2.0.0.2，设置入口保持 6 个平铺条目。
 - 验证：构建 0 错误、379 单测通过、`verify_classroom_config.py` 两班 ok；源包 DLL 已换
   `3249C34A…`。
+
+## 2026-12-01 07:05 · 连堂定位纠偏
+
+用户指出周二那两节数学是**第 5、6 节**（10:30–11:05 / 11:20–11:55），不是第 4 节；
+原来 `ClassIndex=4` 会把 09:40 与 10:30 连起来，连错课。已改 `ClassIndex=5`，
+`verify_classroom_config.py` 的断言同步改成 `(2, 5)`。
+
+连堂设置页改成可视化选节：新增 `ClassFlowPeriodCatalog` 直接读档案 JSON，按「星期 + 上课段」
+生成 `第 N 节　HH:mm–HH:mm` 选项，两个下拉替代手填数字；保存时还校验晚辅导分段时刻必须落在该节内。
+新增单测锁住「周二第 5 节 = 10:30–11:05」。构建 0 错误、380 测试通过、两班配置校验 ok，
+源包 DLL 更新为 `C0802E17…`。
