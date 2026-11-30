@@ -605,3 +605,34 @@ RELEASE_NOTES.md」全量资产校验，`release verification passed`。本机�
 
 对外动作（推 main、打 tag、发 Release、上传服务端、提交 PluginIndex PR）本轮全部未执行，清单见
 `docs/HANDOVER-20261201.md`。
+
+## 2026-12-01 01:45 · 1.0.0.22（两班提示区分 + 连堂/晚辅导 + 去遮罩 + 快捷方式）
+
+**① 两班上课提示恢复差异化。**
+之前 `ClassIsland-20` 是 19 分叉来的，`YBH.json` 里 32 处提示全被 19 覆盖，20 班老师自己那套
+（“我还是爱你们的”“草纸本拿出来”…）只剩在部署日志的备份里。新增
+`tools/apply_tips_backup.py`，按 `tips-backup-<room>-*.tips.json` 的 `Keys`（`S|科目`、`T|布局|槽位`）
+回填到对应班级源包。结果：19/20 各 9 条科目提示，其中 6 条不同；12 条指向已删「（旧）」布局的键跳过，
+20 班周六第 17 槽因布局缩到 16 槽无对应位置（用户确认忽略）。
+
+**② 时间点级默认文案全关。** 19 的 3 处、20 的 8 处 `IsAttachSettingsEnabled` 置 false，
+提示只由科目级出，避免两套同时弹。
+
+**③ 连堂 / 晚辅导。** 新增 `Features/ClassFlow/`：`class-flow.json` 按「星期 + 第几节」配置。
+连堂衔接（周二第 4 节，10:15–10:30）不放学、不切界面、不弹值日、不响铃，只发一条 8 秒短提示；
+晚辅导（平日第 12 节 19:00、周六第 8 节 16:20）分段只发短提示，不切界面。两者都从
+`BellTimelineCalculator` 的事件流里替换，不动作息时间本身。单测 +6（380/380）。
+
+**④ 去遮罩。** 预备铃、活动提醒、Lucky 广播三处 `MaskContent` 统一为 `NotificationContent.Empty`，
+只留顶部横幅；Lucky 的遮罩开关在设置页置灰标注停用。
+
+**⑤ 值日组件留白。** 无安排时不再显示「暂无安排」和孤立的 `·`，整段收起（20 班关值日后就是这个样子）。
+
+**⑥ 部署脚本。** 模板加 5.5 步调用 `ensure-shortcut.ps1`，在教室机桌面建
+`换课 · 上课提示.url` → `classisland://app/profile/subjects`（宿主自带 URI，不常驻服务）。
+已重新生成 `19.bat`/`20.bat`（`350209fd…` / `9b13cfde…`），生成器单测 18 项通过。
+
+**⑦ 源包更新。** 两班 `data/Plugins/yibianhui.classexland` 已换成 1.0.0.22（DLL MD5
+`AB974937…`，manifest 1.0.0.22，含 Updater 三件套）；旧目录备份在 `_dll-backups/20261201-flow/`。
+配置侧：删「（旧）」布局、清 10:15 课间名、活动提前 10 分钟、`class-flow.json` 下发。
+`verify_classroom_config.py` 两班 `ok=true`。
