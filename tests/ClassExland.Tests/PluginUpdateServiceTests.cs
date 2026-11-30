@@ -7,7 +7,7 @@ namespace ClassExland.Tests;
 public class PluginUpdateServiceTests
 {
     [Fact]
-    public async Task Update_默认只下载校验暂存且绝不重启宿主()
+    public async Task Update_默认自动应用并在安全窗口重启宿主()
     {
         var data = new PluginUpdateTestData();
         try
@@ -16,33 +16,6 @@ public class PluginUpdateServiceTests
             using var service = data.CreateService();
             await service.StartAsync(default);
             var result = await service.UpdateAsync(true, false);
-            Assert.True(result.Ok, result.Message);
-            Assert.True(result.Deferred);
-            Assert.Equal(PluginUpdateStage.Staged, result.Stage);
-            Assert.Equal(0, data.Environment.StopCalls);
-            Assert.Empty(data.Launcher.Requests);
-            Assert.True(File.Exists(Assert.Single(
-                Directory.GetFiles(data.Environment.GetStagingDirectory(), "ClassExland.dll", SearchOption.AllDirectories))));
-            var persisted = new PluginUpdateStateStore(data.StatePath).Load();
-            Assert.Equal(PluginUpdateStage.Staged, persisted.Stage);
-            Assert.Equal("1.0.0.22", persisted.LatestVersion);
-            Assert.Equal(UpdateProtocol.HashPath(data.PluginDirectory), persisted.InstalledPathDigest);
-            Assert.DoesNotContain("token", File.ReadAllText(data.StatePath), StringComparison.OrdinalIgnoreCase);
-            Assert.True(service.Status.Staged);
-        }
-        finally { data.Dispose(); }
-    }
-
-    [Fact]
-    public async Task Update_显式restartNow才应用并停止宿主()
-    {
-        var data = new PluginUpdateTestData();
-        try
-        {
-            data.SetPackage(data.BuildPackage());
-            using var service = data.CreateService();
-            await service.StartAsync(default);
-            var result = await service.UpdateAsync(true, true);
             Assert.True(result.Ok, result.Message);
             Assert.Equal(PluginUpdateStage.Applying, result.Stage);
             Assert.Equal(1, data.Environment.StopCalls);
@@ -53,6 +26,65 @@ public class PluginUpdateServiceTests
             Assert.True(File.Exists(Path.Combine(request.StagingDirectory, "ClassExland.dll")));
             var persisted = new PluginUpdateStateStore(data.StatePath).Load();
             Assert.Equal(PluginUpdateStage.Applying, persisted.Stage);
+            Assert.Equal("1.0.0.22", persisted.LatestVersion);
+            Assert.Equal(UpdateProtocol.HashPath(data.PluginDirectory), persisted.InstalledPathDigest);
+            Assert.DoesNotContain("token", File.ReadAllText(data.StatePath), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { data.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Update_关掉自动应用后只暂存等人工确认()
+    {
+        var data = new PluginUpdateTestData();
+        try
+        {
+            data.SetPackage(data.BuildPackage());
+            new UpdateOptionsStore(Path.Combine(data.Root, "config", UpdateOptionsStore.FileName))
+                .Save(new UpdateOptions { AutoApply = false });
+            using var service = data.CreateService();
+            await service.StartAsync(default);
+            Assert.False(service.Status.AutoApply);
+            var result = await service.UpdateAsync(true, false);
+            Assert.True(result.Ok, result.Message);
+            Assert.True(result.Deferred);
+            Assert.Equal(PluginUpdateStage.Staged, result.Stage);
+            Assert.Equal(0, data.Environment.StopCalls);
+            Assert.Empty(data.Launcher.Requests);
+            // 循环里的补偿应用也必须尊重开关。
+            await service.TryAutoApplyAsync();
+            Assert.Equal(0, data.Environment.StopCalls);
+            Assert.Equal(PluginUpdateStage.Staged, service.Status.Stage);
+            // 开关打开后同一份暂存包才会被应用。
+            var store = new UpdateOptionsStore(Path.Combine(data.Root, "config", UpdateOptionsStore.FileName));
+            store.Save(new UpdateOptions { AutoApply = true });
+            data.Environment.Current = new(UpdateTimeState.Breaking, DateTimeOffset.UtcNow, null);
+            await service.TryAutoApplyAsync();
+            Assert.Equal(1, data.Environment.StopCalls);
+        }
+        finally { data.Dispose(); }
+    }
+
+    [Fact]
+    public async Task 自动应用_上课期间不重启等到课间再补()
+    {
+        var data = new PluginUpdateTestData();
+        try
+        {
+            data.SetPackage(data.BuildPackage());
+            data.Environment.Current = new(UpdateTimeState.OnClass, DateTimeOffset.UtcNow, null);
+            using var service = data.CreateService();
+            await service.StartAsync(default);
+            var result = await service.UpdateAsync(true, false);
+            Assert.True(result.Ok, result.Message);
+            Assert.True(result.Deferred);
+            Assert.Equal(0, data.Environment.StopCalls);
+            Assert.Empty(data.Launcher.Requests);
+            await service.TryAutoApplyAsync();
+            Assert.Empty(data.Launcher.Requests);
+            data.Environment.Current = new(UpdateTimeState.AfterSchool, DateTimeOffset.UtcNow, null);
+            await service.TryAutoApplyAsync();
+            Assert.Equal(1, data.Environment.StopCalls);
         }
         finally { data.Dispose(); }
     }
@@ -64,6 +96,8 @@ public class PluginUpdateServiceTests
         try
         {
             data.SetPackage(data.BuildPackage());
+            new UpdateOptionsStore(Path.Combine(data.Root, "config", UpdateOptionsStore.FileName))
+                .Save(new UpdateOptions { AutoApply = false });
             using var service = data.CreateService();
             await service.StartAsync(default);
 
@@ -171,7 +205,9 @@ public class PluginUpdateServiceTests
             var result = await service.UpdateAsync(true, false);
             Assert.True(result.Ok);
             Assert.True(result.Deferred);
-            Assert.Equal(PluginUpdateStage.Staged, result.Stage);
+            // 开关默认打开，但课中/预备铃窗口不能动手，状态停在「待应用」。
+            Assert.Equal(PluginUpdateStage.RestartPending, result.Stage);
+            Assert.True(service.Status.Staged);
             Assert.Equal(0, data.Environment.StopCalls);
             Assert.Empty(data.Launcher.Requests);
             Assert.True(Directory.Exists(data.Environment.GetStagingDirectory()));
@@ -221,7 +257,8 @@ public class PluginUpdateServiceTests
             Assert.True(result.Deferred);
             Assert.Equal(0, data.Environment.StopCalls);
             Assert.Empty(data.Launcher.Requests);
-            Assert.Equal(PluginUpdateStage.Staged, service.Status.Stage);
+            Assert.True(service.Status.Staged);
+            Assert.Equal(PluginUpdateStage.RestartPending, service.Status.Stage);
             await service.StopAsync(default);
         }
         finally { data.Dispose(); }

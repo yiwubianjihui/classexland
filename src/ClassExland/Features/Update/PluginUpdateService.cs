@@ -17,7 +17,7 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
     public static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours(6);
 
     private static readonly TimeSpan AutoCheckFirstDelay = TimeSpan.FromSeconds(90);
-    private static readonly TimeSpan AutoCheckPoll = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan AutoCheckPoll = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly RemoteConfigStore _configStore;
     private readonly IPluginPaths _paths;
@@ -26,6 +26,8 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
     private readonly IPluginUpdateTransport _transport;
     private readonly IPluginUpdateProcessLauncher _launcher;
     private readonly IPluginUpdateNotifications? _notifications;
+    private readonly UpdateOptionsStore _optionsStore;
+    private UpdateOptions _options;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _statusGate = new();
     private CancellationTokenSource? _lifetime;
@@ -34,7 +36,7 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
 
     public PluginUpdateService(RemoteConfigStore configStore, IPluginPaths paths, IPluginUpdateEnvironment environment,
         IPluginUpdateClock clock, IPluginUpdateTransport? transport = null, IPluginUpdateProcessLauncher? launcher = null,
-        IPluginUpdateNotifications? notifications = null)
+        IPluginUpdateNotifications? notifications = null, UpdateOptionsStore? optionsStore = null)
     {
         _configStore = configStore;
         _paths = paths;
@@ -43,7 +45,12 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
         _transport = transport ?? new RemoteUpdateHttpAdapter(() => configStore.Load());
         _launcher = launcher ?? new PluginUpdateProcessLauncher();
         _notifications = notifications;
+        _optionsStore = optionsStore ?? new UpdateOptionsStore(paths.Get(UpdateOptionsStore.FileName));
+        _options = _optionsStore.Load();
     }
+
+    /// <summary>当前生效的自动更新开关（每次读取都回源文件，设置页改完即时生效）。</summary>
+    public UpdateOptions Options => _optionsStore.Load();
 
     public PluginUpdateStatus Status
     {
@@ -58,6 +65,7 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
         string current;
         try { current = string.IsNullOrWhiteSpace(state.CurrentVersion) ? _environment.GetInstallation().CurrentVersion : state.CurrentVersion; }
         catch { current = state.CurrentVersion; }
+        var options = _optionsStore.Load();
         return new PluginUpdateStatus
         {
             Stage = state.Stage,
@@ -70,7 +78,9 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
             StagedPathDigest = state.StagedPathDigest,
             BackupPathDigest = state.BackupPathDigest,
             NotificationPending = state.NotificationPending,
-            LastCheckedAt = state.LastCheckedAt
+            LastCheckedAt = state.LastCheckedAt,
+            AutoApply = options.AutoApply,
+            AutoCheck = options.AutoCheck
         };
     }
 
@@ -120,12 +130,32 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         while (!ct.IsCancellationRequested)
         {
-            try { await AutoCheckOnceAsync(ct); }
+            try
+            {
+                await AutoCheckOnceAsync(ct);
+                await TryAutoApplyAsync(ct);
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex) { Fail(ex); }
             try { await Task.Delay(AutoCheckPoll, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
         }
+    }
+
+    /// <summary>
+    /// 开关打开时，把已暂存的更新推到安全窗口应用：只在课间/放学且距预备铃超过 60 秒时动手，
+    /// 课中与临近预备铃一律等待下一轮。开关关闭时什么都不做。
+    /// </summary>
+    public async Task TryAutoApplyAsync(CancellationToken ct = default)
+    {
+        var options = _optionsStore.Load();
+        _options = options;
+        if (!options.AutoApply) return;
+        var snapshot = Status;
+        if (!snapshot.Staged || snapshot.Stage == PluginUpdateStage.Applying) return;
+        if (!UpdateWindowPolicy.CanApply(_environment.Snapshot(), false)) return;
+        var result = await ApplyStagedAsync(false, ct);
+        _ = result;
     }
 
     /// <summary>
@@ -158,6 +188,10 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
         var snapshot = Status;
         if (File.Exists(_paths.Get(AutoCheckDisableFile)))
             return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "自动检查已由标记文件关闭。" };
+        var options = _optionsStore.Load();
+        _options = options;
+        if (!options.AutoCheck)
+            return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "自动检查已在设置中关闭。" };
         if (snapshot.Staged || snapshot.Stage == PluginUpdateStage.Applying)
             return new PluginUpdateResult { Ok = true, Stage = snapshot.Stage, Message = "已有待应用的更新，跳过自动检查。" };
         var now = _clock.UtcNow;
@@ -224,16 +258,16 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
             try { staging = StagePackage(packagePath, manifest, installation); }
             finally { if (File.Exists(packagePath)) File.Delete(packagePath); }
             _state.StagedPathDigest = UpdateProtocol.HashPath(staging);
-            // 暂存完成即到此为止：Staged 表示「已下载校验、等待人工应用」。
-            // 只有 restartNow=true 的显式请求才会进入 ApplyStagedCore 并重启宿主。
+            // 暂存完成：restart=now 立即应用；开关自动应用时交给安全窗口策略（课中/临近预备铃会延后）。
             SetStage(PluginUpdateStage.Staged, null, manifest.LatestVersion, manifest.Sha256);
             Persist(_state);
             ct.ThrowIfCancellationRequested();
             if (restartNow) return ApplyStagedCore(true, ct);
+            if (_optionsStore.Load().AutoApply) return ApplyStagedCore(false, ct);
             return new PluginUpdateResult
             {
                 Ok = true, Deferred = true, Stage = _state.Stage,
-                Message = "更新包已校验并暂存；插件不会自动重启，请在安全时段手动应用。",
+                Message = "更新包已校验并暂存；自动应用已关闭，请在安全时段手动应用。",
                 Version = manifest.LatestVersion
             };
         }

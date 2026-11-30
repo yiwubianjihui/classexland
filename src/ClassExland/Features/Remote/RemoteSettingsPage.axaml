@@ -38,7 +38,11 @@
                         <Button x:Name="PluginUpdateButton" Content="下载更新（暂存）" Click="ButtonPluginUpdate_OnClick" />
                         <Button x:Name="PluginApplyButton" Content="应用并重启" Click="ButtonPluginApply_OnClick" />
                     </StackPanel>
-                    <TextBlock Text="插件不会自动重启：后台每 6 小时检查一次，发现新版本只下载校验并暂存；何时应用由你决定。"
+                    <CheckBox x:Name="PluginAutoApplyCheckBox" Content="发现新版本后自动应用并重启（默认开）"
+                              Click="CheckBoxPluginAutoApply_OnClick" />
+                    <CheckBox x:Name="PluginAutoCheckCheckBox" Content="后台自动检查更新（每 6 小时）"
+                              Click="CheckBoxPluginAutoCheck_OnClick" />
+                    <TextBlock Text="自动应用只在下课或放学后、且距预备铃超过 60 秒时执行；上课与临近预备铃会等待下一轮。"
                                Opacity="0.7" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>

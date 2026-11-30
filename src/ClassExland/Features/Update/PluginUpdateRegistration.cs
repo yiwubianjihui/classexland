@@ -17,12 +17,15 @@ public static class PluginUpdateRegistration
         services.TryAddSingleton<IPluginUpdateEnvironment>(sp => new HostPluginUpdateEnvironment(
             sp, sp.GetRequiredService<IPluginPaths>(), clock: sp.GetRequiredService<IPluginUpdateClock>()));
         services.TryAddSingleton<IPluginUpdateProcessLauncher, PluginUpdateProcessLauncher>();
+        services.TryAddSingleton(sp => new UpdateOptionsStore(
+            sp.GetRequiredService<IPluginPaths>().Get(UpdateOptionsStore.FileName)));
         services.TryAddSingleton<IPluginUpdateService>(sp => new PluginUpdateService(
             sp.GetRequiredService<RemoteConfigStore>(), sp.GetRequiredService<IPluginPaths>(),
             sp.GetRequiredService<IPluginUpdateEnvironment>(), sp.GetRequiredService<IPluginUpdateClock>(),
             new RemoteUpdateHttpAdapter(() => sp.GetRequiredService<RemoteConfigStore>().Load()),
             sp.GetRequiredService<IPluginUpdateProcessLauncher>(),
-            sp.GetService<RemoteNotificationService>() is { } remote ? new PluginUpdateNotifications(remote) : new PluginUpdateNotifications()));
+            sp.GetService<RemoteNotificationService>() is { } remote ? new PluginUpdateNotifications(remote) : new PluginUpdateNotifications(),
+            sp.GetRequiredService<UpdateOptionsStore>()));
         services.AddSingleton<IHostedService>(sp => (PluginUpdateService)sp.GetRequiredService<IPluginUpdateService>());
         return services;
     }

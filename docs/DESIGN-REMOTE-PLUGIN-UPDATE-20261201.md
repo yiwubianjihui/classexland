@@ -36,10 +36,13 @@ PluginUpdateService.CheckAsync / UpdateAsync(apply:true, restartNow:false)
 
 ### 自动更新档位（2026-12-01 定稿）
 
-- **只做「检查 + 下载暂存」**：后台节流检查，发现新版本自动下载、校验、解包到同卷暂存目录。
-- **永不自动重启宿主**：`PluginUpdateService` 不再有「定时器自动应用 RestartPending」的路径，
-  暂存后状态停在 `Staged`，只有显式调用 `ApplyStagedAsync` / `UpdateAsync(restartNow:true)` 才会进入 `Applying`。
-- 关闭自动检查：在插件配置目录放 `plugin-update.disabled` 标记文件（与 `remote.disabled` 同一套约定）。
+- **默认全自动**：后台节流检查 → 自动下载校验解包暂存 → 在安全窗口自动应用并重启 ClassIsland。
+- 安全窗口沿用 `UpdateWindowPolicy`：课中、预备铃前 60 秒内不重启；只在课间/放学执行。
+  自身会再复核一次状态，窗口关闭就取消并等待下一轮（后台每 60 秒补一次）。
+- 设置项（配置目录 `update-options.json`，均默认开）：
+  - `AutoApply`：发现新版本后自动应用并重启；关掉就只暂存，等人工点「应用并重启」。
+  - `AutoCheck`：后台自动检查（6 小时一次）；关掉只能手动检查。
+  - 另保留 `plugin-update.disabled` 标记文件作为运维级总开关。
 - 远程未配置、缺 HMAC 或 `remote.disabled` 时，自动检查安静跳过，不写 Failed 噪声。
 - 上次停在 `Applying` 的残留状态在启动时收敛：已加载版本等于目标版本 → `Succeeded` 并补发一次通知；
   否则 → `Failed` 并提示检查 `Backups`。
@@ -105,8 +108,8 @@ Authorization: Bearer <token>
 
 `Idle / Checking / Available / Downloading / Staged / RestartPending / Applying / Succeeded / Failed / Disabled`
 
-- `Staged`：已下载校验并暂存，等待人工应用。这是自动流程的终点。
-- `RestartPending`：仅保留给旧状态兼容，新版本不再写入。
+- `Staged`：已下载校验并暂存，等待人工应用（自动应用关闭时停在这里）。
+- `RestartPending`：已暂存但当前不在安全窗口，等课间/放学自动应用（自动应用打开时的常态）。
 - 状态持久化到插件配置目录下的 `plugin-update-state.json`，只存版本、哈希、阶段、路径摘要、
   最近检查时间（`LastCheckedAt`，用于跨重启节流）和时间，不存令牌。
 
@@ -114,9 +117,9 @@ Authorization: Bearer <token>
 
 - `plugin.check`：只读检查，不下载。
 - `plugin.update`：写操作、高危命令；必须 `Apply=true` 且 `confirm=yes`。
-  - `restart=auto`（默认）：下载、校验、暂存；**不应用、不重启**。
-  - `restart=now`：用暂存包应用并请求重启；没有暂存时先下载再应用。
-- `plugin.status`：返回当前版本、远端版本、更新阶段、`staged`/`restartPending`、上次错误与 `lastCheckedAt`。
+  - `restart=auto`（默认）：下载、校验、暂存；随后按 `AutoApply` 开关决定是否在安全窗口自动应用。
+  - `restart=now`：用暂存包立刻应用并请求重启（忽略安全窗口）。
+- `plugin.status`：返回当前版本、远端版本、更新阶段、`staged`/`restartPending`、`autoApply`/`autoCheck`、上次错误与 `lastCheckedAt`。
 
 ## 插件市场路线
 

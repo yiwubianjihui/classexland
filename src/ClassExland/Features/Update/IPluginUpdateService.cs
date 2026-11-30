@@ -26,6 +26,10 @@ public sealed record PluginUpdateStatus
     public string? StagedPathDigest { get; init; }
     public string? BackupPathDigest { get; init; }
     public bool NotificationPending { get; init; }
+    /// <summary>发现新版本后是否在安全窗口自动应用并重启。</summary>
+    public bool AutoApply { get; init; }
+    /// <summary>是否允许后台自动检查。</summary>
+    public bool AutoCheck { get; init; }
     public string StatusText => Stage switch
     {
         PluginUpdateStage.Idle => "空闲",
