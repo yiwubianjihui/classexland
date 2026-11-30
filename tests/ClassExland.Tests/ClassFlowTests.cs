@@ -1,3 +1,4 @@
+using System.Text;
 using ClassExland.Contracts;
 using ClassExland.Features.Bell;
 using ClassExland.Features.ClassFlow;
@@ -135,6 +136,60 @@ public class ClassFlowTests
         finally
         {
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+        }
+    }
+}
+
+/// <summary>课节下拉的数据源：必须按“只数上课段”的序号给出时间，避免连错课。</summary>
+public class ClassFlowPeriodCatalogTests
+{
+    [Fact]
+    public void 周二的第5节是10点30分那节数学()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ClassExlandTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var profile = Path.Combine(root, "YBH.json");
+            File.WriteAllText(profile, """
+            {
+              "TimeLayouts": {
+                "L1": {
+                  "Name": "平日",
+                  "Layouts": [
+                    { "TimeType": 0, "StartTime": "07:40:00", "EndTime": "08:00:00" },
+                    { "TimeType": 0, "StartTime": "08:00:00", "EndTime": "08:35:00" },
+                    { "TimeType": 1, "StartTime": "08:35:00", "EndTime": "08:50:00" },
+                    { "TimeType": 0, "StartTime": "08:50:00", "EndTime": "09:25:00" },
+                    { "TimeType": 0, "StartTime": "09:40:00", "EndTime": "10:15:00" },
+                    { "TimeType": 1, "StartTime": "10:15:00", "EndTime": "10:30:00" },
+                    { "TimeType": 0, "StartTime": "10:30:00", "EndTime": "11:05:00" },
+                    { "TimeType": 1, "StartTime": "11:05:00", "EndTime": "11:20:00" },
+                    { "TimeType": 0, "StartTime": "11:20:00", "EndTime": "11:55:00" }
+                  ]
+                }
+              },
+              "ClassPlans": {
+                "P1": {
+                  "TimeLayoutId": "L1",
+                  "IsEnabled": true,
+                  "TimeRule": { "WeekDay": 2, "WeekCountDiv": 0, "WeekCountDivTotal": 2 }
+                }
+              }
+            }
+            """, Encoding.UTF8);
+
+            var catalog = new ClassFlowPeriodCatalog(profile);
+            var tuesday = catalog.ForWeekday(2);
+
+            Assert.Equal(6, tuesday.Count);
+            Assert.Equal("第 5 节　10:30–11:05", tuesday[4].Label);
+            Assert.Equal("11:20–11:55", $"{tuesday[5].Start}–{tuesday[5].End}");
+            Assert.Empty(catalog.ForWeekday(6));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
         }
     }
 }
