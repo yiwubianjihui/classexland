@@ -30,7 +30,7 @@
                        TextTrimming="CharacterEllipsis"
                        Opacity="0.6"
                        IsVisible="False"/>
-            <TextBlock Text="·" Opacity="0.4" VerticalAlignment="Center"/>
+            <TextBlock x:Name="SeparatorText" Text="·" Opacity="0.4" VerticalAlignment="Center"/>
             <TextBlock x:Name="ItemsText"
                        VerticalAlignment="Center"
                        TextWrapping="NoWrap"
