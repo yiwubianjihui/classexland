@@ -238,10 +238,8 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 : activity.Name;
             var request = new NotificationRequest
             {
-                MaskContent = NotificationContent.CreateTwoIconsMask(
-                    title,
-                    rightIcon: "\uE823",
-                    factory: c => c.Duration = TimeSpan.FromSeconds(_duty.MaskDurationSeconds)),
+                // 统一不遮罩：活动提醒也只用顶部横幅，不铺全屏蓝底。
+                MaskContent = NotificationContent.Empty,
                 OverlayContent = NotificationContent.CreateSimpleTextContent(
                     body,
                     c =>

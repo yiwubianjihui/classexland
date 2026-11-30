@@ -96,8 +96,34 @@ def verify_room(root: Path, room: str) -> dict:
             )
 
     slot_1015 = next((slot for slot in slots if slot.get("StartTime") == "10:15:00"), None)
-    if not slot_1015 or slot_1015.get("BreakName") != "课间":
-        errors.append("10:15-10:30 课间名称应为“课间”")
+    if not slot_1015 or (slot_1015.get("BreakName") or "") != "":
+        errors.append("10:15-10:30 课间名应为空（2026-12-01 起去掉“课间”字样）")
+
+    # 连堂与晚辅导：周二第 4-5 节连堂；平日第 12 节、周六第 8 节为晚辅导。
+    flow_path = data / "Config" / "Plugins" / "yibianhui.classexland" / "class-flow.json"
+    if not flow_path.exists():
+        errors.append("缺少 class-flow.json")
+    else:
+        flow = read_json(flow_path)
+        if not flow.get("Enabled"):
+            errors.append("class-flow.json Enabled 应为 true")
+        links = {(int(item.get("Weekday", -1)), int(item.get("ClassIndex", 0)))
+                 for item in flow.get("ConsecutiveLinks") or []}
+        if (2, 4) not in links:
+            errors.append("缺少周二第 4 节连堂配置")
+        tutoring = {(int(item.get("Weekday", -1)), int(item.get("ClassIndex", 0))): item.get("SplitTime")
+                    for item in flow.get("TutoringBlocks") or []}
+        for weekday in (1, 2, 3, 4, 5):
+            if tutoring.get((weekday, 12)) != "19:00":
+                errors.append(f"平日（周{weekday}）第 12 节晚辅导分段应为 19:00")
+        if tutoring.get((6, 8)) != "16:20":
+            errors.append("周六第 8 节晚辅导分段应为 16:20")
+
+    activity_path = data / "Config" / "Plugins" / "yibianhui.classexland" / "activity-options.json"
+    if activity_path.exists():
+        activity = read_json(activity_path)
+        if not activity.get("EnableAdvanceNotice") or int(activity.get("AdvanceMinutes", 0)) != 10:
+            errors.append("特殊活动应开启提前 10 分钟提醒")
 
     if layout_config.get("ClassScale") != 0.75:
         errors.append(f"ClassScale 应为 0.75，实际 {layout_config.get('ClassScale')}")

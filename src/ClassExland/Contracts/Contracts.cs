@@ -25,7 +25,11 @@ public enum BellMomentKind
     /// <summary>下课，延迟触发值日展示。</summary>
     ClassEnd,
     /// <summary>特殊活动开始前 10 分钟的提前提示。</summary>
-    ActivityAdvanceNotice
+    ActivityAdvanceNotice,
+    /// <summary>连堂衔接：只发一条短提示，不放学、不切界面、不弹值日。</summary>
+    ConsecutiveContinue,
+    /// <summary>晚辅导分段：做题段结束、讲课段开始，只发一条短提示。</summary>
+    TutoringSplit
 }
 
 public sealed record BellMoment(

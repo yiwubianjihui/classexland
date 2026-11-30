@@ -73,10 +73,11 @@ public sealed class BellNotificationProvider : NotificationProviderBase
             var (title, text, icon) = Describe(moment);
             if (string.IsNullOrWhiteSpace(text)) return;
 
+            // 统一不遮罩：只让顶部横幅变蓝，不铺全屏蓝底（宿主会闪一下很刺眼）。
+            // MaskContent 必须非 null —— 宿主 MainWindowLine 会无条件解引用它。
             var request = new NotificationRequest
             {
-                MaskContent = NotificationContent.CreateTwoIconsMask(
-                    title, rightIcon: icon, factory: x => x.Duration = MaskDuration),
+                MaskContent = NotificationContent.Empty,
                 OverlayContent = NotificationContent.CreateSimpleTextContent(
                     text, x => x.Duration = OverlayDuration)
             };

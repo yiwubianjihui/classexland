@@ -30,7 +30,7 @@
                 <TextBlock Text="正文模板（{names} 替换人名）" VerticalAlignment="Center" />
                 <TextBox x:Name="OverlayTemplateBox" Width="480" />
             </StackPanel>
-            <ToggleSwitch x:Name="EnableMaskToggle" Content="横幅显示完整遮罩时长（关闭时仅闪现约 1 秒）" />
+            <ToggleSwitch x:Name="EnableMaskToggle" Content="全屏遮罩（已统一停用，只保留顶部横幅）" IsEnabled="False" />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="左侧图标字形" VerticalAlignment="Center" />
                 <TextBox x:Name="MaskLeftIconBox" Width="100" />

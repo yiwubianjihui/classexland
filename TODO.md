@@ -107,6 +107,11 @@
 | 54 | 设置页与看板拆成「检查 / 下载暂存 / 应用并重启」 | ✅ | team-lead | `RemoteSettingsPage`、`LoopbackWebPage`、`LoopbackCommandCatalog` |
 | 55 | Release 正文补插件市场 MD5 块 | ✅ | docs-dev | `.github/workflows/build.yml` + `tools/verify_release_assets.py` |
 | 56 | 服务端部署与发布 | ⬜ | 用户确认后执行 | 见 `docs/HANDOVER-20261201.md` 第 4 节清单 |
+| 57 | 连堂课功能（衔接不放学/不切界面/不弹值日/短提示） | ✅ | team-lead | `Features/ClassFlow/`、`tools/verify_classroom_config.py` |
+| 58 | 晚辅导分段提示（做题/讲课） | ✅ | team-lead | 同上（`class-flow.json` 已下发 19/20） |
+| 59 | 全部通知去掉全屏蓝色遮罩 | ✅ | team-lead | Bell / Duty 活动提醒 / Lucky 广播统一 Empty mask |
+| 60 | 桌面「换课 · 上课提示」快捷方式进部署脚本 | ✅ | team-lead | `ensure-shortcut.ps1` + `deploy.template.bat` 5.5 步 |
+| 61 | 删除两班「（旧）」死布局、清 10:15 课间名、活动提前 10 分钟 | ✅ | team-lead | 19/20 源包 + `_config-backups/20261201-flow` |
 
 ### 安全默认值
 
