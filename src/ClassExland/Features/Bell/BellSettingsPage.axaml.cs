@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Shared.Models.Profile;
 using ClassExland.Infra;
@@ -12,6 +13,7 @@ namespace ClassExland.Features.Bell;
 /// 预备铃设置页：全局参数、每节课单独提前量、Harmony 开关、铃声试听、档案写入预览/确认/回滚。
 /// 所有事件处理器都包 try/catch，避免插件异常导致 ClassIsland 自动禁用插件。
 /// </summary>
+[SettingsPageInfo("yibianhui.classexland.bell", "预备铃", "\uE823", "\uE823")]
 public partial class BellSettingsPage : SettingsPageBase
 {
     private readonly BellSettings _settings;

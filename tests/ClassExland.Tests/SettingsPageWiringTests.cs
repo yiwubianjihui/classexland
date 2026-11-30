@@ -10,37 +10,35 @@ public sealed class SettingsPageWiringTests
     private static readonly string RepoRoot = FindRepoRoot();
 
     [Fact]
-    public void 只注册一个ClassExland统一设置入口()
+    public void 五个模块各自注册一个设置入口()
     {
         var plugin = File.ReadAllText(Path.Combine(RepoRoot, "src", "ClassExland", "Plugin.cs"));
 
-        Assert.Equal(1, Count(plugin, "AddSettingsPage<"));
-        Assert.Contains("AddSettingsPage<ClassExlandSettingsPage>()", plugin);
+        Assert.Equal(5, Count(plugin, "AddSettingsPage<"));
+        foreach (var page in new[] { "BellSettingsPage", "DutySettingsPage", "LayoutSettingsPage", "LuckySettingsPage", "RemoteSettingsPage" })
+            Assert.Contains($"AddSettingsPage<{page}>()", plugin);
+        Assert.DoesNotContain("ClassExlandSettingsPage", plugin);
     }
 
     [Fact]
-    public void 统一页面包含五个模块标签()
+    public void 每个设置页都有唯一元数据且不再有聚合页()
     {
-        var xaml = File.ReadAllText(Path.Combine(RepoRoot, "src", "ClassExland", "Views", "SettingsPages", "ClassExlandSettingsPage.axaml"));
-
-        foreach (var header in new[] { "预备铃", "值日", "界面切换", "幸运摇人", "远程同步" })
-            Assert.Contains($"Header=\"{header}\"", xaml);
-    }
-
-    [Fact]
-    public void 子页面不再单独注册导航入口()
-    {
-        var registrations = new[]
+        var pages = new[]
         {
-            "src/ClassExland/Features/Bell/BellRegistration.cs",
-            "src/ClassExland/Features/Duty/DutyRegistration.cs",
-            "src/ClassExland/Features/Layout/LayoutRegistration.cs",
-            "src/ClassExland/Features/Lucky/LuckyRegistration.cs",
-            "src/ClassExland/Features/Remote/RemoteRegistration.cs"
+            ("src/ClassExland/Features/Bell/BellSettingsPage.axaml.cs", "yibianhui.classexland.bell"),
+            ("src/ClassExland/Features/Duty/Views/SettingsPages/DutySettingsPage.axaml.cs", "yibianhui.classexland.duty"),
+            ("src/ClassExland/Features/Layout/LayoutSettingsPage.axaml.cs", "yibianhui.classexland.layout"),
+            ("src/ClassExland/Features/Lucky/LuckySettingsPage.axaml.cs", "yibianhui.classexland.lucky"),
+            ("src/ClassExland/Features/Remote/RemoteSettingsPage.axaml.cs", "yibianhui.classexland.remote")
         };
-
-        foreach (var relativePath in registrations)
-            Assert.DoesNotContain("AddSettingsPage<", File.ReadAllText(Path.Combine(RepoRoot, relativePath)));
+        var ids = new HashSet<string>();
+        foreach (var (path, id) in pages)
+        {
+            var code = File.ReadAllText(Path.Combine(RepoRoot, path));
+            Assert.Contains($"SettingsPageInfo(\"{id}\"", code);
+            Assert.True(ids.Add(id), $"设置页 id 重复：{id}");
+        }
+        Assert.False(Directory.Exists(Path.Combine(RepoRoot, "src", "ClassExland", "Views", "SettingsPages")));
     }
 
     [Fact]

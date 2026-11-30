@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
 using ClassIsland.Shared;
 using ClassExland.Contracts;
 using ClassExland.Features.Duty.Migration;
@@ -20,6 +21,7 @@ namespace ClassExland.Features.Duty.Views.SettingsPages;
 /// <summary>
 /// 值日设置页：值日表（DataGrid 内联编辑）/ 时段与显示 / 特殊活动 / 导入导出 / 诊断。
 /// </summary>
+[SettingsPageInfo("yibianhui.classexland.duty", "值日", "\uE823", "\uE823")]
 public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
 {
     private readonly DutyService _duty;

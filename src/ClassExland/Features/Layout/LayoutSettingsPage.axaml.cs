@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassExland.Contracts;
 using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
 using ClassExland.Infra;
 
 namespace ClassExland.Features.Layout;
@@ -13,6 +14,7 @@ namespace ClassExland.Features.Layout;
 /// 界面切换设置页：上课 / 下课两套布局、推荐自动化片段的下课延迟与时间规则。
 /// 所有事件处理器都包 try/catch，避免插件异常导致 ClassIsland 自动禁用插件。
 /// </summary>
+[SettingsPageInfo("yibianhui.classexland.layout", "界面切换", "\uE823", "\uE823")]
 public partial class LayoutSettingsPage : SettingsPageBase
 {
     private readonly LayoutConfigStore _store;
