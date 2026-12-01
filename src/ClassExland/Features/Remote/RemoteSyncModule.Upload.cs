@@ -383,6 +383,7 @@ public sealed partial class RemoteSyncModule
         }
 
         var done = new HashSet<string>(_state.LoadAppliedCommandIds(), StringComparer.Ordinal);
+        var succeeded = new List<string>();
         foreach (var command in commands)
         {
             ct.ThrowIfCancellationRequested();
@@ -405,6 +406,7 @@ public sealed partial class RemoteSyncModule
                 if (result.Ok)
                 {
                     if (!_state.MarkCommandApplied(command.Id)) report.FailedCommandCount++;
+                    else succeeded.Add(command.Id);
                 }
                 else
                 {
@@ -417,6 +419,36 @@ public sealed partial class RemoteSyncModule
                 report.Add($"指令 {command.Command} 异常：{ex.Message}");
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
             }
+        }
+
+        // 执行成功必须回报服务端，否则指令会一直挂在队列里（管理页永远显示待执行）。
+        if (succeeded.Count > 0)
+            await AckCommandsAsync(cfg, succeeded, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>把执行成功的指令 id 回报给 command.php，服务端从队列删除。</summary>
+    private async Task AckCommandsAsync(RemoteConfig cfg, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        try
+        {
+            using var http = new RemoteHttpClient(cfg);
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { ack = ids, device = cfg.DeviceName });
+            using var resp = await http.SendAsync(serverUrl =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Post,
+                    RemoteEndpoints.BuildCommandUrl(cfg, serverUrl))
+                {
+                    Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+                };
+                return request;
+            }, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                _audit.Log("command-ack-fail", $"HTTP {(int)resp.StatusCode}", ok: false);
+        }
+        catch (Exception ex)
+        {
+            // 回报失败不影响本地去重状态，下轮会再拉一次同样的指令并被本地过滤掉。
+            _audit.Log("command-ack-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
         }
     }
 
