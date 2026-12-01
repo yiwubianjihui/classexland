@@ -60,6 +60,20 @@ def verify_room(root: Path, room: str) -> dict:
     if len(layouts) != 1:
         return {"room": room, "ok": False, "errors": [f"平日时间布局数量={len(layouts)}"], "checks": []}
 
+    # 预备铃前 60 秒提示音：19 班开、20 班关；启用时音频文件必须真实存在。
+    plugin_dir = data / "Config" / "Plugins" / "yibianhui.classexland"
+    pre_notice_on = bool(options.get("PreNoticeSoundEnabled"))
+    if room == "19" and not pre_notice_on:
+        errors.append("19 班应启用预备铃前提示音（PreNoticeSoundEnabled=true）")
+    if room == "20" and pre_notice_on:
+        errors.append("20 班不应启用预备铃前提示音（PreNoticeSoundEnabled=false）")
+    if pre_notice_on:
+        rel = (options.get("PreNoticeSoundPath") or "").strip()
+        if not rel:
+            errors.append("PreNoticeSoundPath 为空，无法播放预备铃提示音")
+        elif not (plugin_dir / rel).exists():
+            errors.append(f"预备铃提示音文件不存在：{rel}")
+
     slots = layouts[0].get("Layouts") or []
     for index, slot in enumerate(slots):
         if slot.get("TimeType") != 0:

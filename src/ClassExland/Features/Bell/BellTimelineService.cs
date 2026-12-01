@@ -455,6 +455,11 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var newRealState = _virtualState;
         switch (moment.Kind)
         {
+            case BellMomentKind.PreClassNotice:
+                // 独立提示音：开关、路径由 bell-options.json 的 PreNoticeSound* 控制，
+                // 不切状态、不影响通知文案。
+                _sound.PlayPreNotice();
+                break;
             case BellMomentKind.PrepareBell:
                 newRealState = VirtualTimeState.PrepareOnClass;
                 _sound.PlayBell();

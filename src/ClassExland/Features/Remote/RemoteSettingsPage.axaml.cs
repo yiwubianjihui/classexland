@@ -99,9 +99,11 @@ public partial class RemoteSettingsPage : SettingsPageBase
                            + (status.LocalDirty ? "；本机有未上传改动" : "");
         SyncTimeText.Text = $"上次成功同步：{FormatTime(status.LastSuccessfulSyncAt)}；最近检查：{FormatTime(status.LastRunAt)}";
         UploadTimeText.Text = $"上次成功上传：{FormatTime(status.LastSuccessfulUploadAt)}";
-        OptionsText.Text = $"自动上传：{(status.AutoUpload ? "开" : "关")}；插件快照：{(status.SnapshotSyncEnabled ? "开" : "关")}；"
+        OptionsText.Text = $"自动上传：{(status.AutoUpload ? "开" : "关")}；云端优先：{(status.CloudWins ? "开" : "关")}；"
+                            + $"插件快照：{(status.SnapshotSyncEnabled ? "开" : "关")}；"
                             + $"核心配置同步：{(status.CoreSyncEnabled ? "开" : "关")}；远程指令：{(status.CommandQueueEnabled ? "开" : "关")}；"
-                            + $"轮询：{status.PollIntervalSeconds} 秒；失败指令：{status.FailedCommandCount}";
+                            + $"轮询：{status.PollIntervalSeconds} 秒；代理：{status.ProxyMode}；失败指令：{status.FailedCommandCount}";
+        ApplyUiLock(status.LockUi);
         var message = string.Join("；", new[] { status.LastMessage, status.LastConflict }
             .Where(text => !string.IsNullOrWhiteSpace(text)));
         MessageText.Text = RemoteSettingsRedaction.Sanitize(message, cfg);
@@ -178,13 +180,31 @@ public partial class RemoteSettingsPage : SettingsPageBase
     private static bool? ReadPluginBool(JsonElement element, string name)
         => TryGetPluginField(element, name, out var value) && bool.TryParse(value, out var parsed) ? parsed : null;
 
+    private bool _uiLocked = true;
+
+    /// <summary>
+    /// 界面锁：默认锁定，同步开关与写操作只认 remote.json。
+    /// 锁定时保留「刷新状态 / 检查更新 / 版本历史」这些只读入口。
+    /// </summary>
+    private void ApplyUiLock(bool locked)
+    {
+        _uiLocked = locked;
+        SyncButton.IsEnabled = !locked && !_busy;
+        UploadButton.IsEnabled = !locked && !_busy;
+        LockHintText.Text = locked
+            ? "同步由后台全自动进行：开关与写操作只认 remote.json（LockUi=true），本页仅查看状态。"
+            : "界面未锁定：可手动同步或上传。把 remote.json 的 LockUi 设为 true 可恢复只读。";
+    }
+
     private void SetBusy(bool value)
     {
         _busy = value;
         RefreshButton.IsEnabled = !value;
+        SyncButton.IsEnabled = !value && !_uiLocked;
+        UploadButton.IsEnabled = !value && !_uiLocked;
         PollButton.IsEnabled = !value;
-        SyncButton.IsEnabled = !value;
-        UploadButton.IsEnabled = !value;
+        SyncButton.IsEnabled = !value && !_uiLocked;
+        UploadButton.IsEnabled = !value && !_uiLocked;
         LoadVersionsButton.IsEnabled = !value;
         DiffButton.IsEnabled = !value;
         RollbackButton.IsEnabled = !value;

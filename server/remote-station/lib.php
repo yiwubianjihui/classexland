@@ -182,8 +182,25 @@ function cx_default_config(): array
         'api_token'      => '',
         'hmac_secret'    => '',
         'upload_policy'  => 'review', // review=冲突进待审队列；auto=自动接受（历史仍保留）
+        'publishMode'    => 'review', // review=任何上传都先待审，人工发布才发版；auto=上传即发版（旧行为）
         'created_at'     => date('c'),
     ];
+}
+
+/**
+ * 解析发布模式。
+ *
+ * review：任何上传（包括 base 与 head 一致的 fast-forward）都只进待审队列，
+ *         head / version / manifest 不变，必须由管理页「采用」才发版。
+ * auto  ：保持旧行为——base 对得上就直接生成新版本。
+ *
+ * 老配置里没有 publishMode 字段时按 review 处理（安全默认：宁可多一步人工发布，
+ * 也不让客户端自动改掉线上配置）；确实想恢复全自动，在管理页把发布模式改成 auto 即可。
+ */
+function cx_publish_mode(array $config): string
+{
+    $mode = $config['publishMode'] ?? 'review';
+    return ($mode === 'auto') ? 'auto' : 'review';
 }
 
 function cx_load_config(): array

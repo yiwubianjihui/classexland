@@ -147,6 +147,9 @@ public sealed partial class BellSettings : ObservableRecipient
     private bool _enableBellSound = true;
     private string _bellSoundPath = "";
     private float _bellVolume = 0.8f;
+    private bool _preNoticeSoundEnabled = false;
+    private string _preNoticeSoundPath = "";
+    private double _preNoticeVolume = 0.8;
     private BellPrepMode _defaultPrepMode = BellPrepMode.Fixed;
     private List<BellBreakPrepRule> _breakPrepRules = new(BellBreakPrepRule.Defaults);
     private List<BellSlotConfig> _slots = new();
@@ -223,6 +226,30 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         get => _bellVolume;
         set => SetAndSave(ref _bellVolume, value);
+    }
+
+    /// <summary>
+    /// 预备铃前 60 秒（PreClassNotice）提示音开关。默认关闭，只给需要的班级在
+    /// bell-options.json 里显式打开；与预备铃本身的声音互不影响。
+    /// </summary>
+    public bool PreNoticeSoundEnabled
+    {
+        get => _preNoticeSoundEnabled;
+        set => SetAndSave(ref _preNoticeSoundEnabled, value);
+    }
+
+    /// <summary>提示音文件路径。相对路径相对于插件配置目录（IPluginPaths.ConfigDirectory）。</summary>
+    public string PreNoticeSoundPath
+    {
+        get => _preNoticeSoundPath;
+        set => SetAndSave(ref _preNoticeSoundPath, value);
+    }
+
+    /// <summary>提示音音量，0-1，越界会被夹紧。</summary>
+    public double PreNoticeVolume
+    {
+        get => _preNoticeVolume;
+        set => SetAndSave(ref _preNoticeVolume, Math.Clamp(value, 0d, 1d));
     }
 
     /// <summary>
@@ -336,6 +363,9 @@ public sealed partial class BellSettings : ObservableRecipient
         _enableBellSound = true;
         _bellSoundPath = "";
         _bellVolume = 0.8f;
+        _preNoticeSoundEnabled = false;
+        _preNoticeSoundPath = "";
+        _preNoticeVolume = 0.8;
         _defaultPrepMode = BellPrepMode.Fixed;
         _breakPrepRules = new List<BellBreakPrepRule>(BellBreakPrepRule.Defaults);
     }
@@ -443,6 +473,9 @@ public sealed partial class BellSettings : ObservableRecipient
         _enableBellSound = loaded.EnableBellSound;
         _bellSoundPath = loaded.BellSoundPath ?? "";
         _bellVolume = loaded.BellVolume;
+        _preNoticeSoundEnabled = loaded.PreNoticeSoundEnabled;
+        _preNoticeSoundPath = loaded.PreNoticeSoundPath ?? "";
+        _preNoticeVolume = Math.Clamp(loaded.PreNoticeVolume, 0d, 1d);
         _defaultPrepMode = loaded.DefaultPrepMode;
         if (loaded.BreakPrepRules is { Count: > 0 }) _breakPrepRules = loaded.BreakPrepRules;
     }
@@ -470,6 +503,9 @@ public sealed partial class BellSettings : ObservableRecipient
                 EnableBellSound = _enableBellSound,
                 BellSoundPath = _bellSoundPath,
                 BellVolume = _bellVolume,
+                PreNoticeSoundEnabled = _preNoticeSoundEnabled,
+                PreNoticeSoundPath = _preNoticeSoundPath,
+                PreNoticeVolume = _preNoticeVolume,
                 DefaultPrepMode = _defaultPrepMode,
                 BreakPrepRules = _breakPrepRules
             };
@@ -493,6 +529,9 @@ public sealed partial class BellSettings : ObservableRecipient
         public bool EnableBellSound { get; set; } = true;
         public string BellSoundPath { get; set; } = "";
         public float BellVolume { get; set; } = 0.8f;
+        public bool PreNoticeSoundEnabled { get; set; } = false;
+        public string PreNoticeSoundPath { get; set; } = "";
+        public double PreNoticeVolume { get; set; } = 0.8;
         public BellPrepMode DefaultPrepMode { get; set; } = BellPrepMode.Fixed;
         public List<BellBreakPrepRule> BreakPrepRules { get; set; } = new(BellBreakPrepRule.Defaults);
     }

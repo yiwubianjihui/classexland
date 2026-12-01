@@ -53,6 +53,7 @@
                 <Button x:Name="SyncButton" Content="立即同步" Click="ButtonSync_OnClick" />
                 <Button x:Name="UploadButton" Content="上传本机配置" Click="ButtonUpload_OnClick" />
             </StackPanel>
+            <TextBlock x:Name="LockHintText" Opacity="0.7" TextWrapping="Wrap" />
 
             <Separator />
             <TextBlock Text="服务器配置入口" FontWeight="SemiBold" />

@@ -22,9 +22,15 @@ public sealed partial class RemoteSyncModule
     /// <summary>CLI / 设置页手动上传（反射契约：零参数，返回可解析文本）。</summary>
     public async Task<string> UploadNowAsync()
     {
+        var entered = false;
+        using var timeout = new CancellationTokenSource(ManualUploadTimeout);
         try
         {
+            if (!await _syncGate.WaitAsync(ManualUploadTimeout, timeout.Token).ConfigureAwait(false))
+                return JsonSerializer.Serialize(new { ok = false, conflict = false, head = "", message = "上一次同步仍在进行，本次上传已取消。" });
+            entered = true;
             lock (_statusGate) { _busy = true; }
+            _stage = "上传本机配置";
             var cfg = _configStore.Load();
             if (!IsOperational(cfg))
             {
@@ -34,7 +40,7 @@ public sealed partial class RemoteSyncModule
                 SetLast(disabledReport);
                 return JsonSerializer.Serialize(new { ok = false, conflict = false, head = "", message = disabled.Message });
             }
-            var result = await UploadLocalAsync(cfg, "手动上传", CancellationToken.None).ConfigureAwait(false);
+            var result = await UploadLocalAsync(cfg, "手动上传", timeout.Token).ConfigureAwait(false);
             var report = new SyncReport { Ok = result.Ok, Operation = "upload" };
             report.Add(result.Message);
             SetLast(report);
@@ -58,6 +64,8 @@ public sealed partial class RemoteSyncModule
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
     }
@@ -87,14 +95,32 @@ public sealed partial class RemoteSyncModule
     /// <summary>一次轮询：先看服务端，再看本地。任一环节失败只记日志，不让循环退出。</summary>
     private async Task SyncTickAsync(RemoteConfig cfg, CancellationToken ct)
     {
+        var entered = false;
         try
         {
+            // 与手动同步/上传互斥。抢不到就跳过这一轮，不排队堆积（下一轮 60 秒后再来）。
+            if (!await _syncGate.WaitAsync(TimeSpan.Zero, ct).ConfigureAwait(false))
+            {
+                _audit.Log("tick-skip", "上一次同步仍在进行，跳过本轮自动检查", ok: true);
+                return;
+            }
+            entered = true;
             lock (_statusGate) { _busy = true; }
+            _stage = "自动检查";
 
             var poll = await PollAsync(cfg, ct).ConfigureAwait(false);
 
-            // 无冲突才覆盖：本地相对基线变脏时绝不下载覆盖，先备份本地、上传，等收敛后再说。
-            if (ShouldApplySnapshot(poll.NeedApply, poll.LocalDirty))
+            // 云端优先（CloudWins，默认开）：服务端有新版本就下发。
+            // 本地有未上报改动时，先把改动上传为待审候选并做快照，再覆盖——不能静默丢弃。
+            if (poll.NeedApply && poll.LocalDirty && cfg.CloudWins)
+            {
+                _audit.Log("cloud-wins", $"server={poll.Version}，本机有未上报改动，先上传候选再覆盖", ok: true);
+                var saved = await UploadLocalAsync(cfg, "云端优先：覆盖前保存本机改动", ct).ConfigureAwait(false);
+                poll.Add(saved.Message);
+                poll.LocalDirty = !saved.Ok;
+            }
+
+            if (ShouldApplySnapshot(poll.NeedApply, poll.LocalDirty, cfg.CloudWins))
             {
                 var applied = await SyncOnceAsync(cfg, ct).ConfigureAwait(false);
                 poll.Add(applied.Notes.Count > 0 ? applied.Notes[^1] : "已应用服务端新版本");
@@ -139,6 +165,8 @@ public sealed partial class RemoteSyncModule
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
     }
@@ -179,6 +207,22 @@ public sealed partial class RemoteSyncModule
         }
 
         var hashes = RemoteLocalSnapshot.HashAll(_paths);
+
+        // 同内容不重复上传：review 模式下上传不推进版本，轮询会反复看到「本地脏」。
+        var contentHash = RemoteLocalSnapshot.CombineHash(hashes);
+        var lastHash = _state.LoadUploadedHash();
+        var lastUploadAt = _state.LoadLastUploadAt();
+        if (!string.IsNullOrEmpty(lastHash)
+            && string.Equals(lastHash, contentHash, StringComparison.Ordinal)
+            && lastUploadAt is { } uploadedAt
+            && DateTimeOffset.Now - uploadedAt < UploadThrottle)
+        {
+            result.Ok = true;
+            result.Version = _state.LoadLastUploadedVersion();
+            result.Message = $"与上次上传内容一致，{UploadThrottle.TotalMinutes:0} 分钟内不重复上传";
+            _audit.Log("upload-throttle", $"{message} -> 内容未变", ok: true);
+            return result;
+        }
 
         try
         {
@@ -239,6 +283,35 @@ public sealed partial class RemoteSyncModule
             var url = resp.RequestMessage?.RequestUri?.ToString() ?? "";
             var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
+            // review 模式：服务端收下内容但不推进版本，等管理页发布。
+            if ((int)resp.StatusCode == 202)
+            {
+                string pendingId = "", detail = "", pendingVersion = "", pendingHead = "";
+                try
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("pendingId", out var p)) pendingId = p.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("message", out var m)) detail = m.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("version", out var v)) pendingVersion = v.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("head", out var h)) pendingHead = h.GetString() ?? "";
+                }
+                catch { /* 非 JSON 时用通用文案 */ }
+
+                result.Ok = true;
+                result.Pending = true;
+                result.PendingId = pendingId;
+                result.Version = pendingVersion;
+                result.Head = string.IsNullOrEmpty(pendingHead) ? _state.LoadHead() : pendingHead;
+                result.UploadedAt = DateTimeOffset.Now;
+                result.Message = string.IsNullOrEmpty(detail)
+                    ? "已上传，正在等待云端审阅发布"
+                    : detail;
+                _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
+                _audit.Log("upload-pending", $"{message} pending={pendingId}", ok: true);
+                _notifications.NotifySyncCompleted("upload-pending", result.Version);
+                return result;
+            }
+
             if ((int)resp.StatusCode == 409)
             {
                 string detail = "";
@@ -276,8 +349,9 @@ public sealed partial class RemoteSyncModule
             result.Version = root.TryGetProperty("version", out var version) ? version.GetString() ?? "" : "";
             result.UploadedAt = DateTimeOffset.Now;
             result.Message = $"已上传 {result.Files.Count} 个配置（{message}）";
-            _state.SaveUploaded(result.Head, result.Version, hashes);
+            _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
             _audit.Log("upload", $"{message} files={result.Files.Count} head={result.Head[..Math.Min(12, result.Head.Length)]}", ok: true);
+            _notifications.NotifySyncCompleted("upload-ok", result.Version);
             return result;
         }
         catch (Exception ex)
@@ -366,9 +440,24 @@ public sealed partial class RemoteSyncModule
         }
         if (fresh.Count == 0) return;
 
-        var report = new SyncReport();
-        // 执行成功的 id 由 ExecuteCommandsAsync 记录；失败的留在服务端队列里，下轮再试。
-        await ExecuteCommandsAsync(fresh, cfg, report, ct).ConfigureAwait(false);
+        // 指令会改配置文件，必须与同步/上传互斥；抢不到就留到下一轮（服务端队列不删）。
+        if (!await _syncGate.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false))
+        {
+            _audit.Log("command-defer", "同步进行中，本批指令留到下轮", ok: true);
+            return;
+        }
+        try
+        {
+            _stage = "执行远程指令";
+            var report = new SyncReport();
+            // 执行成功的 id 由 ExecuteCommandsAsync 记录；失败的留在服务端队列里，下轮再试。
+            await ExecuteCommandsAsync(fresh, cfg, report, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _stage = "空闲";
+            _syncGate.Release();
+        }
     }
 
     /// <summary>清单里的指令与 command.php 拉到的指令共用同一执行/去重路径。</summary>

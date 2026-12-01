@@ -11,6 +11,12 @@ namespace ClassExland.Features.Remote;
 public sealed class RemoteNotificationService
 {
     public static readonly TimeSpan DefaultCooldown = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// 同步完成通知的合并窗口：上传与随后的应用经常挨着发生，60 秒内只弹第一条，
+    /// 避免上课时桌面被连环 Toast 刷屏（用户 2026-12-02 决定）。
+    /// </summary>
+    public static readonly TimeSpan MergeWindow = TimeSpan.FromSeconds(60);
     private readonly RemoteStateStore _state;
     private readonly RemoteConfigStore _configStore;
     private readonly RemoteAuditLogger _audit;
@@ -34,6 +40,63 @@ public sealed class RemoteNotificationService
         _dashboardUrlProvider = () => configStore.Load().Loopback.Enabled ? dashboardUrlProvider() : "";
         _toastSender = toastSender ?? SendToast;
         _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    /// <summary>
+    /// 同步完成通知：上传待审 / 上传成功 / 应用成功 / 失败，60 秒内只弹一条（合并窗口）。
+    /// 与 <see cref="NotifyConfigurationApplied"/> 的 10 分钟冷却互不干扰，各记各的时间。
+    /// </summary>
+    public bool NotifySyncCompleted(string kind, string? version = null, string? detail = null)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        if (string.IsNullOrWhiteSpace(kind)) kind = "done";
+
+        lock (_gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            var last = _state.LoadLastSyncNoticeAt();
+            if (last is not null && now - last.Value.UtcDateTime < MergeWindow)
+            {
+                _audit.Log("notify-merge", $"kind={kind}，{MergeWindow.TotalSeconds:0} 秒内已通知过", ok: true);
+                return false;
+            }
+
+            var versionText = string.IsNullOrWhiteSpace(version) ? "" : $"（版本 {version}）";
+            var (title, body) = kind switch
+            {
+                "upload-pending" => ("配置已上传，等待发布",
+                    $"本机配置已提交云端待审{versionText}，在管理页发布后其他设备才会同步。"),
+                "upload-ok" => ("配置已上传", $"本机配置已上传到云端{versionText}。"),
+                "apply-ok" => ("配置已同步", $"云端配置已应用{versionText}。"),
+                "failed" => ("远程同步失败",
+                    string.IsNullOrWhiteSpace(detail) ? "本次同步未完成，详见审计日志。" : TruncateForToast(detail)),
+                _ => ("远程同步完成", string.IsNullOrWhiteSpace(detail) ? "本次同步已完成。" : TruncateForToast(detail))
+            };
+
+            if (!_state.TryMarkSyncNotice(kind, now))
+            {
+                _audit.Log("notify-skip", "同步通知状态写入失败，本次不通知", ok: false);
+                return false;
+            }
+
+            try
+            {
+                _toastSender(BuildToastScript(title, body, null));
+                _audit.Log("notify", $"sync-completed kind={kind}", ok: true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _audit.Log("notify-fail", RemotePublicData.Redact(ex.Message), ok: false);
+                return false;
+            }
+        }
+    }
+
+    private static string TruncateForToast(string text)
+    {
+        var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
+        return clean.Length <= 120 ? clean : clean[..117] + "…";
     }
 
     /// <summary>
