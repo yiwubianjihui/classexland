@@ -1,8 +1,32 @@
+using ClassExland.Contracts;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Shared;
 using Microsoft.Extensions.Logging;
 
 namespace ClassExland.Features.Bell;
+
+/// <summary>
+/// 预备铃提示音的路径解析。独立成纯函数，不依赖宿主类型，便于单元测试。
+/// </summary>
+public static class PreNoticeSoundPathResolver
+{
+    /// <summary>
+    /// 开关关闭或路径为空时返回 null（表示不解析也不播放）；
+    /// 绝对路径原样返回，相对路径拼到插件配置目录下。
+    /// </summary>
+    public static string? Resolve(bool enabled, string? configuredPath, string configDirectory)
+    {
+        if (!enabled) return null;
+
+        var path = configuredPath?.Trim();
+        if (string.IsNullOrEmpty(path)) return null;
+
+        // 配置里允许写正斜杠（跨平台编辑友好），但返回给文件 API 的路径要按当前平台规范化。
+        if (Path.IsPathRooted(path)) return Path.GetFullPath(path);
+        var combined = Path.Combine(configDirectory, path.Replace('/', Path.DirectorySeparatorChar));
+        return Path.GetFullPath(combined);
+    }
+}
 
 /// <summary>
 /// 预备铃声音：完全走宿主 IAudioService，不自带任何音频解码逻辑。
@@ -11,13 +35,15 @@ namespace ClassExland.Features.Bell;
 public sealed class BellSoundService
 {
     private readonly BellSettings _settings;
+    private readonly IPluginPaths _paths;
     private readonly ILogger<BellSoundService> _logger;
     private readonly IAudioService? _audio;
     private bool _warnedMissingService;
 
-    public BellSoundService(BellSettings settings, ILogger<BellSoundService> logger)
+    public BellSoundService(BellSettings settings, IPluginPaths paths, ILogger<BellSoundService> logger)
     {
         _settings = settings;
+        _paths = paths;
         _logger = logger;
         try
         {
@@ -58,6 +84,40 @@ public sealed class BellSoundService
         }
     }
 
+    /// <summary>
+    /// 预备铃前 60 秒（PreClassNotice）的独立提示音。
+    /// 开关关闭、路径为空、文件不存在或宿主无音频服务时静默返回，绝不抛异常。
+    /// </summary>
+    public void PlayPreNotice()
+    {
+        try
+        {
+            var path = ResolvePreNoticePath();
+            if (string.IsNullOrEmpty(path)) return;
+            if (!File.Exists(path))
+            {
+                _logger.LogInformation("未找到预备铃提示音文件：{Path}，跳过播放。", path);
+                return;
+            }
+
+            PlayFile(path, (float)Math.Clamp(_settings.PreNoticeVolume, 0d, 1d), "预备铃提示音");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "播放预备铃提示音失败，已忽略。");
+        }
+    }
+
+    /// <summary>
+    /// 解析预备铃提示音的实际路径。纯解析逻辑见 <see cref="PreNoticeSoundPathResolver"/>。
+    /// 开关关闭或路径为空时返回 null（表示"不解析也不播放"）。
+    /// </summary>
+    public string? ResolvePreNoticePath() =>
+        PreNoticeSoundPathResolver.Resolve(
+            _settings.PreNoticeSoundEnabled,
+            _settings.PreNoticeSoundPath,
+            _paths.ConfigDirectory);
+
     private void PlayCurrent()
     {
         var path = _settings.BellSoundPath;
@@ -66,6 +126,12 @@ public sealed class BellSoundService
             _logger.LogInformation("未配置有效的铃声文件，跳过播放。");
             return;
         }
+
+        PlayFile(path, Math.Clamp(_settings.BellVolume, 0f, 1f), "预备铃");
+    }
+
+    private void PlayFile(string path, float volume, string what)
+    {
         if (_audio == null)
         {
             if (!_warnedMissingService)
@@ -76,7 +142,6 @@ public sealed class BellSoundService
             return;
         }
 
-        var volume = Math.Clamp(_settings.BellVolume, 0f, 1f);
         var audio = _audio; // 局部变量避免闭包捕获可空字段导致的 CS8602
         _ = Task.Run(async () =>
         {
@@ -87,7 +152,7 @@ public sealed class BellSoundService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "预备铃播放失败，已忽略。");
+                _logger.LogWarning(ex, "{What}播放失败，已忽略。", what);
             }
         });
     }

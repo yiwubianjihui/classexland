@@ -67,20 +67,74 @@ public sealed class SafeConfigWriter
         }
     }
 
-    /// <summary>整份备份配置目录（含所有插件配置）。返回备份目录路径。</summary>
-    public string BackupConfigTree()
+    /// <summary>单次快照最多备份的文件数（白名单本身只有 11 个，留足余量）。</summary>
+    public const int MaxSnapshotFiles = 50;
+
+    /// <summary>单次快照总字节上限 8 MB；插件的配置都是几十 KB 级，超过说明混入了日志/音频。</summary>
+    public const long MaxSnapshotBytes = 8L * 1024 * 1024;
+
+    /// <summary>
+    /// 同步前快照：只备份白名单里的插件配置与核心配置，**绝不递归配置目录**。
+    ///
+    /// 历史缺陷（1.0.0.24 及以前）：这里原来是「把整个 ConfigDirectory 拷进
+    /// ConfigDirectory/Backups/full-*」，而 Backups 又在 ConfigDirectory 里面，
+    /// 于是每备份一次就把全部历史备份再复制一遍，目录层数与文件数指数增长
+    /// （19 号机曾达到 84017 个文件、最深 1547 层），同步因此永远跑不完。
+    /// </summary>
+    public SnapshotBackup BackupSnapshotFiles()
     {
+        var copied = new List<string>();
+        var skipped = new List<string>();
+        long bytes = 0;
+        var dest = "";
         try
         {
+            Directory.CreateDirectory(_paths.BackupDirectory);
             var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss-fff");
-            var dest = Path.Combine(_paths.BackupDirectory, $"full-{stamp}");
+            dest = Path.Combine(_paths.BackupDirectory, $"snap-{stamp}");
             Directory.CreateDirectory(dest);
-            CopyDirectory(_paths.ConfigDirectory, dest);
-            return dest;
+
+            foreach (var path in RemoteLocalSnapshot.AllLocalPaths(_paths))
+            {
+                var name = Path.GetFileName(path);
+                if (copied.Count >= MaxSnapshotFiles)
+                {
+                    skipped.Add(name + "（超出文件数上限）");
+                    continue;
+                }
+                if (!File.Exists(path)) continue;
+                long length;
+                try { length = new FileInfo(path).Length; }
+                catch { skipped.Add(name + "（读取失败）"); continue; }
+                if (bytes + length > MaxSnapshotBytes)
+                {
+                    skipped.Add(name + "（超出总量上限）");
+                    continue;
+                }
+                try
+                {
+                    File.Copy(path, Path.Combine(dest, name), overwrite: true);
+                    copied.Add(name);
+                    bytes += length;
+                }
+                catch (Exception ex)
+                {
+                    skipped.Add($"{name}（{ex.GetType().Name}）");
+                }
+            }
+
+            if (copied.Count == 0)
+            {
+                TryDeleteDirectory(dest);
+                return new SnapshotBackup("", 0, 0, skipped);
+            }
+            return new SnapshotBackup(dest, copied.Count, bytes, skipped);
         }
-        catch
+        catch (Exception ex)
         {
-            return "";
+            if (!string.IsNullOrEmpty(dest)) TryDeleteDirectory(dest);
+            skipped.Add(ex.GetType().Name + ": " + ex.Message);
+            return new SnapshotBackup("", 0, 0, skipped);
         }
     }
 
@@ -153,16 +207,21 @@ public sealed class SafeConfigWriter
         try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
-    private static void CopyDirectory(string source, string dest)
+    private static void TryDeleteDirectory(string path)
     {
-        Directory.CreateDirectory(dest);
-        foreach (var file in Directory.GetFiles(source))
-        {
-            try { File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true); } catch { }
-        }
-        foreach (var sub in Directory.GetDirectories(source))
-        {
-            CopyDirectory(sub, Path.Combine(dest, Path.GetFileName(sub)));
-        }
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
     }
+}
+
+/// <summary>
+/// 快照备份结果。<see cref="Ok"/> 为 false 时调用方应记录审计但不应中止同步——
+/// 配置快照只是回滚依据，真正覆盖前的逐文件 diff 备份仍会做。
+/// </summary>
+public sealed record SnapshotBackup(string Directory, int Files, long Bytes, IReadOnlyList<string> Skipped)
+{
+    public bool Ok => Files > 0;
+
+    public string Describe() => Files == 0
+        ? "无文件可备份" + (Skipped.Count > 0 ? $"（跳过 {Skipped.Count} 项）" : "")
+        : $"{Files} 个文件、{Bytes / 1024} KB" + (Skipped.Count > 0 ? $"（跳过 {Skipped.Count} 项）" : "");
 }

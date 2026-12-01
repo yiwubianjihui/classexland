@@ -20,6 +20,20 @@ internal sealed class RemoteHttpClient : IDisposable
         {
             SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
         };
+        // 教室机的系统代理常驻（软件已退出但注册表还在），直连是唯一稳定选择。
+        switch ((cfg.ProxyMode ?? "off").Trim().ToLowerInvariant())
+        {
+            case "system":
+                handler.UseProxy = true;
+                break;
+            case "url" when Uri.TryCreate(cfg.ProxyUrl, UriKind.Absolute, out var proxyUri):
+                handler.UseProxy = true;
+                handler.Proxy = new System.Net.WebProxy(proxyUri);
+                break;
+            default:
+                handler.UseProxy = false;
+                break;
+        }
         handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
             RemoteCertificatePolicy.Validate(certificate, chain, errors, primaryHost, request.RequestUri?.Host);
         _http = new HttpClient(handler)

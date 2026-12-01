@@ -413,11 +413,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'policy_save') {
         $policy = (string)($_POST['upload_policy'] ?? 'review');
         $config['upload_policy'] = $policy === 'auto' ? 'auto' : 'review';
+        // 发布模式：review=上传一律待审；auto=上传即发版。缺省按 review（安全默认）。
+        $publishMode = (string)($_POST['publishMode'] ?? 'review');
+        $config['publishMode'] = $publishMode === 'auto' ? 'auto' : 'review';
         if (!cx_save_config($config)) cx_redirect('写入配置失败，请检查 data 目录权限。');
-        cx_log_request('policy', 200, $config['upload_policy']);
-        cx_redirect($config['upload_policy'] === 'auto'
-            ? '上传冲突策略已改为「自动接受」：旧版本仍会留在历史里。'
-            : '上传冲突策略已改为「人工审核」：冲突上传进待审队列，不会覆盖当前快照。');
+        cx_log_request('policy', 200, 'upload=' . $config['upload_policy'] . ' publish=' . $config['publishMode']);
+        if ($config['publishMode'] === 'auto') {
+            cx_redirect('已保存：发布模式「自动」——上传会立即生成新版本（base 不一致时仍按冲突策略处理）。');
+        }
+        cx_redirect('已保存：发布模式「人工发布」——所有上传先进入待审队列，在管理页点「采用」才会发版。');
     }
 
     if ($action === 'pending_accept') {
@@ -437,6 +441,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $parent = (string)($history['devices'][$name]['head'] ?? '');
         $head = cx_tree_hash($flat);
         $newVersion = cx_new_version();
+        $historyBefore = $history;
+        $stateBefore = $state;
+
+        // 发布三件套：新 commit → head 指向它 → state 写新快照并 bump version / updated_at。
         $commit = cx_commit_snapshot(
             $history, $name, $flat,
             '采用待审上传：' . (string)($target['message'] ?? ''), '管理员', $parent, $baseHashes, $newVersion
@@ -446,9 +454,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $history['devices'][$name]['pending'],
             static fn($p) => (string)($p['id'] ?? '') !== $id
         ));
-        if (!cx_save_history($history) || !cx_save_state($state)) cx_redirect('写入失败，请检查 data 目录权限。');
-        cx_log_request('pending-accept', 200, $name . ' commit=' . substr($commit['id'], 0, 10));
-        cx_redirect('已采用这次上传，并生成新版本（旧版本仍可回滚）。');
+        if (!cx_save_history($history)) {
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('发布历史写入失败，当前快照未变更，待审条目仍保留。');
+        }
+        if (!cx_save_state($state)) {
+            cx_save_history($historyBefore);
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('发布快照写入失败，已补偿恢复历史，当前快照未变更。');
+        }
+        cx_log_request('pending-accept', 200,
+            $name . ' pending=' . substr($id, 0, 10) . ' commit=' . substr($commit['id'], 0, 10) . ' version=' . $newVersion);
+        cx_redirect('已采用这次上传并发布新版本 ' . $newVersion . '（所有客户端下次轮询会同步；旧版本仍可回滚）。');
     }
 
     if ($action === 'pending_reject') {
@@ -516,6 +535,7 @@ $devHistory = $history['devices'][$selected] ?? ['head' => '', 'commits' => [], 
 $commits = array_reverse($devHistory['commits'] ?? []);
 $pendingList = $devHistory['pending'] ?? [];
 $policy = (string)($config['upload_policy'] ?? 'review');
+$publishMode = cx_publish_mode($config);
 
 $base = cx_current_url();
 $manifestPath = rtrim(dirname($_SERVER['PHP_SELF']), '/\\') . '/manifest.php';
@@ -838,6 +858,12 @@ $hmac  = (string)$config['hmac_secret'];
     <form method="post" class="inline">
       <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">
       <input type="hidden" name="action" value="policy_save">
+      <label style="margin:0">发布模式
+        <select name="publishMode" style="width:auto;display:inline-block">
+          <option value="review" <?= $publishMode === 'review' ? 'selected' : '' ?>>人工发布（上传先待审）</option>
+          <option value="auto" <?= $publishMode === 'auto' ? 'selected' : '' ?>>自动发布（上传即发版）</option>
+        </select>
+      </label>
       <label style="margin:0">冲突策略
         <select name="upload_policy" style="width:auto;display:inline-block">
           <option value="review" <?= $policy === 'review' ? 'selected' : '' ?>>人工审核（默认）</option>
@@ -846,19 +872,21 @@ $hmac  = (string)$config['hmac_secret'];
       </label>
       <button type="submit">保存策略</button>
     </form>
-    <p class="muted">客户端每次轮询会比对本地配置哈希：有变化就带着上次看到的 head 上传。head 对不上说明两边都改过——人工审核时进下面的待审队列，服务器当前快照保持不变。</p>
+    <p class="muted">客户端每次轮询会比对本地配置哈希：有变化就带着上次看到的 head 上传。<strong>人工发布</strong>模式下，任何上传都只进下面的待审队列，服务器当前快照与版本号保持不变，管理员点「采用」后才生成新版本；<strong>自动发布</strong>模式保持旧行为——head 对得上立即发版，对不上按冲突策略处理。</p>
 
     <?php if (empty($pendingList)): ?>
-      <p class="muted">没有待审冲突。</p>
+      <p class="muted">没有待审上传。</p>
     <?php else: ?>
       <?php foreach ($pendingList as $p): ?>
+        <?php $changed = is_array($p['diff'] ?? null) ? count($p['diff']) : 0; ?>
         <details open style="border:1px solid var(--warn);border-radius:10px;padding:10px;margin-top:10px">
-          <summary>待审上传 <?= cx_h(substr((string)($p['id'] ?? ''), 0, 10)) ?> · <?= cx_h((string)($p['at'] ?? '')) ?> · base <?= cx_h(substr((string)($p['base'] ?? ''), 0, 8)) ?></summary>
-          <p class="muted"><?= cx_h((string)($p['message'] ?? '')) ?></p>
+          <summary>待审上传 <?= cx_h(substr((string)($p['id'] ?? ''), 0, 10)) ?> · 设备 <?= cx_h($selected) ?> · <?= cx_h((string)($p['at'] ?? '')) ?> · <?= $changed ?> 个文件变更 · base <?= cx_h(substr((string)($p['base'] ?? ''), 0, 8) ?: '（无）') ?></summary>
+          <p class="muted">提交说明：<?= cx_h((string)($p['message'] ?? '')) ?> · 设备 <?= cx_h($selected) ?> · 时间 <?= cx_h((string)($p['at'] ?? '')) ?> · 变更文件 <?= $changed ?> 个</p>
           <?php foreach (($p['diff'] ?? []) as $fileName => $diffText): ?>
             <h3><?= cx_h((string)$fileName) ?></h3>
             <pre style="background:var(--bg);border:1px solid var(--line);padding:10px;border-radius:8px;overflow:auto;font-size:12px"><?= cx_h((string)$diffText) ?></pre>
           <?php endforeach; ?>
+          <p class="muted" style="margin:8px 0 0">发布后将生成新版本（当前 <?= cx_h((string)($device['version'] ?? '') ?: '未发布') ?>），所有客户端下次轮询会同步；「丢弃」不会影响当前快照。</p>
           <div class="row">
             <form method="post" class="inline">
               <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">

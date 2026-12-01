@@ -130,6 +130,10 @@ public sealed class UploadResult
     public bool Ok { get; set; }
     /// <summary>服务端确认冲突、上传内容进入待审队列。</summary>
     public bool Conflict { get; set; }
+    /// <summary>服务端处于 review 模式：内容已收下，等管理页发布后才成为正式版本。</summary>
+    public bool Pending { get; set; }
+    /// <summary>待审记录 id，管理页可据此定位。</summary>
+    public string PendingId { get; set; } = "";
     public string Head { get; set; } = "";
     public string Version { get; set; } = "";
     public DateTimeOffset? UploadedAt { get; set; }
@@ -184,6 +188,12 @@ public sealed class RemotePublicStatus
     public bool SnapshotSyncEnabled { get; set; }
     public bool CommandQueueEnabled { get; set; }
     public bool AutoUpload { get; set; }
+    /// <summary>云端优先：服务端有新版本时即使本地有未上报改动也下发。</summary>
+    public bool CloudWins { get; set; }
+    /// <summary>界面锁定，见 RemoteConfig.LockUi。</summary>
+    public bool LockUi { get; set; }
+    /// <summary>出站代理策略：off / system / url。</summary>
+    public string ProxyMode { get; set; } = "off";
     public int PollIntervalSeconds { get; set; }
     public int CommandPollSeconds { get; set; }
     public int FailedCommandCount { get; set; }

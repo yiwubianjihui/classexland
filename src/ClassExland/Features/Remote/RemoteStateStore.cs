@@ -86,7 +86,8 @@ public sealed class RemoteStateStore
         }
     }
 
-    public bool SaveUploaded(string head, string version, IReadOnlyDictionary<string, string> localHashes)
+    public bool SaveUploaded(string head, string version, IReadOnlyDictionary<string, string> localHashes,
+        string uploadedHash = "")
     {
         lock (_gate)
         {
@@ -98,6 +99,7 @@ public sealed class RemoteStateStore
                 doc.LocalHashes = new Dictionary<string, string>(localHashes);
                 doc.LastUploadAt = now;
                 doc.LastSuccessfulUploadAt = now;
+                if (!string.IsNullOrEmpty(uploadedHash)) doc.LastUploadedHash = uploadedHash;
                 if (!string.IsNullOrEmpty(version)) doc.LastUploadedVersion = version;
                 doc.ServerVersion = doc.LastUploadedVersion;
                 doc.ServerHead = head;
@@ -124,6 +126,31 @@ public sealed class RemoteStateStore
             catch { return false; }
         }
     }
+
+    public DateTimeOffset? LoadLastSyncNoticeAt() => Read().LastSyncNoticeAt;
+
+    /// <summary>记录同步完成通知的时间，用于 60 秒合并窗口（与配置应用的 10 分钟冷却互不干扰）。</summary>
+    public bool TryMarkSyncNotice(string kind, DateTimeOffset? at = null)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.LastSyncNoticeAt = at ?? DateTimeOffset.Now;
+                doc.LastSyncNoticeKind = kind;
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>上次成功上传的内容指纹，用于「同内容不重复上传」节流。</summary>
+    public string LoadUploadedHash() => Read().LastUploadedHash;
+
+    public string LoadLastUploadedVersion() => Read().LastUploadedVersion;
+
+    public DateTimeOffset? LoadLastUploadAt() => Read().LastUploadAt;
 
     public string LoadServerVersion() => Read().ServerVersion;
     public string LoadServerETag() => Read().ServerETag;
@@ -198,6 +225,7 @@ public sealed class RemoteStateStore
         public DateTimeOffset? LastUploadAt { get; set; }
         public DateTimeOffset? LastSuccessfulUploadAt { get; set; }
         public string LastUploadedVersion { get; set; } = "";
+        public string LastUploadedHash { get; set; } = "";
         public string LastConflict { get; set; } = "";
         public List<string> AppliedCommandIds { get; set; } = new();
         public string ServerVersion { get; set; } = "";
@@ -205,6 +233,8 @@ public sealed class RemoteStateStore
         public string ServerHead { get; set; } = "";
         public DateTimeOffset? LastPollAt { get; set; }
         public DateTimeOffset? LastNotificationAt { get; set; }
+        public DateTimeOffset? LastSyncNoticeAt { get; set; }
+        public string LastSyncNoticeKind { get; set; } = "";
         public string LastNotifiedVersion { get; set; } = "";
     }
 }

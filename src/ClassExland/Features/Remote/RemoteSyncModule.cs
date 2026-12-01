@@ -30,6 +30,24 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     private CancellationTokenSource? _lifetime;
     private bool _backgroundStarted;
 
+    /// <summary>
+    /// 同步互斥：手动「立即同步」、后台轮询、上传、指令执行必须串行。
+    /// 旧实现只有 <c>_busy</c> 标志（仅供界面显示），两条路径能同时进入，
+    /// 曾出现手动同步与轮询各做一次整份备份、备份目录反复套娃的情况。
+    /// </summary>
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
+
+    /// <summary>当前阶段，仅用于超时/错误消息定位（不做精确同步）。</summary>
+    private volatile string _stage = "空闲";
+
+    /// <summary>手动同步总时限：备份 + 下载 + 应用都必须在这之内，避免界面无限「同步中」。</summary>
+    private static readonly TimeSpan ManualSyncTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan ManualPollTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ManualUploadTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>同内容重复上传的最小间隔（review 模式下上传不推进版本，必须自己节流）。</summary>
+    private static readonly TimeSpan UploadThrottle = TimeSpan.FromMinutes(5);
+
     private readonly object _statusGate = new();
     private SyncReport? _lastReport;
     private DateTimeOffset? _lastRunAt;
@@ -85,8 +103,13 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         return report;
     }
 
-    /// <summary>无冲突才覆盖的纯判定：轮询到新版本且本地相对基线干净时才下发。</summary>
-    public static bool ShouldApplySnapshot(bool needApply, bool localDirty) => needApply && !localDirty;
+    /// <summary>
+    /// 是否下发服务端快照。
+    /// <paramref name="cloudWins"/> 为 true 时即使本地有未上报改动也下发（云端优先），
+    /// 调用方必须先备份并尝试把本地改动上传为候选，否则改动会凭空消失。
+    /// </summary>
+    public static bool ShouldApplySnapshot(bool needApply, bool localDirty, bool cloudWins = false)
+        => needApply && (!localDirty || cloudWins);
 
     // ---- IRemoteSyncService（反射契约：零参数）----
 
@@ -147,6 +170,9 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                     SnapshotSyncEnabled = cfg.EnableSnapshotSync,
                     CommandQueueEnabled = cfg.EnableCommandQueue,
                     AutoUpload = cfg.AutoUpload,
+                    CloudWins = cfg.CloudWins,
+                    LockUi = cfg.LockUi,
+                    ProxyMode = cfg.ProxyMode,
                     PollIntervalSeconds = cfg.PollIntervalSeconds,
                     CommandPollSeconds = cfg.CommandPollSeconds,
                     FailedCommandCount = _lastReport?.FailedCommandCount ?? 0
@@ -171,8 +197,14 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
     public async Task<string> SyncNowAsync()
     {
+        var entered = false;
+        // 总时限：备份已改为白名单快照（毫秒级），90 秒足够覆盖下载 15s × 多地址 + 应用 + 指令。
+        using var timeout = new CancellationTokenSource(ManualSyncTimeout);
         try
         {
+            if (!await _syncGate.WaitAsync(ManualSyncTimeout, timeout.Token).ConfigureAwait(false))
+                return Summarize(FailureReport($"上一次同步仍未结束（等待超过 {ManualSyncTimeout.TotalSeconds:0} 秒），本次已取消。"));
+            entered = true;
             lock (_statusGate) { _busy = true; }
             var cfg = _configStore.Load();
             if (!IsOperational(cfg))
@@ -181,28 +213,44 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 SetLast(disabled);
                 return Summarize(disabled);
             }
-            var report = await SyncOnceAsync(cfg).ConfigureAwait(false);
+            var report = await SyncOnceAsync(cfg, timeout.Token).ConfigureAwait(false);
+            SetLast(report);
+            return Summarize(report);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var message = $"同步超时（{ManualSyncTimeout.TotalSeconds:0} 秒），已中止在「{_stage}」阶段。";
+            _audit.Log("sync-timeout", message, ok: false);
+            _notifications.NotifySyncCompleted("failed", null, message);
+            var report = FailureReport(message);
             SetLast(report);
             return Summarize(report);
         }
         catch (Exception ex)
         {
             _audit.Log("sync-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-            var report = new SyncReport { Ok = false };
-            report.Add($"同步异常：{ex.Message}");
+            _notifications.NotifySyncCompleted("failed", null, $"同步异常：{ex.Message}");
+            var report = FailureReport($"同步异常：{ex.Message}");
             SetLast(report);
             return Summarize(report);
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
     }
 
     public async Task<string> PollOnceAsync()
     {
+        var entered = false;
+        using var timeout = new CancellationTokenSource(ManualPollTimeout);
         try
         {
+            if (!await _syncGate.WaitAsync(ManualPollTimeout, timeout.Token).ConfigureAwait(false))
+                return Summarize(FailureReport("上一次同步仍未结束，本次检查已取消。"));
+            entered = true;
             lock (_statusGate) { _busy = true; }
             var cfg = _configStore.Load();
             if (!IsOperational(cfg))
@@ -211,22 +259,38 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 SetLast(disabled);
                 return Summarize(disabled);
             }
-            var report = await PollAsync(cfg).ConfigureAwait(false);
+            var report = await PollAsync(cfg, timeout.Token).ConfigureAwait(false);
+            SetLast(report);
+            return Summarize(report);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var message = $"检查超时（{ManualPollTimeout.TotalSeconds:0} 秒），已中止在「{_stage}」阶段。";
+            _audit.Log("poll-timeout", message, ok: false);
+            var report = FailureReport(message);
             SetLast(report);
             return Summarize(report);
         }
         catch (Exception ex)
         {
             _audit.Log("poll-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-            var report = new SyncReport { Ok = false };
-            report.Add($"检查异常：{ex.Message}");
+            var report = FailureReport($"检查异常：{ex.Message}");
             SetLast(report);
             return Summarize(report);
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
+    }
+
+    private static SyncReport FailureReport(string message)
+    {
+        var report = new SyncReport { Ok = false };
+        report.Add(message);
+        return report;
     }
 
     private void SetLast(SyncReport report)
@@ -317,6 +381,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         var applied = new List<ApplyFileResult>();
         try
         {
+            _stage = "下载清单";
             // 1) 下载（https + Bearer + 超时）
             string raw;
             string? headerSignature = null;
@@ -355,6 +420,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             report.ETag = manifest.ETag;
             report.Head = manifest.Head;
 
+            _stage = "校验签名与安全策略";
             // 2) 可选 HMAC-SHA256 签名校验。
             //    优先用响应头 X-ClassExland-Signature：它对响应原文直接签名，服务端用任何语言都好实现
             //    （PHP 的 hash_hmac 直接对上）；没有头时退回旧协议——对去掉 signature 字段后的清单计算。
@@ -391,11 +457,16 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 return report;
             }
 
-            // 4) 应用前整份备份
-            var fullBackup = _writer.BackupConfigTree();
-            report.Add($"整份备份：{(string.IsNullOrEmpty(fullBackup) ? "失败" : fullBackup)}");
-            _audit.Log("backup", $"full={fullBackup}", ok: !string.IsNullOrEmpty(fullBackup));
+            _stage = "快照备份";
+            // 4) 应用前快照备份（只备白名单文件；绝不递归配置目录，见 SafeConfigWriter 注释）
+            var snapshot = _writer.BackupSnapshotFiles();
+            report.Add($"同步前快照：{snapshot.Describe()}");
+            _audit.Log("backup", $"snapshot files={snapshot.Files} bytes={snapshot.Bytes} skipped={snapshot.Skipped.Count}",
+                ok: snapshot.Ok);
+            if (snapshot.Skipped.Count > 0)
+                _audit.Log("backup-skip", string.Join("；", snapshot.Skipped.Take(5)), ok: true);
 
+            _stage = "应用配置";
             // 5) 插件配置快照
             var coreLayoutChanged = false;
             if (cfg.EnableSnapshotSync && manifest.Snapshot is not null)
@@ -451,12 +522,14 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             }
 
             // 核心布局刷新与配置热重载均早于命令队列，避免旧配置/异步刷新覆盖随后的手动目标。
+            _stage = "执行远程指令";
             // 7) 指令队列（经 ICommandDispatcher，与 CLI 共用命令层）
             if (cfg.EnableCommandQueue)
             {
                 await ExecuteCommandsAsync(manifest.Commands, cfg, report, ct).ConfigureAwait(false);
             }
 
+            _stage = "记录同步结果";
             // 8) 记录版本与本地指纹，完成。
             //    这里记的是「应用完之后磁盘上的真实内容」：首次安装时服务端快照可能是空的，
             //    本机已有的配置会因此被识别为新变更，在下一次轮询里整体上传。
@@ -465,7 +538,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             report.Ok = report.FailedCommandCount == 0;
             _audit.Log("applied", $"version={manifest.Version} etag={manifest.ETag}", ok: report.Ok);
             if (report.Ok)
-                _notifications.NotifyConfigurationApplied(true, configurationChanged, manifest.Version);
+                _notifications.NotifySyncCompleted("apply-ok", manifest.Version);
             return report;
         }
         catch (Exception ex)
