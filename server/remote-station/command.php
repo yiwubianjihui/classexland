@@ -7,8 +7,13 @@ declare(strict_types=1);
  *   GET /command.php?device=<设备名>
  *   Authorization: Bearer <访问令牌>
  *
- * 返回 {"device":..., "commands":[{id,command,args,apply,dryRun},...]}
- * 客户端按 id 去重，所以这个端点可以随便轮询；指令是否删除由管理页决定。
+ * 确认执行结果（客户端执行完必须回报，否则这条指令会一直挂在队列里）：
+ *
+ *   POST /command.php?device=<设备名>   body: {"ack":["<id>", ...]}
+ *   也接受 GET /command.php?device=<设备名>&ack=id1,id2
+ *
+ * 返回 {"device":..., "commands":[...], "acked":<删除条数>}
+ * 客户端仍按 id 去重，所以这个端点可以随便轮询。
  * 配了签名密钥时同样返回 X-ClassExland-Signature = hex(hmac_sha256(密钥, 响应原文))。
  */
 
@@ -45,6 +50,44 @@ if ($deviceName === '') {
     }
 }
 
+// 客户端回报执行成功的指令 id，服务端从队列里删掉，管理页才不会一直显示待执行。
+$acked = 0;
+$ackIds = [];
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    $rawAck = file_get_contents('php://input');
+    $payload = json_decode((string)$rawAck, true);
+    if (is_array($payload) && isset($payload['ack']) && is_array($payload['ack'])) {
+        $ackIds = $payload['ack'];
+    }
+    if (!empty($payload['device']) && $deviceName === '') {
+        $deviceName = cx_device_name((string)$payload['device']);
+    }
+} elseif (!empty($_GET['ack'])) {
+    $ackIds = explode(',', (string)$_GET['ack']);
+}
+$ackIds = array_values(array_unique(array_filter(array_map(
+    static fn($v) => is_string($v) ? trim($v) : '',
+    $ackIds
+), static fn($v) => $v !== '')));
+
+if ($ackIds !== [] && isset($state['devices'][$deviceName])) {
+    $keep = [];
+    foreach (($state['devices'][$deviceName]['commands'] ?? []) as $cmd) {
+        $id = is_array($cmd) ? (string)($cmd['id'] ?? '') : '';
+        if ($id !== '' && in_array($id, $ackIds, true)) {
+            $acked++;
+            continue;
+        }
+        $keep[] = $cmd;
+    }
+    if ($acked > 0) {
+        $state['devices'][$deviceName]['commands'] = $keep;
+        $state['devices'][$deviceName]['updated_at'] = date('Y-m-d H:i:s');
+        cx_save_state($state);
+        cx_log_request('command_ack', 200, $deviceName . ' removed=' . $acked);
+    }
+}
+
 $commands = isset($state['devices'][$deviceName])
     ? cx_command_list($state['devices'][$deviceName], $deviceName)
     : [];
@@ -52,6 +95,7 @@ $commands = isset($state['devices'][$deviceName])
 $body = json_encode([
     'device'   => $deviceName,
     'commands' => $commands,
+    'acked'    => $acked,
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
 http_response_code(200);
