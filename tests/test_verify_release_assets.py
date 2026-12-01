@@ -17,7 +17,8 @@ assert SPEC and SPEC.loader
 verifier = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verifier)
 
-VERSION = "1.0.0.22"
+# 版本号从仓库读，避免每次升版都要来改测试
+VERSION = verifier.read_project_version(REPO / "src/ClassExland/ClassExland.csproj")
 MANIFEST = f"""id: yibianhui.classexland
 name: ClassExland
 description: test
@@ -157,7 +158,7 @@ class ReleaseAssetTests(unittest.TestCase):
     def test_rejects_plugin_index_drift(self) -> None:
         index = self.repo / "plugin-index.yml"
         index.write_text(
-            index.read_text(encoding="utf-8").replace("version: 1.0.0.22", "version: 1.0.0.21"),
+            index.read_text(encoding="utf-8").replace(f"version: {VERSION}", "version: 1.0.0.21"),
             encoding="utf-8",
         )
         with self.assertRaisesRegex(verifier.VerificationError, "plugin-index.yml: version"):
