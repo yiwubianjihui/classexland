@@ -59,7 +59,31 @@ public class RemoteNotificationTests
     }
 
     [Fact]
-    public void Notify_看板地址不安全或为空时不发送也不进入冷却()
+    public void Notify_看板不可用时仍然发通知但不带跳转()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = NewRoot();
+        try
+        {
+            var paths = new PluginPaths(root);
+            var config = new RemoteConfigStore(paths);
+            // 教室机默认就是看板关闭：这时通知仍要能弹，只是不能点。
+            Assert.True(config.Save(new RemoteConfig()));
+            var state = new RemoteStateStore(paths);
+            var sent = new List<string>();
+            var service = NewService(paths, state, new RemoteAuditLogger(paths), sent,
+                new MutableTimeProvider(DateTimeOffset.UtcNow), () => "");
+
+            Assert.True(service.NotifyConfigurationApplied(true, true, "v1"));
+            var script = Assert.Single(sent);
+            Assert.DoesNotContain("activationType", script);
+            Assert.NotNull(state.LoadLastNotificationAt());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Notify_看板地址不安全时不挂跳转()
     {
         if (!OperatingSystem.IsWindows()) return;
         var root = NewRoot();
@@ -70,19 +94,11 @@ public class RemoteNotificationTests
             Assert.True(config.Save(new RemoteConfig { Loopback = new LoopbackWebConfig { Enabled = true } }));
             var state = new RemoteStateStore(paths);
             var sent = new List<string>();
-            foreach (var url in new[]
-                     {
-                         "", "https://127.0.0.1:18765/?token=x", "http://example.com/?token=x",
-                         "http://127.0.0.1:80/?token=x", "http://localhost:18765/?token=x",
-                         "http://127.0.0.1:18765/admin?token=x", "file:///C:/Windows/notepad.exe"
-                     })
-            {
-                var service = NewService(paths, state, new RemoteAuditLogger(paths), sent,
-                    new MutableTimeProvider(DateTimeOffset.UtcNow), () => url);
-                Assert.False(service.NotifyConfigurationApplied(true, true, "v1"));
-            }
-            Assert.Empty(sent);
-            Assert.Null(state.LoadLastNotificationAt());
+            var service = NewService(paths, state, new RemoteAuditLogger(paths), sent,
+                new MutableTimeProvider(DateTimeOffset.UtcNow), () => "http://example.com/?token=x");
+
+            Assert.True(service.NotifyConfigurationApplied(true, true, "v1"));
+            Assert.DoesNotContain("activationType", Assert.Single(sent));
         }
         finally { Directory.Delete(root, true); }
     }

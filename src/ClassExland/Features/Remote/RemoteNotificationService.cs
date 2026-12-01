@@ -37,8 +37,9 @@ public sealed class RemoteNotificationService
     }
 
     /// <summary>
-    /// 真正成功且版本变化时通知。重复版本、失败、空版本、冷却期内或看板地址无效均不通知。
-    /// 返回是否实际弹出 Toast（持久化冷却失败时也不会误报成功）。
+    /// 真正成功且版本变化时通知。重复版本、失败、空版本、冷却期内均不通知。
+    /// 看板未启用或地址不安全时仍发通知，只是不带点击跳转——
+    /// 否则「看板默认关闭」会让这条通知永远发不出来。
     /// </summary>
     public bool NotifyConfigurationApplied(bool syncSucceeded, bool configurationChanged, string? version)
     {
@@ -51,17 +52,21 @@ public sealed class RemoteNotificationService
             var last = _state.LoadLastNotificationAt();
             if (last is not null && now - last.Value.UtcDateTime < DefaultCooldown) return false;
 
-            string url;
-            try { url = _dashboardUrlProvider(); }
+            string? dashboardUrl = null;
+            try
+            {
+                if (TryGetSafeDashboardUrl(_dashboardUrlProvider(), out var safe)) dashboardUrl = safe;
+                else _audit.Log("notify-skip-click", "看板未启用或地址不安全，通知不带跳转", ok: true);
+            }
             catch (Exception ex)
             {
-                _audit.Log("notify-skip", "看板地址不可用：" + RemotePublicData.Redact(ex.Message), ok: false);
-                return false;
+                _audit.Log("notify-skip-click", "看板地址不可用：" + RemotePublicData.Redact(ex.Message), ok: false);
             }
-            if (!TryGetSafeDashboardUrl(url, out var dashboardUrl)) return false;
 
             var title = "班级配置已更新";
-            var body = $"远程配置版本 {version} 已成功应用。点击查看本机看板。";
+            var body = dashboardUrl is null
+                ? $"远程配置版本 {version} 已成功应用。"
+                : $"远程配置版本 {version} 已成功应用。点击查看本机看板。";
             if (!_state.TryMarkNotificationShown(version, now))
             {
                 _audit.Log("notify-skip", "通知冷却状态写入失败，本次不重复通知", ok: false);
@@ -98,17 +103,24 @@ public sealed class RemoteNotificationService
         return true;
     }
 
-    public static string BuildToastScript(string title, string body, string dashboardUrl)
+    public static string BuildToastScript(string title, string body, string? dashboardUrl)
     {
-        if (!TryGetSafeDashboardUrl(dashboardUrl, out _)) throw new ArgumentException("看板地址不是安全的 loopback URL。", nameof(dashboardUrl));
         var encodedTitle = Convert.ToBase64String(Encoding.Unicode.GetBytes(title));
         var encodedBody = Convert.ToBase64String(Encoding.Unicode.GetBytes(body));
-        var encodedUrl = Convert.ToBase64String(Encoding.Unicode.GetBytes(dashboardUrl));
-        return "$ErrorActionPreference='Stop';"
+        var head = "$ErrorActionPreference='Stop';"
             + "$t=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastGeneric);"
-            + "$n=$t.GetElementsByTagName('toast');"
-            + "$action=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedUrl + "'));"
-            + "$n.Item(0).SetAttribute('activationType','protocol');$n.Item(0).SetAttribute('launch',$action);"
+            + "$n=$t.GetElementsByTagName('toast');";
+        // 看板不可用时不挂点击动作：宁可点不开，也不要指向一个打不开或不该暴露的地址。
+        var action = "";
+        if (dashboardUrl is not null)
+        {
+            if (!TryGetSafeDashboardUrl(dashboardUrl, out _))
+                throw new ArgumentException("看板地址不是安全的 loopback URL。", nameof(dashboardUrl));
+            var encodedUrl = Convert.ToBase64String(Encoding.Unicode.GetBytes(dashboardUrl));
+            action = "$action=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedUrl + "'));"
+                + "$n.Item(0).SetAttribute('activationType','protocol');$n.Item(0).SetAttribute('launch',$action);";
+        }
+        return head + action
             + "$title=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedTitle + "'));"
             + "$message=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedBody + "'));"
             + "$n.Item(0).AppendChild($t.CreateTextNode($title))>$null;"
