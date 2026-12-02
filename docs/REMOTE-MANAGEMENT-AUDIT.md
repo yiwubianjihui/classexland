@@ -14,6 +14,8 @@
 
 ### 指令
 - 每设备指令队列，客户端每 10 秒轮询；执行后 `ack` 删除。
+-（1.0.0.34）ack 同时带 `results`（ok/message/脱敏 data），管理页显示执行结果与重试次数；
+  新增 `app.restart`、`remote.reload`，支持定时/过期指令。
 - **广播到所有设备**：管理页目标设备选「所有设备（`*`）」。
 - `apply` / 预览两种模式；命令名来自共享命令层（bell / duty / activity / layout /
   config / remote / plugin / backup / audit / web / class / lucky）。
@@ -32,6 +34,10 @@
 - 自建更新通道（`update.php` + `update-channel.php` + cipx）与 GitHub Release 双通道。
 
 ## 2. 本次部署（2026-12-03）
+
+- 1.0.0.34 服务端已通过 FTP 覆盖 `lib.php / command.php / index.php`，
+  更新通道指向 1.0.0.34（size 609461，SHA256 `eea36c33…`）；GitHub Release
+  同版本资产已发布（CI 哈希 `4a8c367f…`）。管理页与更新端点均已冒烟。
 
 - FTP（`DSHroot`）部署了 `update.php / upload.php / index.php / lib.php` 与
   `data/update-channel.php`、`downloads/classexland/1.0.0.32/ClassExland.cipx`。
