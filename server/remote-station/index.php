@@ -339,6 +339,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        // 计划执行：not_before 留空立即执行；expires_minutes=0 表示永久有效。
+        $notBeforeRaw = trim((string)($_POST['not_before'] ?? ''));
+        $notBefore = '';
+        if ($notBeforeRaw !== '') {
+            $ts = strtotime(str_replace('T', ' ', $notBeforeRaw));
+            if ($ts === false) cx_redirect('执行时间格式不正确。');
+            $notBefore = date('Y-m-d H:i:s', $ts);
+        }
+        $expiresMinutes = (int)($_POST['expires_minutes'] ?? 1440);
+        if ($expiresMinutes < 0) $expiresMinutes = 0;
+        if ($expiresMinutes > 10080) $expiresMinutes = 10080;
+        $expiresBase = $notBefore !== '' ? max(time(), (int)strtotime($notBefore)) : time();
+        $expiresAt = $expiresMinutes > 0
+            ? date('Y-m-d H:i:s', $expiresBase + $expiresMinutes * 60)
+            : '';
+
         $targets = $allDevices ? array_keys($state['devices']) : [cx_device_name($name)];
         foreach ($targets as $target) {
             if (!isset($state['devices'][$target])) continue;
@@ -348,6 +364,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'args'    => $args,
                 'apply'   => !empty($_POST['apply']),
                 'dryRun'  => false,
+                'not_before' => $notBefore,
+                'expires_at' => $expiresAt,
             ];
             $state['devices'][$target]['updated_at'] = date('Y-m-d H:i:s');
             // 同时前进版本号：老客户端没有 command.php 轮询，仍能从清单里拿到指令。
@@ -783,6 +801,16 @@ $hmac  = (string)$config['hmac_secret'];
       </div>
       <label>参数（JSON 对象，值用字符串）</label>
       <input type="text" id="cxArgs" name="args" placeholder='{"to":"class"} 或 {"index":"3","prep":"90"}'>
+      <div class="grid">
+        <div>
+          <label>执行时间（留空立即；服务器时间）</label>
+          <input type="datetime-local" name="not_before">
+        </div>
+        <div>
+          <label>有效期（分钟，0=永久；默认 1440）</label>
+          <input type="number" name="expires_minutes" value="1440" min="0" max="10080">
+        </div>
+      </div>
       <div class="row">
         <label style="margin:0"><input type="checkbox" name="apply" checked> 真正执行（不勾选只预览）</label>
         <button class="primary" type="submit">立即下发</button>
@@ -791,12 +819,16 @@ $hmac  = (string)$config['hmac_secret'];
 
     <?php if (!empty($device['commands'])): ?>
       <table style="margin-top:14px">
-        <tr><th>id</th><th>指令</th><th>参数</th><th>执行</th></tr>
+        <tr><th>id</th><th>指令</th><th>参数</th><th>计划</th><th>执行</th></tr>
         <?php foreach ($device['commands'] as $cmd): ?>
           <tr>
             <td><code><?= cx_h(substr((string)($cmd['id'] ?? ''), 0, 10)) ?></code></td>
             <td><code><?= cx_h((string)($cmd['command'] ?? '')) ?></code></td>
             <td><code><?= cx_h(json_encode($cmd['args'] ?? [], JSON_UNESCAPED_UNICODE)) ?></code></td>
+            <td class="muted">
+              <?= cx_h(($cmd['not_before'] ?? '') !== '' ? (string)$cmd['not_before'] : '立即') ?>
+              <?= ($cmd['expires_at'] ?? '') !== '' ? '<br>至 ' . cx_h((string)$cmd['expires_at']) : '' ?>
+            </td>
             <td><?= !empty($cmd['apply']) ? '是' : '预览' ?></td>
           </tr>
         <?php endforeach; ?>
