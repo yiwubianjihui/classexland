@@ -26,6 +26,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     private readonly IServiceProvider _services;
     private readonly IPluginPaths _paths;
     private readonly RemoteNotificationService _notifications;
+    private readonly RemoteMergeBaseStore _mergeBase;
 
     private CancellationTokenSource? _lifetime;
     private bool _backgroundStarted;
@@ -61,7 +62,8 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         CoreConfigWriter coreWriter,
         IPluginPaths paths,
         IServiceProvider serviceProvider,
-        RemoteNotificationService? notifications = null)
+        RemoteNotificationService? notifications = null,
+        RemoteMergeBaseStore? mergeBase = null)
     {
         _configStore = configStore;
         _state = state;
@@ -74,6 +76,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         _dispatcher = serviceProvider.GetService(typeof(ICommandDispatcher)) as ICommandDispatcher;
         _notifications = notifications ?? new RemoteNotificationService(
             state, configStore, paths, audit, GetDashboardUrl);
+        _mergeBase = mergeBase ?? new RemoteMergeBaseStore(paths);
     }
 
     private string GetDashboardUrl()
@@ -384,15 +387,6 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
         if (pendingHash.Length > 0) _state.ClearPendingUpload();
 
-        if (RemoteLocalSnapshot.IsLocalDirty(localBaseline, localBefore))
-        {
-            var skip = RemoteLocalSnapshot.DescribeChanges(localBaseline, localBefore);
-            report.Add($"本地配置有未上报改动（{skip}），未覆盖；请先上传本地配置");
-            _audit.Log("apply-skip-local-dirty", skip, ok: false);
-            report.Ok = true;
-            return report;
-        }
-
         // 空基线（首次安装）且本地已有配置：先上传候选再覆盖，绝不静默丢弃。
         // 2026-12-02 12:13 的覆盖事故就是空基线被当成「干净」导致的。
         if (localBaseline.Count == 0 && localBefore.Count > 0)
@@ -502,59 +496,146 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             if (snapshot.Skipped.Count > 0)
                 _audit.Log("backup-skip", string.Join("；", snapshot.Skipped.Take(5)), ok: true);
 
-            _stage = "应用配置";
-            // 5) 插件配置快照
+            _stage = "逐文件合并";
             var coreLayoutChanged = false;
+            var mergedFiles = 0;
+            var conflictFiles = new List<string>();
+            var remoteFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+
             if (cfg.EnableSnapshotSync && manifest.Snapshot is not null)
             {
                 foreach (var pair in manifest.Snapshot.PluginConfigs)
                 {
                     ct.ThrowIfCancellationRequested();
                     var fileName = pair.Key;
-                    if (!IsSafePluginConfigName(fileName))
+                    if (!IsSafePluginConfigName(fileName)
+                        || !RemoteLocalSnapshot.FileNames.Contains(fileName, StringComparer.Ordinal))
                     {
                         report.Add($"拒绝非法配置名：{fileName}");
                         _audit.Log("reject-file", fileName, ok: false);
                         continue;
                     }
-
-                    var content = pair.Value.GetRawText();
-                    var path = _paths.Get(fileName);
-                    // C4：覆盖前 diff 备份；失败必须中止，不能留一个没有回滚依据的写入。
-                    if (!ConfigDiffBackup.WriteBeforeOverwrite(
-                            _paths.BackupDirectory, _audit, manifest.Version, path, content))
-                    {
-                        report.Add($"插件配置 {fileName}: diff 备份失败，已中止覆盖");
-                        throw new InvalidOperationException($"插件配置 diff 备份失败：{fileName}");
-                    }
-                    var result = _writer.ApplyFile(path, content, validateJson: true);
-                    applied.Add(result);
-                    report.Add($"插件配置 {fileName}: {result.Message}");
-                    if (!result.Ok) throw new InvalidOperationException($"插件配置写入失败：{fileName} {result.Message}");
+                    remoteFiles[fileName] = pair.Value.GetRawText();
                 }
+            }
 
-                // 6) ClassIsland 核心配置（备份-校验-原子写-冲突保留本地）
-                if (cfg.EnableCoreConfigSync)
+            // base = 上次同步时远端树的原文；没有时退化为「哈希未变则采用远端」。
+            var baseFiles = _mergeBase.Load(_state.LoadHead());
+            var baseHashes = _state.LoadLocalHashes();
+            var localFiles = RemoteLocalSnapshot.ReadAll(_paths);
+            var allNames = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var n in baseFiles.Keys) allNames.Add(n);
+            foreach (var n in localFiles.Keys) allNames.Add(n);
+            foreach (var n in remoteFiles.Keys) allNames.Add(n);
+
+            foreach (var fileName in allNames)
+            {
+                ct.ThrowIfCancellationRequested();
+                baseFiles.TryGetValue(fileName, out var baseText);
+                localFiles.TryGetValue(fileName, out var localText);
+                remoteFiles.TryGetValue(fileName, out var remoteText);
+                var localUnchanged = baseText is null
+                    && baseHashes.TryGetValue(fileName, out var baseHash)
+                    && localText is not null
+                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(localText), StringComparison.Ordinal);
+
+                var decision = ConfigMergePolicy.Decide(baseText, localText, remoteText, localUnchanged);
+                var path = _paths.Get(fileName);
+
+                switch (decision.Decision)
                 {
-                    var core = _coreWriter.Apply(manifest.Snapshot.Core, manifest.Version, ct);
-                    report.Add(core.Message);
-                    foreach (var f in core.RolledBackFiles) report.RolledBack.Add(f);
-                    if (!core.Ok) throw new InvalidOperationException(core.Message);
+                    case ConfigMergeDecision.Noop:
+                    case ConfigMergeDecision.KeepLocal:
+                        break;
 
-                    // C7：核心配置落盘后通知宿主重载内存中的 Settings / Profile / 组件布局。
-                    // 服务热生效不产生 ApplyFileResult，必须单独看 HotApplied。
-                    if (core.HotApplied || core.Results.Any(r => r.Ok))
-                        await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
-                    coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
+                    case ConfigMergeDecision.Conflict:
+                        conflictFiles.Add(fileName);
+                        if (remoteText is not null) SaveConflictRemote(manifest.Version, fileName, remoteText);
+                        report.Add($"冲突 {fileName}: {decision.Description}（保留本地）");
+                        _audit.Log("merge-conflict", $"{fileName}: {decision.Description}", ok: false);
+                        break;
+
+                    case ConfigMergeDecision.DeleteLocal:
+                    {
+                        var del = _writer.DeleteFile(path);
+                        applied.Add(del);
+                        report.Add($"删除 {fileName}: {del.Message}");
+                        if (!del.Ok) throw new InvalidOperationException($"插件配置删除失败：{fileName} {del.Message}");
+                        break;
+                    }
+
+                    case ConfigMergeDecision.ApplyRemote:
+                    case ConfigMergeDecision.Merged:
+                    {
+                        var content = decision.MergedText ?? remoteText ?? "";
+                        if (!ConfigDiffBackup.WriteBeforeOverwrite(
+                                _paths.BackupDirectory, _audit, manifest.Version, path, content))
+                            throw new InvalidOperationException($"插件配置 diff 备份失败：{fileName}");
+                        var result = _writer.ApplyFile(path, content, validateJson: true);
+                        applied.Add(result);
+                        report.Add($"{(decision.Decision == ConfigMergeDecision.Merged ? "合并" : "应用")} {fileName}: {result.Message}");
+                        if (!result.Ok) throw new InvalidOperationException($"插件配置写入失败：{fileName} {result.Message}");
+                        if (decision.Decision == ConfigMergeDecision.Merged) mergedFiles++;
+                        break;
+                    }
                 }
+            }
 
-                // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效，
-                // 否则远程下发了每节课提前量也要等下次重启才看得到。
-                RefreshBellRuntime(applied);
+            // base 永远是「这次远端树」：即使某些文件保留本地，下一次仍以远端为祖先比较。
+            var remoteHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteLocalSnapshot.Hash(pair.Value);
+            _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes);
+            _mergeBase.Save(manifest.Head, remoteFiles);
+
+            // 核心配置仍走原有路径（默认关闭）。
+            if (cfg.EnableCoreConfigSync)
+            {
+                var core = _coreWriter.Apply(manifest.Snapshot?.Core, manifest.Version, ct);
+                report.Add(core.Message);
+                foreach (var f in core.RolledBackFiles) report.RolledBack.Add(f);
+                if (!core.Ok) throw new InvalidOperationException(core.Message);
+                if (core.HotApplied || core.Results.Any(r => r.Ok))
+                    await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
+                coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
+            }
+
+            // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效。
+            RefreshBellRuntime(applied);
             var layoutConfigChanged = applied.Any(a => a.Ok &&
                 a.Path.EndsWith(ConfigFiles.Layout, StringComparison.OrdinalIgnoreCase));
             if (coreLayoutChanged || layoutConfigChanged)
                 await ReloadLayoutRuntimeAsync(ct).ConfigureAwait(false);
+
+            report.MergedFiles = mergedFiles;
+            report.ConflictFiles = conflictFiles.Count;
+            _state.ClearConflicts();
+
+            if (conflictFiles.Count > 0)
+            {
+                report.Ok = false;
+                report.Add($"有 {conflictFiles.Count} 个文件存在冲突，已保留本地并归档远端原文，等待人工处理");
+                _state.MarkConflicts(manifest.Head, conflictFiles);
+                _audit.Log("merge-conflicts", string.Join("、", conflictFiles), ok: false);
+                _notifications.NotifySyncCompleted("merge-conflict", manifest.Version,
+                    $"冲突文件：{string.Join("、", conflictFiles.Take(3))}");
+                return report;
+            }
+
+            report.Ok = true;
+
+            // 合并后本机仍有相对远端的差异 → 作为候选上传（base = 远端 head）。
+            var localAfter = RemoteLocalSnapshot.ReadAll(_paths);
+            var differs = remoteFiles.Any(p =>
+                              !localAfter.TryGetValue(p.Key, out var localTextAfter) ||
+                              !string.Equals(localTextAfter, p.Value, StringComparison.Ordinal))
+                          || localAfter.Keys.Any(k => !remoteFiles.ContainsKey(k));
+            if (differs)
+            {
+                _stage = "上传本机差异";
+                var saved = await UploadLocalAsync(cfg, "同步后上传本机差异", ct).ConfigureAwait(false);
+                report.Add(saved.Message);
+                if (!saved.Ok) report.Ok = false;
+                if (saved.Pending) report.Add("本机差异已进入云端待审");
             }
 
             // 核心布局刷新与配置热重载均早于命令队列，避免旧配置/异步刷新覆盖随后的手动目标。
@@ -566,13 +647,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             }
 
             _stage = "记录同步结果";
-            // 8) 记录版本与本地指纹，完成。
-            //    这里记的是「应用完之后磁盘上的真实内容」：首次安装时服务端快照可能是空的，
-            //    本机已有的配置会因此被识别为新变更，在下一次轮询里整体上传。
-            var localHashes = RemoteLocalSnapshot.HashAll(_paths);
-            _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, localHashes);
-            report.Ok = report.FailedCommandCount == 0;
-            _audit.Log("applied", $"version={manifest.Version} etag={manifest.ETag}", ok: report.Ok);
+            report.Ok = report.Ok && report.FailedCommandCount == 0;
+            _audit.Log("applied",
+                $"version={manifest.Version} etag={manifest.ETag} merged={mergedFiles} conflicts={conflictFiles.Count}",
+                ok: report.Ok);
             if (report.Ok)
                 _notifications.NotifySyncCompleted("apply-ok", manifest.Version);
             return report;
@@ -722,6 +800,27 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         {
             // 热重载失败不能使整批远程同步失败，更不能冒泡导致插件被禁用。
             _audit.Log("layout-reload-fail", $"{ex.GetType().Name}: {ex.Message}", ok: false);
+        }
+    }
+
+    /// <summary>冲突时把远端原文存到 Backups/conflicts，本地保持不动，等待人工处理。</summary>
+    private void SaveConflictRemote(string version, string fileName, string remoteText)
+    {
+        try
+        {
+            var dir = Path.Combine(_paths.BackupDirectory, "conflicts");
+            Directory.CreateDirectory(dir);
+            var stamp = string.IsNullOrWhiteSpace(version)
+                ? DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss")
+                : version;
+            var safe = string.Concat(fileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var path = Path.Combine(dir, $"{stamp}-{safe}.remote.json");
+            File.WriteAllText(path, remoteText, new UTF8Encoding(false));
+            _audit.Log("conflict-saved", $"{fileName} -> {path}", ok: true);
+        }
+        catch (Exception ex)
+        {
+            _audit.Log("conflict-save-fail", ex.Message, ok: false);
         }
     }
 

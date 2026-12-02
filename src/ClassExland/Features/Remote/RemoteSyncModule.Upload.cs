@@ -110,37 +110,33 @@ public sealed partial class RemoteSyncModule
 
             var poll = await PollAsync(cfg, ct).ConfigureAwait(false);
 
-            // 云端优先（CloudWins，默认开）：服务端有新版本就下发。
-            // 本地有未上报改动时，先把改动上传为待审候选并做快照，再覆盖——不能静默丢弃。
-            if (poll.NeedApply && poll.LocalDirty && cfg.CloudWins)
-            {
-                _audit.Log("cloud-wins", $"server={poll.Version}，本机有未上报改动，先上传候选再覆盖", ok: true);
-                var saved = await UploadLocalAsync(cfg, "云端优先：覆盖前保存本机改动", ct).ConfigureAwait(false);
-                poll.Add(saved.Message);
-                poll.LocalDirty = !saved.Ok;
-            }
-
-            if (ShouldApplySnapshot(poll.NeedApply, poll.LocalDirty, cfg.CloudWins))
+            // 服务端有新提交：交给 SyncOnceAsync 做逐文件三方合并；
+            // 本地残留差异由它在上传阶段处理，不再整份预上传。
+            if (poll.NeedApply)
             {
                 var applied = await SyncOnceAsync(cfg, ct).ConfigureAwait(false);
-                poll.Add(applied.Notes.Count > 0 ? applied.Notes[^1] : "已应用服务端新版本");
+                poll.Add(applied.Notes.Count > 0 ? applied.Notes[^1] : "已同步服务端版本");
+                poll.MergedFiles = applied.MergedFiles;
+                poll.ConflictFiles = applied.ConflictFiles;
                 poll.Ok = applied.Ok;
             }
-            else if (poll.NeedApply && poll.LocalDirty)
+            else if (_state.HasPendingConflicts())
             {
-                poll.Add("本地配置相对上次同步已变更，跳过服务端覆盖，先备份并上传本地配置");
-                _audit.Log("apply-skip-local-dirty", $"server={poll.Version}，本地有未上传改动", ok: false);
-                if (!cfg.AutoUpload)
+                // 用户手工把冲突文件改回与远端基线一致时，自动解除冲突标记。
+                var pluginBaseline = _state.LoadLocalHashes()
+                    .Where(p => RemoteLocalSnapshot.FileNames.Contains(p.Key, StringComparer.Ordinal))
+                    .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                var pluginLocal = RemoteLocalSnapshot.HashDirectory(_paths.ConfigDirectory);
+                if (!RemoteLocalSnapshot.IsLocalDirty(pluginBaseline, pluginLocal))
                 {
-                    var backed = ConfigDiffBackup.BackupChanges(
-                        _paths.BackupDirectory, RemoteLocalSnapshot.AllLocalPaths(_paths));
-                    poll.Add($"本地变更已即时备份 {backed.Count} 个文件（自动上传关闭，未上传）");
+                    _state.ClearConflicts();
+                    _audit.Log("merge-conflict-cleared", "本地已与远端基线一致", ok: true);
                 }
             }
-
-            if (cfg.AutoUpload)
+            else if (cfg.AutoUpload)
             {
-                // 应用后基线已经更新，这里重算一次，避免把刚收到的版本又传回去（回声）。
+                // 没有新版本，但本机有改动：上传候选（节流在上传函数里）。
+                // 有未处理冲突时禁止自动上传：否则会用本地覆盖远端，等于替用户选了边。
                 var baseline = _state.LoadLocalHashes();
                 var hashes = RemoteLocalSnapshot.HashAll(_paths);
                 if (RemoteLocalSnapshot.IsLocalDirty(baseline, hashes))
