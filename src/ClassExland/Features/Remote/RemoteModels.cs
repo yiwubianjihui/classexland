@@ -123,6 +123,10 @@ public sealed class RemoteCommandOutcome
     [JsonPropertyName("message")]
     public string Message { get; set; } = "";
 
+    /// <summary>命令返回的结构化数据（已脱敏、服务端会限制大小），管理页可展开查看。</summary>
+    [JsonPropertyName("data")]
+    public JsonElement? Data { get; set; }
+
     [JsonPropertyName("at")]
     public string At { get; set; } = "";
 }
