@@ -3,7 +3,7 @@ name: ClassExland
 description: 预备铃时间轴、值日表、特殊活动、界面切换、LuckyPicker 联动、远程同步与本机控制看板。
 entranceAssembly: ClassExland.dll
 apiVersion: 2.0.0.0
-version: 1.0.0.32
+version: 1.0.0.33
 author: yibianhui
 url: https://github.com/yiwubianjihui/classexland
 icon: icon.png

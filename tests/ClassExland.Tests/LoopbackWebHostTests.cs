@@ -337,6 +337,9 @@ public sealed class LoopbackWebHostTests : IDisposable
             return Task.FromResult(JsonSerializer.Serialize(new { ok = UploadOk, conflict = false, message = UploadMessage }));
         }
 
+        public Task<string> ReloadRuntimeAsync()
+            => Task.FromResult("""{"ok":true,"message":"reloaded"}""");
+
         // 与 Remote-dev 定稿的 IRemoteSyncService 版本契约一致。
         public Task<RemoteVersionPage> GetVersionsAsync(int offset = 0, int limit = 20, CancellationToken ct = default)
             => Task.FromResult(new RemoteVersionPage

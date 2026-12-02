@@ -152,6 +152,8 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
             CommandNames.Remote.Disable => WriteRemoteToggleAsync(r, ct, false),
             CommandNames.Remote.Server => WriteRemoteServerAsync(r, ct),
             CommandNames.Remote.Rollback => WriteRemoteRollbackAsync(r, ct),
+            CommandNames.Remote.Reload => WriteRemoteReloadAsync(r, ct),
+            CommandNames.App.Restart => WriteAppRestartAsync(r, ct),
             CommandNames.Backup.Create => WriteBackupCreateAsync(r, ct),
             CommandNames.Backup.Restore => WriteBackupRestoreAsync(r, ct),
             CommandNames.Audit.Export => WriteAuditExportAsync(r, ct),

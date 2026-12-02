@@ -67,6 +67,12 @@ public static class CommandNames
         public const string Versions = "remote.versions";
         public const string VersionDiff = "remote.version.diff";
         public const string Rollback = "remote.rollback";
+        public const string Reload = "remote.reload";
+    }
+
+    public static class App
+    {
+        public const string Restart = "app.restart";
     }
 
     public static class Plugin
@@ -124,13 +130,15 @@ public static class CommandNames
         Layout.Switch,
         Config.Set, Config.Rollback, Config.Snapshot,
         Remote.Sync, Remote.Poll, Remote.Upload, Remote.Enable, Remote.Disable, Remote.Server, Remote.Rollback,
+        Remote.Reload,
         Plugin.Update,
         Backup.Create, Backup.Restore,
         Migrate,
         Web.Start, Web.Stop,
         ClassState.Set,
         Profile.Switch,
-        Lucky.Announce, Lucky.Push
+        Lucky.Announce, Lucky.Push,
+        App.Restart
     };
 
     /// <summary>高危命令，除 --yes 外还需 --confirm yes 二次确认。</summary>
@@ -143,7 +151,8 @@ public static class CommandNames
         Config.Set, Config.Rollback,
         ClassState.Set,
         Web.Start, Web.Stop,
-        Profile.Switch
+        Profile.Switch,
+        App.Restart
     };
 
     public static bool IsWrite(string command) => WriteCommands.Contains(command);
