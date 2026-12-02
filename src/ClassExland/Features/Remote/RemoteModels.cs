@@ -108,6 +108,25 @@ public sealed class RemoteCommand
     public bool DryRun { get; set; } = false;
 }
 
+/// <summary>指令执行结果，随 ack 一起回传；服务端存进最近结果并在管理页展示。</summary>
+public sealed class RemoteCommandOutcome
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("command")]
+    public string Command { get; set; } = "";
+
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = "";
+
+    [JsonPropertyName("at")]
+    public string At { get; set; } = "";
+}
+
 public sealed class SyncReport
 {
     public bool Ok { get; set; }

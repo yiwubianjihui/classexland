@@ -118,6 +118,53 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
     public RemotePublicStatus Status => BuildStatus();
 
+    /// <summary>
+    /// 不重启进程的远程热重载：重新读磁盘上的 bell / layout / 核心配置。
+    /// 由 Bridge 的 remote.reload 命令反射调用，返回可解析的 JSON 摘要。
+    /// </summary>
+    public async Task<string> ReloadRuntimeAsync()
+    {
+        var notes = new List<string>();
+        try
+        {
+            var settings = _services.GetService(typeof(Features.Bell.BellSettings)) as Features.Bell.BellSettings;
+            if (settings is null)
+            {
+                notes.Add("预备铃设置服务未注册");
+            }
+            else
+            {
+                settings.Reload();
+                var writer = _services.GetService(typeof(Features.Bell.BellProfileWriter)) as Features.Bell.BellProfileWriter;
+                writer?.ApplySlotPreps();
+                var timeline = _services.GetService(typeof(Features.Bell.BellTimelineService)) as Features.Bell.BellTimelineService;
+                timeline?.InvalidateSchedule();
+                notes.Add("预备铃配置已重载");
+            }
+        }
+        catch (Exception ex)
+        {
+            notes.Add($"预备铃重载失败：{ex.GetType().Name}: {ex.Message}");
+            _audit.Log("remote-reload-bell-fail", ex.Message, ok: false);
+        }
+
+        await ReloadLayoutRuntimeAsync(CancellationToken.None).ConfigureAwait(false);
+        notes.Add("布局已重载并重应用");
+
+        await RefreshCoreRuntimeAsync(CancellationToken.None).ConfigureAwait(false);
+        notes.Add("宿主核心设置已请求重载");
+
+        var ok = !notes.Any(n => n.Contains("失败", StringComparison.Ordinal) ||
+                                 n.Contains("未注册", StringComparison.Ordinal));
+        _audit.Log("remote-reload", string.Join("；", notes), ok);
+        return JsonSerializer.Serialize(new
+        {
+            ok,
+            message = string.Join("；", notes),
+            actions = notes
+        }, RemoteJson.Options);
+    }
+
     private RemotePublicStatus BuildStatus()
     {
         try

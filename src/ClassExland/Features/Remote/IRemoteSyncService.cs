@@ -20,6 +20,9 @@ public interface IRemoteSyncService
     /// <summary>把本机现有配置整体上传到服务器（零参数反射契约）。</summary>
     Task<string> UploadNowAsync();
 
+    /// <summary>不重启进程，重新读磁盘配置并热重载预备铃、布局与宿主核心设置（零参数反射契约）。</summary>
+    Task<string> ReloadRuntimeAsync();
+
     /// <summary>版本历史分页；offset 从 0 开始，limit 1..100。</summary>
     Task<RemoteVersionPage> GetVersionsAsync(int offset = 0, int limit = 20, CancellationToken ct = default);
 

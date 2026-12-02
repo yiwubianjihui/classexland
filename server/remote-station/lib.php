@@ -221,7 +221,9 @@ function cx_save_config(array $config): bool
  *     "初一2班": {
  *        note, created_at, updated_at, version, etag,
  *        files:    {'bell.json' => '<原始 JSON 文本>', ...},
- *        commands: [{command, args, apply, dryRun}, ...],
+ *        commands: [{command, args, apply, dryRun, not_before, expires_at,
+ *                   attempts, last_result}, ...],
+ *        command_results: [最近 20 条执行结果],
  *        last_seen, last_ip, last_client, last_version
  *     }, ...
  *   }
@@ -241,6 +243,7 @@ function cx_default_device(): array
         'files'        => [],
         'core'         => [], // 新设备可能还没有 core；cx_flat_snapshot/cx_build_manifest 会兜底
         'commands'     => [],
+        'command_results' => [], // 最近执行结果（含失败），管理页展示用
         'last_seen'    => '',
         'last_ip'      => '',
         'last_client'  => '',
@@ -329,6 +332,30 @@ function cx_device_names(array $state): array
         return strcmp($ub, $ua) ?: strcmp($a, $b);
     });
     return $names;
+}
+
+/** 距上次心跳是否在阈值内。从未拉取过的设备视为离线。 */
+function cx_device_online(array $device, int $seconds = 600): bool
+{
+    $last = trim((string)($device['last_seen'] ?? ''));
+    if ($last === '') return false;
+    $ts = strtotime($last);
+    return $ts !== false && (time() - $ts) <= $seconds;
+}
+
+/**
+ * 指令轮询也当心跳：每台设备最多每 60 秒写一次 last_seen，
+ * 避免 10 秒一次轮询把整份 state.php 反复写盘。
+ */
+function cx_touch_last_seen(array &$state, string $deviceName, int $throttleSeconds = 60): bool
+{
+    if ($deviceName === '' || !isset($state['devices'][$deviceName])) return false;
+    $last = trim((string)($state['devices'][$deviceName]['last_seen'] ?? ''));
+    $ts = $last !== '' ? strtotime($last) : false;
+    if ($ts !== false && (time() - $ts) < $throttleSeconds) return false;
+    $state['devices'][$deviceName]['last_seen'] = date('Y-m-d H:i:s');
+    $state['devices'][$deviceName]['last_ip'] = $_SERVER['REMOTE_ADDR'] ?? '-';
+    return true;
 }
 
 /** 读取请求头（不同 SAPI 拿 Authorization 的方式不一样）。 */

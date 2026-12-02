@@ -500,6 +500,7 @@ public sealed partial class RemoteSyncModule
 
         var done = new HashSet<string>(_state.LoadAppliedCommandIds(), StringComparer.Ordinal);
         var succeeded = new List<string>();
+        var outcomes = new List<RemoteCommandOutcome>();
         foreach (var command in commands)
         {
             ct.ThrowIfCancellationRequested();
@@ -518,6 +519,7 @@ public sealed partial class RemoteSyncModule
                 var result = await _dispatcher.ExecuteAsync(request, ct).ConfigureAwait(false);
                 report.Add($"指令 {command.Command}: {(result.Ok ? "ok" : result.Message)}");
                 _audit.Log("command", $"{command.Command}: {result.Message}", ok: result.Ok);
+                outcomes.Add(NewOutcome(command, result.Ok, result.Message));
                 // 只有 dispatcher 明确成功才确认。失败/异常保留在服务端队列，下轮重试。
                 if (result.Ok)
                 {
@@ -534,21 +536,36 @@ public sealed partial class RemoteSyncModule
                 report.FailedCommandCount++;
                 report.Add($"指令 {command.Command} 异常：{ex.Message}");
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
+                outcomes.Add(NewOutcome(command, false, $"异常：{ex.GetType().Name}: {ex.Message}"));
             }
         }
 
         // 执行成功必须回报服务端，否则指令会一直挂在队列里（管理页永远显示待执行）。
-        if (succeeded.Count > 0)
-            await AckCommandsAsync(cfg, succeeded, ct).ConfigureAwait(false);
+        // 失败结果也一起回传：服务端会记 attempts 和 last_result，但不会把指令从队列删掉。
+        if (succeeded.Count > 0 || outcomes.Count > 0)
+            await AckCommandsAsync(cfg, succeeded, outcomes, ct).ConfigureAwait(false);
     }
 
-    /// <summary>把执行成功的指令 id 回报给 command.php，服务端从队列删除。</summary>
-    private async Task AckCommandsAsync(RemoteConfig cfg, IReadOnlyList<string> ids, CancellationToken ct)
+    private static RemoteCommandOutcome NewOutcome(RemoteCommand command, bool ok, string message)
+        => new()
+        {
+            Id = command.Id,
+            Command = command.Command,
+            Ok = ok,
+            Message = Truncate(message, 500),
+            At = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss")
+        };
+
+    /// <summary>把执行成功的指令 id 与每次执行结果回报给 command.php。</summary>
+    private async Task AckCommandsAsync(
+        RemoteConfig cfg, IReadOnlyList<string> ids, IReadOnlyList<RemoteCommandOutcome> outcomes, CancellationToken ct)
     {
         try
         {
             using var http = new RemoteHttpClient(cfg);
-            var payload = System.Text.Json.JsonSerializer.Serialize(new { ack = ids, device = cfg.DeviceName });
+            var payload = System.Text.Json.JsonSerializer.Serialize(
+                new { ack = ids, results = outcomes, device = cfg.DeviceName },
+                RemoteJson.Options);
             using var resp = await http.SendAsync(serverUrl =>
             {
                 var request = new HttpRequestMessage(HttpMethod.Post,
