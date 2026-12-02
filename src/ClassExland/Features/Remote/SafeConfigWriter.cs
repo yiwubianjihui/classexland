@@ -138,6 +138,31 @@ public sealed class SafeConfigWriter
         }
     }
 
+    /// <summary>删除文件前先备份；文件不存在视为成功。</summary>
+    public ApplyFileResult DeleteFile(string path)
+    {
+        var result = new ApplyFileResult { Path = path };
+        try
+        {
+            if (!File.Exists(path))
+            {
+                result.Ok = true;
+                result.Message = "文件不存在，无需删除";
+                return result;
+            }
+            result.BackupPath = BackupFile(path);
+            File.Delete(path);
+            result.Ok = true;
+            result.Message = "已删除（已备份）";
+            return result;
+        }
+        catch (Exception ex)
+        {
+            result.Message = $"{ex.GetType().Name}: {ex.Message}";
+            return result;
+        }
+    }
+
     /// <summary>校验内容后原子写入；失败时返回带原因的结果，绝不留下半截文件。</summary>
     public ApplyFileResult ApplyFile(string path, string content, bool validateJson = true)
     {

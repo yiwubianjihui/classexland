@@ -17,6 +17,7 @@ public static class RemoteRegistration
         services.AddSingleton<RemoteStateStore>();
         services.AddSingleton<RemoteAuditLogger>();
         services.AddSingleton<SafeConfigWriter>();
+        services.AddSingleton<RemoteMergeBaseStore>();
         services.AddSingleton<CorePaths>();
         services.AddSingleton<CoreConfigWriter>();
 

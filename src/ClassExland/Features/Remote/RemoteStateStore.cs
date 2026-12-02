@@ -101,6 +101,8 @@ public sealed class RemoteStateStore
                 doc.LocalHashes = new Dictionary<string, string>(localHashes);
                 doc.LastUploadAt = now;
                 doc.LastSuccessfulUploadAt = now;
+                doc.ConflictCommit = "";
+                doc.ConflictFiles.Clear();
                 if (!string.IsNullOrEmpty(uploadedHash)) doc.LastUploadedHash = uploadedHash;
                 if (!string.IsNullOrEmpty(version)) doc.LastUploadedVersion = version;
                 doc.ServerVersion = doc.LastUploadedVersion;
@@ -141,6 +143,45 @@ public sealed class RemoteStateStore
                 var doc = ReadUnsafe() ?? new StateDoc();
                 doc.LastSyncNoticeAt = at ?? DateTimeOffset.Now;
                 doc.LastSyncNoticeKind = kind;
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    public bool HasPendingConflicts() => Read().ConflictCommit.Length > 0;
+
+    public (string Commit, IReadOnlyList<string> Files) LoadConflicts()
+    {
+        var doc = Read();
+        return (doc.ConflictCommit, doc.ConflictFiles);
+    }
+
+    public bool MarkConflicts(string commit, IEnumerable<string> files)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.ConflictCommit = commit ?? "";
+                doc.ConflictFiles = files.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct().ToList();
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    public bool ClearConflicts()
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                if (doc.ConflictCommit.Length == 0 && doc.ConflictFiles.Count == 0) return true;
+                doc.ConflictCommit = "";
+                doc.ConflictFiles.Clear();
                 return Write(doc);
             }
             catch { return false; }
@@ -302,6 +343,9 @@ public sealed class RemoteStateStore
         /// <summary>上次上传尝试（无论成败）的内容指纹与时间，防止失败时每分钟重试。</summary>
         public string LastUploadAttemptHash { get; set; } = "";
         public DateTimeOffset? LastUploadAttemptAt { get; set; }
+        /// <summary>存在未处理的合并冲突：commit + 冲突文件。解决前禁止自动上传覆盖远端。</summary>
+        public string ConflictCommit { get; set; } = "";
+        public List<string> ConflictFiles { get; set; } = new();
         /// <summary>review 模式下已上传待审的内容指纹；发布前不得用它覆盖本地。</summary>
         public string PendingUploadHash { get; set; } = "";
         /// <summary>上传待审时服务端的版本号，用于判断是否已经发布。</summary>

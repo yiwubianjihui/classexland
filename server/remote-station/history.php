@@ -195,7 +195,8 @@ function cx_commit_snapshot(
     string $author,
     string $parent,
     array $baseHashes = [],
-    string $version = ''
+    string $version = '',
+    array $mergeOf = []
 ): array {
     if (!isset($history['devices'][$device])) {
         $history['devices'][$device] = ['head' => '', 'commits' => [], 'pending' => []];
@@ -235,14 +236,16 @@ function cx_commit_snapshot(
         }
     }
 
-    $seed = json_encode([
+    $seedData = [
         'parent'     => $parent,
         'tree'       => $tree,
         'baseHashes' => $baseHashes,
         'message'    => mb_substr($message, 0, 120),
         'at'         => microtime(true),
         'nonce'      => bin2hex(random_bytes(4)),
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    ];
+    if ($mergeOf !== []) $seedData['mergeOf'] = $mergeOf;
+    $seed = json_encode($seedData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $id = hash('sha256', (string)$seed);
 
     $commit = [
@@ -256,6 +259,7 @@ function cx_commit_snapshot(
         'version'    => $version,
         'at'         => date('Y-m-d H:i:s'),
     ];
+    if ($mergeOf !== []) $commit['mergeOf'] = $mergeOf;
 
     $commits = $history['devices'][$device]['commits'];
     $commits[] = $commit;

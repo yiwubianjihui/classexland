@@ -68,6 +68,8 @@ public sealed class RemoteNotificationService
                     $"本机配置已提交云端待审{versionText}，在管理页发布后其他设备才会同步。"),
                 "upload-ok" => ("配置已上传", $"本机配置已上传到云端{versionText}。"),
                 "apply-ok" => ("配置已同步", $"云端配置已应用{versionText}。"),
+                "merge-conflict" => ("配置合并有冲突",
+                    string.IsNullOrWhiteSpace(detail) ? "有文件两边都改了，已保留本机并归档远端原文，请检查。" : TruncateForToast(detail)),
                 "failed" => ("远程同步失败",
                     string.IsNullOrWhiteSpace(detail) ? "本次同步未完成，详见审计日志。" : TruncateForToast(detail)),
                 _ => ("远程同步完成", string.IsNullOrWhiteSpace(detail) ? "本次同步已完成。" : TruncateForToast(detail))

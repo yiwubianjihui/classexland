@@ -212,7 +212,8 @@ if (!$fastForward) {
 $parent = $hasCommits ? (string)($history['devices'][$deviceName]['head'] ?? '') : '';
 $newHead = cx_tree_hash($flat);
 $newVersion = cx_new_version();
-$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes, $newVersion);
+$mergeOf = is_array($payload['mergeOf'] ?? null) ? $payload['mergeOf'] : [];
+$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes, $newVersion, $mergeOf);
 if (!cx_save_history($history)) {
     cx_json_out(500, ['error' => 'history_write_failed']);
 }

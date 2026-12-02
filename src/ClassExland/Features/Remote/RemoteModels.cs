@@ -119,6 +119,10 @@ public sealed class SyncReport
     public List<string> Notes { get; } = new();
     public List<string> RolledBack { get; } = new();
     public int FailedCommandCount { get; set; }
+    /// <summary>本次通过 JSON 三方合并写入的文件数。</summary>
+    public int MergedFiles { get; set; }
+    /// <summary>本次存在冲突、保留本地的文件数。</summary>
+    public int ConflictFiles { get; set; }
     public string Operation { get; set; } = "";
 
     public void Add(string note) => Notes.Add(note);
