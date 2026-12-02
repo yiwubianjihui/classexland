@@ -55,7 +55,7 @@
             <Separator />
 
             <TextBlock Text="每节课提前量（单独调整）" FontWeight="SemiBold" />
-            <TextBlock Text="勾选「单独设置」的节次使用表格里的秒数；未勾选的节次使用上面的默认提前量。"
+            <TextBlock Text="表格显示按课间时长计算的实际值（10 分钟→120、15 分钟→180；-1 表示无预备铃）；勾选「单独设置」可改为固定秒数。"
                        Opacity="0.7" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button x:Name="ButtonReloadSlots" Content="从课表刷新" Width="110" Click="ButtonReloadSlots_OnClick" />
