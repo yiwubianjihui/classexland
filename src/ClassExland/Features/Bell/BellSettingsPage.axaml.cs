@@ -62,6 +62,15 @@ public partial class BellSettingsPage : SettingsPageBase
             PreNoticeSoundCheck.IsChecked = _settings.PreNoticeSoundEnabled;
             PreNoticeSoundPathBox.Text = _settings.PreNoticeSoundPath;
             PreNoticeVolumeBox.Text = _settings.PreNoticeVolume.ToString("0.##");
+            BreakRulesBox.Text = string.Join(",", _settings.BreakPrepRules
+                .OrderBy(r => r.BreakMinutes)
+                .Select(r => $"{r.BreakMinutes}={r.PrepSeconds}"));
+            LunchBreakBox.Text = _settings.LunchBreakMinutes.ToString();
+            LongBreakToleranceBox.Text = _settings.LongBreakToleranceMinutes.ToString();
+            NoPrepNamesBox.Text = string.Join(",", _settings.NoPrepBreakNames);
+            NoPrepWindowsBox.Text = string.Join(",", _settings.NoPrepBreakWindows);
+            ClassPrepareCheck.IsChecked = _settings.EnableClassPrepare;
+            ClassPrepareLeadBox.Text = _settings.ClassPrepareLeadSeconds.ToString();
             UpdatePatchStatus();
         }
         catch (Exception ex)
@@ -196,6 +205,13 @@ public partial class BellSettingsPage : SettingsPageBase
         _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
         _settings.PreNoticeSoundPath = PreNoticeSoundPathBox.Text?.Trim() ?? "";
         _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);
+        _settings.SetBreakPrepRules(ParseBreakRules(BreakRulesBox.Text));
+        _settings.LunchBreakMinutes = Math.Clamp(ParseInt(LunchBreakBox.Text, 60), 1, 600);
+        _settings.LongBreakToleranceMinutes = Math.Clamp(ParseInt(LongBreakToleranceBox.Text, 5), 0, 120);
+        _settings.NoPrepBreakNames = SplitList(NoPrepNamesBox.Text);
+        _settings.NoPrepBreakWindows = SplitList(NoPrepWindowsBox.Text);
+        _settings.EnableClassPrepare = ClassPrepareCheck.IsChecked == true;
+        _settings.ClassPrepareLeadSeconds = Math.Clamp(ParseInt(ClassPrepareLeadBox.Text, 60), 0, 600);
         _settings.Save();
 
         // 配置变更后立即重算时间轴，并按新开关应用/撤销 Harmony patch。
@@ -253,6 +269,45 @@ public partial class BellSettingsPage : SettingsPageBase
             StatusText.Text = $"试听失败：{ex.Message}";
         }
     }
+
+    private void ButtonSaveAdvanced_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            SaveFromUi();
+            _timeline.InvalidateSchedule();
+            LoadSlotRows();
+            StatusText.Text = "高级规则已保存，时间轴已重算。";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"保存高级规则失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>解析「分钟=秒」规则表；非法项跳过，空表回退默认。</summary>
+    private static IReadOnlyList<BellBreakPrepRule> ParseBreakRules(string? text)
+    {
+        var list = new List<BellBreakPrepRule>();
+        foreach (var part in (text ?? "").Split(new[] { ',', '，', ';', '；' },
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split(new[] { '=', ':', '：' }, StringSplitOptions.RemoveEmptyEntries);
+            if (pair.Length != 2) continue;
+            if (!int.TryParse(pair[0].Trim(), out var minutes)) continue;
+            if (!int.TryParse(pair[1].Trim(), out var seconds)) continue;
+            if (minutes is < 1 or > 180 || seconds is < 0 or > 600) continue;
+            list.Add(new BellBreakPrepRule { BreakMinutes = minutes, PrepSeconds = seconds });
+        }
+        return list.Count > 0 ? list : BellBreakPrepRule.Defaults.ToList();
+    }
+
+    private static IReadOnlyList<string> SplitList(string? text)
+        => (text ?? "").Split(new[] { ',', '，', ';', '；' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(v => v.Trim())
+            .Where(v => v.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     private void ButtonPreview_OnClick(object? sender, RoutedEventArgs e)
     {

@@ -54,6 +54,34 @@
 
             <Separator />
 
+            <Expander Header="高级规则（可自定义，适用于不同学校）" IsExpanded="False">
+                <StackPanel Spacing="6" Margin="0,8,0,0">
+                    <TextBlock Text="按课间时长：默认 10 分钟→2 分钟、15 分钟→3 分钟；规则可改。"
+                               Opacity="0.75" TextWrapping="Wrap" />
+                    <TextBlock Text="课间规则（分钟=秒，逗号分隔，例如 10=120,15=180）" />
+                    <TextBox x:Name="BreakRulesBox" Width="420" HorizontalAlignment="Left" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="午休判定（分钟）" VerticalAlignment="Center" />
+                        <TextBox x:Name="LunchBreakBox" Width="80" />
+                        <TextBlock Text="规则容差（分钟）" VerticalAlignment="Center" />
+                        <TextBox x:Name="LongBreakToleranceBox" Width="80" />
+                    </StackPanel>
+                    <TextBlock Text="无预备铃的课间名称（逗号分隔，例如 午休,间操）" />
+                    <TextBox x:Name="NoPrepNamesBox" Width="420" HorizontalAlignment="Left" />
+                    <TextBlock Text="无预备铃的课间时间窗（HH:mm-HH:mm，逗号分隔，可留空）" />
+                    <TextBox x:Name="NoPrepWindowsBox" Width="420" HorizontalAlignment="Left" />
+                    <CheckBox x:Name="ClassPrepareCheck" Content="没有预备铃的课提前静默切界面" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="静默提前（秒）" VerticalAlignment="Center" />
+                        <TextBox x:Name="ClassPrepareLeadBox" Width="80" />
+                    </StackPanel>
+                    <Button x:Name="ButtonSaveAdvanced" Content="保存高级规则" Width="120"
+                            Click="ButtonSaveAdvanced_OnClick" />
+                </StackPanel>
+            </Expander>
+
+            <Separator />
+
             <TextBlock Text="每节课提前量（单独调整）" FontWeight="SemiBold" />
             <TextBlock Text="表格显示按课间时长计算的实际值（10 分钟→120、15 分钟→180；-1 表示无预备铃）；勾选「单独设置」可改为固定秒数。"
                        Opacity="0.7" TextWrapping="Wrap" />

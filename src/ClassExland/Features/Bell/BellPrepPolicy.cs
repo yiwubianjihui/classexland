@@ -12,10 +12,8 @@ namespace ClassExland.Features.Bell;
 /// </summary>
 public static class BellPrepPolicy
 {
-    public static readonly TimeSpan LunchBreakMinimum = TimeSpan.FromMinutes(60);
-
-    /// <summary>规则阈值之外还能容忍的分钟数：15 分钟规则最多覆盖到 20 分钟的课间。</summary>
-    public const double BreakRuleToleranceMinutes = 5;
+    /// <summary>默认的「无预备铃」课间名称关键词；可在 bell-options.json 覆盖。</summary>
+    public static readonly string[] DefaultNoPrepNames = { "午休", "间操" };
 
     /// <summary>
     /// 计算一节课的实际提前量。返回 <see cref="BellSettings.NoPrep"/> 表示不响预备铃。
@@ -34,7 +32,13 @@ public static class BellPrepPolicy
         bool afterBreak,
         TimeSpan? breakLength,
         string? breakName,
-        IReadOnlyList<BellBreakPrepRule>? rules)
+        IReadOnlyList<BellBreakPrepRule>? rules,
+        TimeSpan? breakStart = null,
+        TimeSpan? breakEnd = null,
+        IReadOnlyList<string>? noPrepNames = null,
+        IReadOnlyList<string>? noPrepWindows = null,
+        int lunchBreakMinutes = 60,
+        int longBreakToleranceMinutes = 5)
     {
         var mode = slotMode ?? defaultMode;
         if (mode == BellPrepMode.Off) return BellSettings.NoPrep;
@@ -45,12 +49,16 @@ public static class BellPrepPolicy
         // ByBreak：没有真正的前一课间就不触发。
         if (!afterBreak || breakLength is not { } length) return BellSettings.NoPrep;
 
-        // 午休（名字或时长）与间操之后不设预备铃。
-        if (length >= LunchBreakMinimum) return BellSettings.NoPrep;
-        if (!string.IsNullOrEmpty(breakName) &&
-            (breakName.Contains("午休", StringComparison.Ordinal) ||
-             breakName.Contains("间操", StringComparison.Ordinal)))
-            return BellSettings.NoPrep;
+        // 午休（名称或时长）、间操、显式时间窗：不设预备铃。
+        if (length.TotalMinutes >= Math.Clamp(lunchBreakMinutes, 1, 600)) return BellSettings.NoPrep;
+        if (!string.IsNullOrEmpty(breakName))
+        {
+            var names = noPrepNames ?? DefaultNoPrepNames;
+            if (names.Any(n => !string.IsNullOrWhiteSpace(n) &&
+                               breakName.Contains(n.Trim(), StringComparison.Ordinal)))
+                return BellSettings.NoPrep;
+        }
+        if (MatchesWindow(breakStart, breakEnd, noPrepWindows)) return BellSettings.NoPrep;
 
         // 长课间（如 35 分钟晚间食）不能落到 15 分钟规则上。
         var maxThreshold = rules?
@@ -58,9 +66,26 @@ public static class BellPrepPolicy
             .Select(r => (double)r.BreakMinutes)
             .DefaultIfEmpty(0)
             .Max() ?? 0;
-        if (maxThreshold <= 0 || length.TotalMinutes > maxThreshold + BreakRuleToleranceMinutes)
+        if (maxThreshold <= 0 ||
+            length.TotalMinutes > maxThreshold + Math.Max(0, longBreakToleranceMinutes))
             return BellSettings.NoPrep;
 
         return BellBreakPrepRules.Resolve(length, rules);
     }
-}
+
+    /// <summary>课间是否精确落在某个「HH:mm-HH:mm」时间窗内。</summary>
+    private static bool MatchesWindow(TimeSpan? start, TimeSpan? end, IReadOnlyList<string>? windows)
+    {
+        if (start is null || end is null || windows is null) return false;
+        foreach (var raw in windows)
+        {
+            var text = (raw ?? "").Trim();
+            var dash = text.IndexOf('-');
+            if (dash <= 0) continue;
+            if (!TimeSpan.TryParse(text[..dash].Trim(), out var windowStart)) continue;
+            if (!TimeSpan.TryParse(text[(dash + 1)..].Trim(), out var windowEnd)) continue;
+            if (start.Value == windowStart && end.Value == windowEnd) return true;
+        }
+        return false;
+    }
+    }

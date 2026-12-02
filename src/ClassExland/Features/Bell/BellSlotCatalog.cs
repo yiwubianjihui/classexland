@@ -70,7 +70,10 @@ public static class BellSlotCatalog
                     ? BellSettings.NoPrep
                     : BellPrepPolicy.Resolve(
                         slotPrep, slotMode, settings.DefaultPrepMode,
-                        afterBreak, breakLength, previousBreak?.BreakName, settings.BreakPrepRules);
+                        afterBreak, breakLength, previousBreak?.BreakName, settings.BreakPrepRules,
+                        previousBreak?.StartTime, previousBreak?.EndTime,
+                        settings.NoPrepBreakNames, settings.NoPrepBreakWindows,
+                        settings.LunchBreakMinutes, settings.LongBreakToleranceMinutes);
 
                 var name = string.IsNullOrWhiteSpace(layout.Name) ? "时间表" : layout.Name;
                 var time = $"{item.StartTime:hh\\:mm}-{item.EndTime:hh\\:mm}";
