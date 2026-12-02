@@ -55,7 +55,8 @@ public static class ConfigMergePolicy
     /// <param name="remoteText">远端当前原文；null 表示远端不存在。</param>
     /// <param name="localKnownUnchanged">没有 base 原文时，是否已知本地相对基线未变（哈希相等）。</param>
     public static ConfigMergeResult Decide(
-        string? baseText, string? localText, string? remoteText, bool localKnownUnchanged = false)
+        string? baseText, string? localText, string? remoteText,
+        bool localKnownUnchanged = false, bool remoteKnownUnchanged = false)
     {
         if (Eq(localText, remoteText))
             return new(ConfigMergeDecision.Noop, localText, Array.Empty<string>(), "本地与远端一致");
@@ -68,6 +69,11 @@ public static class ConfigMergePolicy
                     : new(ConfigMergeDecision.ApplyRemote, remoteText, Array.Empty<string>(), "远端更新，本地未变");
             if (Eq(remoteText, baseText))
                 return new(ConfigMergeDecision.KeepLocal, localText, Array.Empty<string>(), "本地更新，远端未变");
+        }
+        else if (remoteKnownUnchanged)
+        {
+            // 基线内容丢了但哈希还在：远端与上次应用一致，只有本地变了 → 保留本地。
+            return new(ConfigMergeDecision.KeepLocal, localText, Array.Empty<string>(), "远端与基线一致，本地有改动");
         }
         else if (localKnownUnchanged)
         {

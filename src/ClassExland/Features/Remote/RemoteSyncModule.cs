@@ -534,12 +534,16 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 baseFiles.TryGetValue(fileName, out var baseText);
                 localFiles.TryGetValue(fileName, out var localText);
                 remoteFiles.TryGetValue(fileName, out var remoteText);
-                var localUnchanged = baseText is null
-                    && baseHashes.TryGetValue(fileName, out var baseHash)
+                var hasBaseHash = baseHashes.TryGetValue(fileName, out var baseHash);
+                var localUnchanged = baseText is null && hasBaseHash
                     && localText is not null
                     && string.Equals(baseHash, RemoteLocalSnapshot.Hash(localText), StringComparison.Ordinal);
+                var remoteUnchanged = baseText is null && hasBaseHash
+                    && remoteText is not null
+                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(remoteText), StringComparison.Ordinal);
 
-                var decision = ConfigMergePolicy.Decide(baseText, localText, remoteText, localUnchanged);
+                var decision = ConfigMergePolicy.Decide(
+                    baseText, localText, remoteText, localUnchanged, remoteUnchanged);
                 var path = _paths.Get(fileName);
 
                 switch (decision.Decision)

@@ -175,4 +175,13 @@ public class ConfigMergePolicyTests
         Assert.Contains("晚间食", r.MergedText);
         Assert.DoesNotContain("\\u665A", r.MergedText);
     }
+
+    [Fact]
+    public void 没有base但远端哈希未变_保留本地()
+    {
+        var local = Base.Replace("0.75", "0.7");
+        var r = ConfigMergePolicy.Decide(null, local, Base,
+            localKnownUnchanged: false, remoteKnownUnchanged: true);
+        Assert.Equal(ConfigMergeDecision.KeepLocal, r.Decision);
+    }
 }
