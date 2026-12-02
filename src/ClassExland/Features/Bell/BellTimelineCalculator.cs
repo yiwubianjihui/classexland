@@ -44,6 +44,20 @@ public sealed record BellTimelineOptions
     public Func<int, bool>? ConsecutiveResolver { get; init; }
     /// <summary>第 N 节晚辅导的分段时刻；null = 这节不是晚辅导。</summary>
     public Func<int, TimeSpan?>? TutoringSplitResolver { get; init; }
+
+    // ---- 普适化：无预备铃例外可由 bell-options.json 覆盖 ----
+    /// <summary>名称包含这些词的课间之后不设预备铃（默认午休、间操）。</summary>
+    public IReadOnlyList<string>? NoPrepBreakNames { get; init; } = BellPrepPolicy.DefaultNoPrepNames;
+    /// <summary>这些 HH:mm-HH:mm 时间窗内的课间之后不设预备铃。</summary>
+    public IReadOnlyList<string>? NoPrepBreakWindows { get; init; } = Array.Empty<string>();
+    /// <summary>课间达到该分钟数视为午休。</summary>
+    public int LunchBreakMinutes { get; init; } = 60;
+    /// <summary>规则阈值之外还能容忍的分钟数。</summary>
+    public int LongBreakToleranceMinutes { get; init; } = 5;
+    /// <summary>没有预备铃的课是否提前静默切界面。</summary>
+    public bool EnableClassPrepare { get; init; } = true;
+    /// <summary>静默切界面的提前秒数。</summary>
+    public int ClassPrepareLeadSeconds { get; init; } = 60;
 }
 
 /// <summary>
@@ -114,23 +128,33 @@ public static class BellTimelineCalculator
                 afterBreak,
                 previousBreak is null ? null : previousBreak.End - previousBreak.Start,
                 previousBreak?.BreakName,
-                options.BreakPrepRules);
+                options.BreakPrepRules,
+                previousBreak?.Start,
+                previousBreak?.End,
+                options.NoPrepBreakNames,
+                options.NoPrepBreakWindows,
+                options.LunchBreakMinutes,
+                options.LongBreakToleranceMinutes);
 
             if (prep == BellSettings.NoPrep)
             {
                 // 无预备铃的节次：提前 lead 秒静默切界面（不响铃、不发通知）。
                 // 只有该时刻不落在任何上课段里才生成——否则会在上一节还没下课时突然切界面
                 // （如 07:40 早读与 08:00 第一节连排、连堂第二段）。
-                var prepareAt = slot.Start - lead;
-                var insideClass = slots.Any(s =>
-                    s.Kind == BellSlotKind.Class && s.Start <= prepareAt && prepareAt < s.End);
-                if (!insideClass)
+                if (options.EnableClassPrepare)
                 {
-                    result.Add(new BellMoment(At(day, prepareAt), BellMomentKind.ClassPrepare,
-                        slot.Id, slot.Subject, 0)
+                    var prepareAt = slot.Start -
+                                    TimeSpan.FromSeconds(Math.Max(0, options.ClassPrepareLeadSeconds));
+                    var insideClass = slots.Any(s =>
+                        s.Kind == BellSlotKind.Class && s.Start <= prepareAt && prepareAt < s.End);
+                    if (!insideClass)
                     {
-                        StableId = slot.StableId
-                    });
+                        result.Add(new BellMoment(At(day, prepareAt), BellMomentKind.ClassPrepare,
+                            slot.Id, slot.Subject, 0)
+                        {
+                            StableId = slot.StableId
+                        });
+                    }
                 }
 
                 // 仍然生成"正式上课"事件——界面必须照常切到上课状态。

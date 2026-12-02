@@ -69,3 +69,21 @@
 宿主把档案缓存在内存里，运行中改文件会被 `BellProfileWriter` 的
 `SaveProfile()` 用旧内存覆盖回去（2026-12-02 13:00 实测）。
 改完跑 `python tools/verify_classroom_config.py`，两班 `ok: true` 才算完成。
+
+## 7. 可配置项（1.0.0.31，适用于不同学校）
+
+规则中写死的部分都已移到 `bell-options.json`，默认值等于本校当前规则：
+
+| 字段 | 默认 | 作用 |
+|---|---|---|
+| `BreakPrepRules` | 10→120、15→180 | 课间时长 → 提前秒数 |
+| `NoPrepBreakNames` | `["午休","间操"]` | 名称包含这些词的课间之后不响 |
+| `NoPrepBreakWindows` | `[]` | `HH:mm-HH:mm` 时间窗内的课间之后不响 |
+| `LunchBreakMinutes` | 60 | 课间达到该分钟数视为午休 |
+| `LongBreakToleranceMinutes` | 5 | 规则阈值之外还能容忍的分钟数 |
+| `EnableClassPrepare` | true | 无预备铃的课是否提前静默切界面 |
+| `ClassPrepareLeadSeconds` | 60 | 静默提前秒数 |
+| `DefaultPrepMode` | Fixed（班级包用 ByBreak） | 全局默认模式 |
+| `PreNoticeSound*` | 关 | 预备铃前 60 秒的独立提示音（不是预备铃本身） |
+
+设置页 → 预备铃 →「高级规则」可以直接改这些值；改完点「保存高级规则」，时间轴立即重算。

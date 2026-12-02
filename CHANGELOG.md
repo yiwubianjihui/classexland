@@ -4,6 +4,23 @@
 
 ## [未发布]
 
+## [1.0.0.31] - 2026-12-03
+
+### 新增（普适化与自定义）
+
+- 预备铃例外不再写死：`bell-options.json` 新增
+  `NoPrepBreakNames`（默认午休、间操）、`NoPrepBreakWindows`（HH:mm-HH:mm 时间窗）、
+  `LunchBreakMinutes`（默认 60）、`LongBreakToleranceMinutes`（默认 5）、
+  `EnableClassPrepare`、`ClassPrepareLeadSeconds`（默认 60）。
+- 设置页新增「高级规则」：可改课间规则表（如 `10=120,15=180`）、午休阈值、容差、
+  无预备铃名称/时间窗、静默切界面开关与提前秒数；保存后时间轴立即重算。
+- 运行时、设置页表格、档案编辑器继续共用 `BellPrepPolicy`，显示与实际一致。
+
+### 文档
+
+- README 重写预备铃、远程同步与普适化说明，补文档索引。
+- `docs/CONFIGURATION.md` 补全新字段与示例；`docs/BELL-RULES.md` 增加「可配置项」对照表。
+
 ## [1.0.0.30] - 2026-12-03
 
 ### 修复

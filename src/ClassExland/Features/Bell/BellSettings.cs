@@ -159,6 +159,12 @@ public sealed partial class BellSettings : ObservableRecipient
     private double _preNoticeVolume = 0.8;
     private BellPrepMode _defaultPrepMode = BellPrepMode.Fixed;
     private List<BellBreakPrepRule> _breakPrepRules = new(BellBreakPrepRule.Defaults);
+    private List<string> _noPrepBreakNames = new(BellPrepPolicy.DefaultNoPrepNames);
+    private List<string> _noPrepBreakWindows = new();
+    private int _lunchBreakMinutes = 60;
+    private int _longBreakToleranceMinutes = 5;
+    private bool _enableClassPrepare = true;
+    private int _classPrepareLeadSeconds = 60;
     private List<BellSlotConfig> _slots = new();
 
     public BellSettings(IPluginPaths paths)
@@ -282,6 +288,89 @@ public sealed partial class BellSettings : ObservableRecipient
     /// <summary>按课间时长算提前量的规则表（ByBreak 模式用）。</summary>
     public IReadOnlyList<BellBreakPrepRule> BreakPrepRules => _breakPrepRules;
 
+    /// <summary>替换规则表（设置页用）。空表回退默认 10→120、15→180。</summary>
+    public void SetBreakPrepRules(IEnumerable<BellBreakPrepRule>? rules)
+    {
+        var list = (rules ?? Array.Empty<BellBreakPrepRule>())
+            .Where(r => r is not null && r.BreakMinutes > 0 && r.PrepSeconds >= 0)
+            .GroupBy(r => r.BreakMinutes)
+            .Select(g => g.Last())
+            .OrderBy(r => r.BreakMinutes)
+            .ToList();
+        if (list.Count == 0) list = BellBreakPrepRule.Defaults.ToList();
+        var same = list.Count == _breakPrepRules.Count
+                   && list.Zip(_breakPrepRules).All(pair =>
+                       pair.First.BreakMinutes == pair.Second.BreakMinutes &&
+                       pair.First.PrepSeconds == pair.Second.PrepSeconds);
+        if (same) return;
+        _breakPrepRules = list;
+        OnPropertyChanged(nameof(BreakPrepRules));
+        Save();
+    }
+
+    /// <summary>名称包含这些词的课间之后不设预备铃（默认午休、间操）。</summary>
+    public IReadOnlyList<string> NoPrepBreakNames
+    {
+        get => _noPrepBreakNames;
+        set
+        {
+            var list = NormalizeList(value);
+            if (list.SequenceEqual(_noPrepBreakNames, StringComparer.Ordinal)) return;
+            _noPrepBreakNames = list;
+            OnPropertyChanged();
+            Save();
+        }
+    }
+
+    /// <summary>这些时间窗（HH:mm-HH:mm）内的课间之后不设预备铃；与名称规则叠加。</summary>
+    public IReadOnlyList<string> NoPrepBreakWindows
+    {
+        get => _noPrepBreakWindows;
+        set
+        {
+            var list = NormalizeList(value);
+            if (list.SequenceEqual(_noPrepBreakWindows, StringComparer.Ordinal)) return;
+            _noPrepBreakWindows = list;
+            OnPropertyChanged();
+            Save();
+        }
+    }
+
+    /// <summary>课间达到该分钟数视为午休，不设预备铃。</summary>
+    public int LunchBreakMinutes
+    {
+        get => _lunchBreakMinutes;
+        set => SetAndSave(ref _lunchBreakMinutes, Math.Clamp(value, 1, 600));
+    }
+
+    /// <summary>规则阈值之外还能容忍的分钟数；超过「最大阈值 + 该值」的长课间不设预备铃。</summary>
+    public int LongBreakToleranceMinutes
+    {
+        get => _longBreakToleranceMinutes;
+        set => SetAndSave(ref _longBreakToleranceMinutes, Math.Clamp(value, 0, 120));
+    }
+
+    /// <summary>没有预备铃的课是否提前静默切界面。</summary>
+    public bool EnableClassPrepare
+    {
+        get => _enableClassPrepare;
+        set => SetAndSave(ref _enableClassPrepare, value);
+    }
+
+    /// <summary>静默切界面的提前秒数（默认 60）。</summary>
+    public int ClassPrepareLeadSeconds
+    {
+        get => _classPrepareLeadSeconds;
+        set => SetAndSave(ref _classPrepareLeadSeconds, Math.Clamp(value, 0, 600));
+    }
+
+    private static List<string> NormalizeList(IEnumerable<string>? values)
+        => (values ?? Array.Empty<string>())
+            .Select(v => (v ?? "").Trim())
+            .Where(v => v.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
     /// <summary>每节课配置（bell.json 的 JSON 数组成员）。</summary>
     public IReadOnlyList<BellSlotConfig> Slots => _slots;
 
@@ -388,6 +477,12 @@ public sealed partial class BellSettings : ObservableRecipient
         _preNoticeVolume = 0.8;
         _defaultPrepMode = BellPrepMode.Fixed;
         _breakPrepRules = new List<BellBreakPrepRule>(BellBreakPrepRule.Defaults);
+        _noPrepBreakNames = new List<string>(BellPrepPolicy.DefaultNoPrepNames);
+        _noPrepBreakWindows = new List<string>();
+        _lunchBreakMinutes = 60;
+        _longBreakToleranceMinutes = 5;
+        _enableClassPrepare = true;
+        _classPrepareLeadSeconds = 60;
     }
 
     /// <summary>供计算使用的选项快照（纯逻辑层不依赖本类）。</summary>
@@ -399,7 +494,13 @@ public sealed partial class BellSettings : ObservableRecipient
         PreNoticeOverflow = PreNoticeOverflow,
         MakeupWindowSeconds = MakeupWindowSeconds,
         PrepMode = DefaultPrepMode,
-        BreakPrepRules = _breakPrepRules
+        BreakPrepRules = _breakPrepRules,
+        NoPrepBreakNames = _noPrepBreakNames,
+        NoPrepBreakWindows = _noPrepBreakWindows,
+        LunchBreakMinutes = _lunchBreakMinutes,
+        LongBreakToleranceMinutes = _longBreakToleranceMinutes,
+        EnableClassPrepare = _enableClassPrepare,
+        ClassPrepareLeadSeconds = _classPrepareLeadSeconds
     };
 
     private void SetAndSave<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
@@ -421,7 +522,7 @@ public sealed partial class BellSettings : ObservableRecipient
             LoadSlots();
             LoadOptions();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             ok = false;
             _loadFailed = true;
@@ -500,6 +601,12 @@ public sealed partial class BellSettings : ObservableRecipient
         _preNoticeVolume = Math.Clamp(loaded.PreNoticeVolume, 0d, 1d);
         _defaultPrepMode = loaded.DefaultPrepMode;
         if (loaded.BreakPrepRules is { Count: > 0 }) _breakPrepRules = loaded.BreakPrepRules;
+        if (loaded.NoPrepBreakNames is { Count: > 0 }) _noPrepBreakNames = NormalizeList(loaded.NoPrepBreakNames);
+        if (loaded.NoPrepBreakWindows is { Count: > 0 }) _noPrepBreakWindows = NormalizeList(loaded.NoPrepBreakWindows);
+        _lunchBreakMinutes = Math.Clamp(loaded.LunchBreakMinutes, 1, 600);
+        _longBreakToleranceMinutes = Math.Clamp(loaded.LongBreakToleranceMinutes, 0, 120);
+        _enableClassPrepare = loaded.EnableClassPrepare;
+        _classPrepareLeadSeconds = Math.Clamp(loaded.ClassPrepareLeadSeconds, 0, 600);
     }
 
     public void Save()
@@ -530,7 +637,13 @@ public sealed partial class BellSettings : ObservableRecipient
                 PreNoticeSoundPath = _preNoticeSoundPath,
                 PreNoticeVolume = _preNoticeVolume,
                 DefaultPrepMode = _defaultPrepMode,
-                BreakPrepRules = _breakPrepRules
+                BreakPrepRules = _breakPrepRules,
+                NoPrepBreakNames = _noPrepBreakNames,
+                NoPrepBreakWindows = _noPrepBreakWindows,
+                LunchBreakMinutes = _lunchBreakMinutes,
+                LongBreakToleranceMinutes = _longBreakToleranceMinutes,
+                EnableClassPrepare = _enableClassPrepare,
+                ClassPrepareLeadSeconds = _classPrepareLeadSeconds
             };
             File.WriteAllText(_optionsPath, JsonSerializer.Serialize(options, JsonOptions));
         }
@@ -558,5 +671,11 @@ public sealed partial class BellSettings : ObservableRecipient
         public double PreNoticeVolume { get; set; } = 0.8;
         public BellPrepMode DefaultPrepMode { get; set; } = BellPrepMode.Fixed;
         public List<BellBreakPrepRule> BreakPrepRules { get; set; } = new(BellBreakPrepRule.Defaults);
+        public List<string> NoPrepBreakNames { get; set; } = new(BellPrepPolicy.DefaultNoPrepNames);
+        public List<string> NoPrepBreakWindows { get; set; } = new();
+        public int LunchBreakMinutes { get; set; } = 60;
+        public int LongBreakToleranceMinutes { get; set; } = 5;
+        public bool EnableClassPrepare { get; set; } = true;
+        public int ClassPrepareLeadSeconds { get; set; } = 60;
     }
 }
