@@ -74,4 +74,22 @@ public sealed class BellPreNoticeSoundTests : IDisposable
         Assert.Equal("sounds/pre-notice.mp3", reloaded.PreNoticeSoundPath);
         Assert.Equal(0.45, reloaded.PreNoticeVolume, 3);
     }
+
+    [Fact]
+    public void 预备铃文件_相对路径按配置目录解析且绝对路径原样()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cex-bell-path-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var relative = BellSoundPathResolver.Resolve("sounds/prep-bell.wav", dir);
+            Assert.Equal(Path.GetFullPath(Path.Combine(dir, "sounds", "prep-bell.wav")), relative);
+
+            var absolute = Path.Combine(dir, "bell.wav");
+            Assert.Equal(Path.GetFullPath(absolute), BellSoundPathResolver.Resolve(absolute, dir));
+
+            Assert.Null(BellSoundPathResolver.Resolve("", dir));
+            Assert.Null(BellSoundPathResolver.Resolve(null, dir));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 }

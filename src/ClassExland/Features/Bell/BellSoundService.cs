@@ -29,6 +29,22 @@ public static class PreNoticeSoundPathResolver
 }
 
 /// <summary>
+/// 预备铃文件路径解析：绝对路径原样返回，相对路径按插件配置目录拼接。
+/// 与提示音共用同一套规则，部署时不用为 19/20 各写一份绝对路径。
+/// </summary>
+public static class BellSoundPathResolver
+{
+    public static string? Resolve(string? configuredPath, string configDirectory)
+    {
+        var path = configuredPath?.Trim();
+        if (string.IsNullOrEmpty(path)) return null;
+        if (Path.IsPathRooted(path)) return Path.GetFullPath(path);
+        var combined = Path.Combine(configDirectory, path.Replace('/', Path.DirectorySeparatorChar));
+        return Path.GetFullPath(combined);
+    }
+}
+
+/// <summary>
 /// 预备铃声音：完全走宿主 IAudioService，不自带任何音频解码逻辑。
 /// 宿主未提供音频服务或配置缺失时静默降级为无声音，绝不抛异常导致插件被禁用。
 /// </summary>
@@ -120,8 +136,8 @@ public sealed class BellSoundService
 
     private void PlayCurrent()
     {
-        var path = _settings.BellSoundPath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        var path = BellSoundPathResolver.Resolve(_settings.BellSoundPath, _paths.ConfigDirectory);
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _logger.LogInformation("未配置有效的铃声文件，跳过播放。");
             return;
