@@ -106,25 +106,15 @@ public static class BellTimelineCalculator
                              (previousClass == null || previousBreak.Start >= previousClass.End);
 
             // 决定这一节的有效模式与提前量：单节覆盖 > 全局默认。
-            var mode = slot.Mode ?? options.PrepMode;
-            int prep;
-            if (mode == BellPrepMode.Off)
-            {
-                prep = BellSettings.NoPrep;
-            }
-            else if (mode == BellPrepMode.ByBreak)
-            {
-                // 按课间时长算：没有真正的前一节课间 → NoPrep（"没有课间则不触发"）。
-                // 但有三个例外（用户 2026-11-30 确认）：午休后第一节、间操课间之后不设预备铃。
-                prep = afterBreak && previousBreak is not null
-                    ? ResolveByBreakPrep(previousBreak, options.BreakPrepRules)
-                    : BellSettings.NoPrep;
-            }
-            else
-            {
-                // Fixed：保持旧语义，-1=显式关闭（值为 0 表示提前量为 0）。
-                prep = slot.PrepSeconds < 0 ? BellSettings.NoPrep : slot.PrepSeconds;
-            }
+            // 与设置页表格、档案编辑器共用 BellPrepPolicy，保证显示与运行时一致。
+            var prep = BellPrepPolicy.Resolve(
+                slot.PrepSeconds,
+                slot.Mode,
+                options.PrepMode,
+                afterBreak,
+                previousBreak is null ? null : previousBreak.End - previousBreak.Start,
+                previousBreak?.BreakName,
+                options.BreakPrepRules);
 
             if (prep == BellSettings.NoPrep)
             {
@@ -259,39 +249,6 @@ public static class BellTimelineCalculator
         }
 
         return result;
-    }
-
-    /// <summary>午休判定：课间达到该时长即视为午休。</summary>
-    private static readonly TimeSpan LunchBreakMinimum = TimeSpan.FromMinutes(60);
-
-    /// <summary>
-    /// ByBreak 模式的例外（用户 2026-11-30 确认）：午休后第一节（课间 ≥ 60 分钟
-    /// 或名称含「午休」）与间操课间（名称含「间操」）之后不设预备铃，不再套 10/15 分钟规则。
-    /// Fixed 是显式单节设置，不走这里。
-    /// </summary>
-    /// <summary>规则阈值之外还能容忍的分钟数：15 分钟规则最多覆盖到 20 分钟的课间。</summary>
-    private const double BreakRuleToleranceMinutes = 5;
-
-    private static int ResolveByBreakPrep(BellSlot breakSlot, IReadOnlyList<BellBreakPrepRule>? rules)
-    {
-        var span = breakSlot.End - breakSlot.Start;
-        if (span >= LunchBreakMinimum) return BellSettings.NoPrep;
-        var name = breakSlot.BreakName;
-        if (!string.IsNullOrEmpty(name) &&
-            (name.Contains("午休", StringComparison.Ordinal) || name.Contains("间操", StringComparison.Ordinal)))
-            return BellSettings.NoPrep;
-
-        // 长课间（如 35 分钟晚间食）不能落到 15 分钟规则上：只有接近某个阈值的课间才算数。
-        // 现有规则 10/15 分钟，20 分钟以内仍按 15 分钟规则；再长就视为「没有预备铃」。
-        var maxThreshold = rules?
-            .Where(r => r.BreakMinutes > 0 && r.PrepSeconds >= 0)
-            .Select(r => (double)r.BreakMinutes)
-            .DefaultIfEmpty(0)
-            .Max() ?? 0;
-        if (maxThreshold <= 0 || span.TotalMinutes > maxThreshold + BreakRuleToleranceMinutes)
-            return BellSettings.NoPrep;
-
-        return BellBreakPrepRules.Resolve(span, rules);
     }
 
     private static void AddTutoringSplit(List<BellMoment> result, BellSlot slot, BellTimelineOptions options,

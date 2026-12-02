@@ -92,12 +92,14 @@ public partial class BellSettingsPage : SettingsPageBase
             var slots = BellSlotCatalog.Enumerate(_profileService?.Profile, _settings);
             foreach (var slot in slots)
             {
+                // 始终显示「按当前模式计算的实际提前量」：
+                // ByBreak 下 10 分钟课间为 120、15 分钟为 180，无预备铃为 -1。
                 var row = new BellSlotRow(
                     slot.SlotKey,
                     slot.LayoutName,
                     slot.IndexInLayout,
                     $"{slot.Start:hh\\:mm}-{slot.End:hh\\:mm}",
-                    slot.Overridden ? slot.EffectivePrep : _settings.DefaultPrepSeconds)
+                    slot.EffectivePrep)
                 {
                     UseOverride = slot.Overridden
                 };
@@ -107,7 +109,7 @@ public partial class BellSettingsPage : SettingsPageBase
             if (_slotRows.Count == 0)
                 StatusText.Text = "当前时间表里没有上课段（TimeType=0），请先在 ClassIsland 课表中添加课程。";
             else
-                StatusText.Text = $"已读取 {_slotRows.Count} 节课；勾选「单独设置」后填写秒数，再点「应用每节课设置」。";
+                StatusText.Text = $"已读取 {_slotRows.Count} 节课；表格显示按课间时长计算的实际值（10 分钟→120、15 分钟→180；-1 表示无预备铃）。需要固定值时勾选「单独设置」再填写秒数，最后点「应用每节课设置」。";
         }
         catch (Exception ex)
         {
