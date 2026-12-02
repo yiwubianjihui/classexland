@@ -127,7 +127,11 @@ public sealed partial class BellSettings : ObservableRecipient
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        // 配置里 DefaultPrepMode 等枚举写成 "ByBreak" 这种字符串（可读、可手改）；
+        // 没有这个转换器时反序列化会抛异常，Load 回落到默认值，
+        // 随后的 Save 会把真实配置冲成 Fixed/关闭提示音（2026-12-02 13:00 事故）。
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
     /// <summary>特殊值：这一节显式关闭了预备铃，不响也不预热。</summary>
@@ -136,6 +140,8 @@ public sealed partial class BellSettings : ObservableRecipient
     private readonly string _path;
     private readonly string _optionsPath;
     private bool _loaded;
+    /// <summary>最近一次 Load 是否失败。失败时禁止 Save，避免拿默认值覆盖用户的真实配置。</summary>
+    private bool _loadFailed;
 
     private bool _enableBell = true;
     private int _defaultPrepSeconds = 120;
@@ -349,6 +355,7 @@ public sealed partial class BellSettings : ObservableRecipient
     public void Reload()
     {
         ResetToDefaults();
+        _loadFailed = false;
         try
         {
             LoadSlots();
@@ -357,6 +364,7 @@ public sealed partial class BellSettings : ObservableRecipient
         catch
         {
             // 配置损坏时保留默认值，不让插件因配置问题崩溃。
+            _loadFailed = true;
         }
         OnPropertyChanged(string.Empty);
     }
@@ -416,6 +424,7 @@ public sealed partial class BellSettings : ObservableRecipient
         catch (Exception ex)
         {
             ok = false;
+            _loadFailed = true;
             // 不写日志也不落盘：读失败就保留默认值，下次启动重试，绝不覆盖用户的文件。
         }
         finally
@@ -495,7 +504,7 @@ public sealed partial class BellSettings : ObservableRecipient
 
     public void Save()
     {
-        if (!_loaded) return;
+        if (!_loaded || _loadFailed) return;
         try
         {
             var dir = Path.GetDirectoryName(_path);
