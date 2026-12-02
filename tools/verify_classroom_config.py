@@ -183,10 +183,13 @@ def verify_room(root: Path, room: str) -> dict:
             f"{layout_config.get('PrepareLayoutSwitchLeadSeconds')}"
         )
     dinner = next((rule for rule in layout_config.get("TimeRules", []) if rule.get("Name") == "晚间食"), None)
-    if not dinner or dinner.get("StartTime") != "17:10:00" or dinner.get("EndTime") != "17:45:00":
-        errors.append("晚间食界面切换应为 17:10-17:45")
-    if dinner and (layout_config.get("Targets", {}).get("晚间食", {}).get("Anchors")):
-        errors.append("晚间食目标仍保留会在 17:05 提前切换的锚点")
+    if not dinner or dinner.get("StartTime") != "17:05:00" or dinner.get("EndTime") != "17:45:00":
+        errors.append("晚间食界面切换应为 17:05-17:45")
+    dinner_target = (layout_config.get("Targets", {}) or {}).get("晚间食", {}) or {}
+    if dinner and dinner_target.get("ComponentConfig") != "Default":
+        errors.append("晚间食应使用上课的 Default 界面外观（避免遮挡分享倒计时）")
+    if dinner_target.get("Anchors"):
+        errors.append("晚间食目标仍保留会提前切换的锚点")
 
     delay = int(options.get("ClassEndDelaySeconds", 0))
     for end, expected in (("11:57:00", "11:59:00"), ("22:17:00", "22:19:00")):
