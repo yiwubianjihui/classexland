@@ -52,11 +52,27 @@ ClassIsland 插件：**贴着现有课表长出来的"上课自动化"整合包*
 
 配置项字段与示例 JSON 见 [CONFIGURATION.md](docs/CONFIGURATION.md)。改配置后可用 `cex config doctor` 体检。
 
+### 远程管理（服务端管理页）
+
+管理页是一个单页 PHP：设备列表、配置发布、待审发布、版本历史/回滚、指令队列与安全策略。
+
+- **每设备独立快照**：19/20 各自一份配置，互不覆盖；支持克隆某台设备作为新班模板。
+- **review 发布**：客户端上传先进入待审，管理页看完逐文件 diff 再「发布」；「丢弃」不影响当前快照。
+- **广播指令**：目标设备选「所有设备（`*`）」，一条命令下发到全部班级；
+  支持 `apply`（真执行）/ 预览。
+- **定时与过期**（1.0.0.32 服务端）：可填「执行时间」和「有效期」，
+  未到时间不下发，过期自动清理，避免离线设备开机后执行过时命令。
+- **设备状态**：列表显示版本、文件数、指令数、`last_seen`、`last_ip`。
+- **双通道更新**：自建 `update.php` 通道 + GitHub Release；客户端按版本自动检查。
+
+详细能力与缺口见 [远程管理能力盘点](docs/REMOTE-MANAGEMENT-AUDIT.md)。
+
 ### 文档索引
 
 - [预备铃规则](docs/BELL-RULES.md)（权威规则与可配置项）
 - [配置说明](docs/CONFIGURATION.md)（全部字段与示例）
 - [配置同步三方合并设计](docs/DESIGN-CONFIG-MERGE.md)
+- [远程管理能力盘点](docs/REMOTE-MANAGEMENT-AUDIT.md)
 - [迁移指南](docs/MIGRATION.md) · [部署/交接](docs/HANDOVER-20261201.md)
 
 ## 与旧插件的替代关系

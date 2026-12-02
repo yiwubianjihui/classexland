@@ -88,6 +88,22 @@ if ($ackIds !== [] && isset($state['devices'][$deviceName])) {
     }
 }
 
+// 过期指令直接清掉；未到执行时间的保留，等下一轮。
+$prunedExpired = 0;
+if (isset($state['devices'][$deviceName]['commands'])) {
+    $before = count($state['devices'][$deviceName]['commands']);
+    $state['devices'][$deviceName]['commands'] = array_values(array_filter(
+        $state['devices'][$deviceName]['commands'],
+        static fn($cmd) => is_array($cmd) && !cx_command_expired($cmd)
+    ));
+    $prunedExpired = $before - count($state['devices'][$deviceName]['commands']);
+    if ($prunedExpired > 0) {
+        $state['devices'][$deviceName]['updated_at'] = date('Y-m-d H:i:s');
+        cx_save_state($state);
+        cx_log_request('command_expired', 200, $deviceName . ' removed=' . $prunedExpired);
+    }
+}
+
 $commands = isset($state['devices'][$deviceName])
     ? cx_command_list($state['devices'][$deviceName], $deviceName)
     : [];

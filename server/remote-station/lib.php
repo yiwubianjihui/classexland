@@ -398,11 +398,44 @@ function cx_new_token(int $bytes = 24): string
 }
 
 /** 指令队列的对外形态：带 id，客户端按 id 去重，避免重复执行。 */
+/**
+ * 指令是否到了可执行时间且未过期。
+ *   not_before  为空表示立即；否则必须 <= 当前服务器时间。
+ *   expires_at  为空表示永久；否则必须 > 当前服务器时间。
+ */
+function cx_command_due(array $cmd, ?int $now = null): bool
+{
+    $now = $now ?? time();
+    $notBefore = trim((string)($cmd['not_before'] ?? ''));
+    if ($notBefore !== '') {
+        $ts = strtotime($notBefore);
+        if ($ts !== false && $ts > $now) return false;
+    }
+    $expiresAt = trim((string)($cmd['expires_at'] ?? ''));
+    if ($expiresAt !== '') {
+        $ts = strtotime($expiresAt);
+        if ($ts !== false && $ts <= $now) return false;
+    }
+    return true;
+}
+
+/** 指令是否已经过期（用于从队列里清掉，避免无限堆积）。 */
+function cx_command_expired(array $cmd, ?int $now = null): bool
+{
+    $expiresAt = trim((string)($cmd['expires_at'] ?? ''));
+    if ($expiresAt === '') return false;
+    $ts = strtotime($expiresAt);
+    return $ts !== false && $ts <= ($now ?? time());
+}
+
 function cx_command_list(array $device, string $deviceName = ''): array
 {
     $commands = [];
     foreach (($device['commands'] ?? []) as $cmd) {
         if (!is_array($cmd) || empty($cmd['command'])) {
+            continue;
+        }
+        if (!cx_command_due($cmd)) {
             continue;
         }
         $args = new stdClass();
