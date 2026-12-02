@@ -22,7 +22,9 @@ public sealed record BellSlot(
     BellPrepMode? Mode = null,
     string? StableId = null,
     /// <summary>当天第几节（只数上课段，从 1 开始）；0 表示未知。</summary>
-    int ClassIndex = 0);
+    int ClassIndex = 0,
+    /// <summary>课间名称（宿主 TimeLayoutItem.BreakName），ByBreak 例外的语义依据。</summary>
+    string? BreakName = null);
 
 /// <summary>时间轴计算选项（纯逻辑，可单测）。</summary>
 public sealed record BellTimelineOptions
@@ -113,10 +115,10 @@ public static class BellTimelineCalculator
             else if (mode == BellPrepMode.ByBreak)
             {
                 // 按课间时长算：没有真正的前一节课间 → NoPrep（"没有课间则不触发"）。
-                var breakLength = afterBreak && previousBreak is not null
-                    ? previousBreak.End - previousBreak.Start
-                    : (TimeSpan?)null;
-                prep = BellBreakPrepRules.Resolve(breakLength, options.BreakPrepRules);
+                // 但有三个例外（用户 2026-11-30 确认）：午休后第一节、间操课间之后不设预备铃。
+                prep = afterBreak && previousBreak is not null
+                    ? ResolveByBreakPrep(previousBreak, options.BreakPrepRules)
+                    : BellSettings.NoPrep;
             }
             else
             {
@@ -126,7 +128,22 @@ public static class BellTimelineCalculator
 
             if (prep == BellSettings.NoPrep)
             {
-                // 无预备铃的节次：仍然生成"正式上课"事件——界面必须照常切到上课状态。
+                // 无预备铃的节次：提前 lead 秒静默切界面（不响铃、不发通知）。
+                // 只有该时刻不落在任何上课段里才生成——否则会在上一节还没下课时突然切界面
+                // （如 07:40 早读与 08:00 第一节连排、连堂第二段）。
+                var prepareAt = slot.Start - lead;
+                var insideClass = slots.Any(s =>
+                    s.Kind == BellSlotKind.Class && s.Start <= prepareAt && prepareAt < s.End);
+                if (!insideClass)
+                {
+                    result.Add(new BellMoment(At(day, prepareAt), BellMomentKind.ClassPrepare,
+                        slot.Id, slot.Subject, 0)
+                    {
+                        StableId = slot.StableId
+                    });
+                }
+
+                // 仍然生成"正式上课"事件——界面必须照常切到上课状态。
                 result.Add(new BellMoment(At(day, slot.Start), BellMomentKind.ClassOnNotice,
                     slot.Id, slot.Subject, 0)
                 {
@@ -242,6 +259,39 @@ public static class BellTimelineCalculator
         }
 
         return result;
+    }
+
+    /// <summary>午休判定：课间达到该时长即视为午休。</summary>
+    private static readonly TimeSpan LunchBreakMinimum = TimeSpan.FromMinutes(60);
+
+    /// <summary>
+    /// ByBreak 模式的例外（用户 2026-11-30 确认）：午休后第一节（课间 ≥ 60 分钟
+    /// 或名称含「午休」）与间操课间（名称含「间操」）之后不设预备铃，不再套 10/15 分钟规则。
+    /// Fixed 是显式单节设置，不走这里。
+    /// </summary>
+    /// <summary>规则阈值之外还能容忍的分钟数：15 分钟规则最多覆盖到 20 分钟的课间。</summary>
+    private const double BreakRuleToleranceMinutes = 5;
+
+    private static int ResolveByBreakPrep(BellSlot breakSlot, IReadOnlyList<BellBreakPrepRule>? rules)
+    {
+        var span = breakSlot.End - breakSlot.Start;
+        if (span >= LunchBreakMinimum) return BellSettings.NoPrep;
+        var name = breakSlot.BreakName;
+        if (!string.IsNullOrEmpty(name) &&
+            (name.Contains("午休", StringComparison.Ordinal) || name.Contains("间操", StringComparison.Ordinal)))
+            return BellSettings.NoPrep;
+
+        // 长课间（如 35 分钟晚间食）不能落到 15 分钟规则上：只有接近某个阈值的课间才算数。
+        // 现有规则 10/15 分钟，20 分钟以内仍按 15 分钟规则；再长就视为「没有预备铃」。
+        var maxThreshold = rules?
+            .Where(r => r.BreakMinutes > 0 && r.PrepSeconds >= 0)
+            .Select(r => (double)r.BreakMinutes)
+            .DefaultIfEmpty(0)
+            .Max() ?? 0;
+        if (maxThreshold <= 0 || span.TotalMinutes > maxThreshold + BreakRuleToleranceMinutes)
+            return BellSettings.NoPrep;
+
+        return BellBreakPrepRules.Resolve(span, rules);
     }
 
     private static void AddTutoringSplit(List<BellMoment> result, BellSlot slot, BellTimelineOptions options,

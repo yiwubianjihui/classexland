@@ -111,13 +111,32 @@ public sealed class ClassFlowSettingsStore
 
     public string Path => _path;
 
+    private ClassFlowSettings? _cached;
+    private DateTime _cachedWriteUtc;
+    private long _cachedLength = -1;
+    private readonly object _cacheGate = new();
+
     public ClassFlowSettings Load()
     {
         try
         {
             if (!File.Exists(_path)) return new ClassFlowSettings();
-            return JsonSerializer.Deserialize<ClassFlowSettings>(File.ReadAllText(_path), Options)
-                   ?? new ClassFlowSettings();
+            var info = new FileInfo(_path);
+            lock (_cacheGate)
+            {
+                // 预备铃时间轴每秒都会读一次签名（含本文件）；按 mtime+长度缓存，
+                // 避免每秒一次磁盘读取在教室机上造成可感知的卡顿。
+                if (_cached is not null
+                    && info.LastWriteTimeUtc == _cachedWriteUtc
+                    && info.Length == _cachedLength)
+                    return _cached;
+                var loaded = JsonSerializer.Deserialize<ClassFlowSettings>(File.ReadAllText(_path), Options)
+                             ?? new ClassFlowSettings();
+                _cached = loaded;
+                _cachedWriteUtc = info.LastWriteTimeUtc;
+                _cachedLength = info.Length;
+                return loaded;
+            }
         }
         catch
         {
@@ -135,6 +154,20 @@ public sealed class ClassFlowSettingsStore
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(settings, Options));
             File.Move(temp, _path, true);
+            lock (_cacheGate)
+            {
+                _cached = settings;
+                try
+                {
+                    var info = new FileInfo(_path);
+                    _cachedWriteUtc = info.LastWriteTimeUtc;
+                    _cachedLength = info.Length;
+                }
+                catch
+                {
+                    _cached = null;
+                }
+            }
         }
         finally
         {

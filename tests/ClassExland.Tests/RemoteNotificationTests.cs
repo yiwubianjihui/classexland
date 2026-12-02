@@ -51,8 +51,10 @@ public class RemoteNotificationTests
             clock.UtcNow = now.AddMinutes(10);
             Assert.True(restarted.NotifyConfigurationApplied(true, true, "v4"));
             Assert.Equal(2, sent.Count);
-            Assert.Contains("activationType", sent[0]);
-            Assert.Contains("protocol", sent[0]);
+            var encoded = sent[0].Split("FromBase64String('")[1].Split("')")[0];
+            var xml = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+            Assert.Contains("activationType=\"protocol\"", xml);
+            Assert.Contains("local-only-token", xml, StringComparison.Ordinal);
             Assert.DoesNotContain("local-only-token", sent[0], StringComparison.Ordinal);
         }
         finally { Directory.Delete(root, true); }
@@ -109,10 +111,12 @@ public class RemoteNotificationTests
         const string url = "http://127.0.0.1:18765/?token=unit-test-token";
         var script = RemoteNotificationService.BuildToastScript("班级配置已更新", "远程配置版本 v1 已应用", url);
         var encoded = script.Split("FromBase64String('")[1].Split("')")[0];
-        var action = Encoding.Unicode.GetString(Convert.FromBase64String(encoded));
+        var xml = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
 
-        Assert.Equal(url, action);
-        Assert.Contains("'activationType','protocol'", script);
+        // ToastText02 是 PS 5.1 唯一可靠的纯文本模板；URL 只出现在 XML 属性里。
+        Assert.Contains("template=\"ToastText02\"", xml);
+        Assert.Contains("activationType=\"protocol\"", xml);
+        Assert.Contains($"launch=\"{url}\"", xml);
         Assert.DoesNotContain("unit-test-token", script, StringComparison.Ordinal);
     }
 

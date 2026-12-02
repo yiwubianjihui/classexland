@@ -168,30 +168,43 @@ public sealed class RemoteNotificationService
 
     public static string BuildToastScript(string title, string body, string? dashboardUrl)
     {
-        var encodedTitle = Convert.ToBase64String(Encoding.Unicode.GetBytes(title));
-        var encodedBody = Convert.ToBase64String(Encoding.Unicode.GetBytes(body));
-        var head = "$ErrorActionPreference='Stop';"
-            + "$t=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastGeneric);"
-            + "$n=$t.GetElementsByTagName('toast');";
-        // 看板不可用时不挂点击动作：宁可点不开，也不要指向一个打不开或不该暴露的地址。
-        var action = "";
+        // 注意：本机 PowerShell 5.1 的 WinRT 投影里没有 ToastTemplateType.ToastGeneric
+        // （枚举只有 ToastImageAndText01…ToastText04），旧脚本因此每次都抛
+        // 「GetTemplateContent 的参数 type 其值为空」——通知实际从未弹出。
+        // 这里改为直接构造 ToastText02 XML，用 XmlDocument.LoadXml 提交，兼容 PS 5.1。
+        string? safeUrl = null;
         if (dashboardUrl is not null)
         {
-            if (!TryGetSafeDashboardUrl(dashboardUrl, out _))
+            if (!TryGetSafeDashboardUrl(dashboardUrl, out var safe))
                 throw new ArgumentException("看板地址不是安全的 loopback URL。", nameof(dashboardUrl));
-            var encodedUrl = Convert.ToBase64String(Encoding.Unicode.GetBytes(dashboardUrl));
-            action = "$action=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedUrl + "'));"
-                + "$n.Item(0).SetAttribute('activationType','protocol');$n.Item(0).SetAttribute('launch',$action);";
+            safeUrl = safe;
         }
-        return head + action
-            + "$title=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedTitle + "'));"
-            + "$message=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedBody + "'));"
-            + "$n.Item(0).AppendChild($t.CreateTextNode($title))>$null;"
-            + "$n.Item(0).AppendChild($t.CreateTextNode($message))>$null;"
-            + "$toast=[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]::new($t);"
-            + "$notifier=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier('ClassExland');"
+
+        var activation = safeUrl is null
+            ? ""
+            : $" activationType=\"protocol\" launch=\"{EscapeXml(safeUrl)}\"";
+        var xml = "<toast" + activation + ">"
+                  + "<visual><binding template=\"ToastText02\">"
+                  + "<text id=\"1\">" + EscapeXml(title) + "</text>"
+                  + "<text id=\"2\">" + EscapeXml(body) + "</text>"
+                  + "</binding></visual></toast>";
+        var encodedXml = Convert.ToBase64String(Encoding.UTF8.GetBytes(xml));
+
+        // PowerShell 自己的 AppUserModelID 是系统已注册的，未注册的 'ClassExland'
+        // 会让 Toast 静默不显示。
+        const string psAumid =
+            "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe";
+        return "$ErrorActionPreference='Stop';"
+            + "$xml=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedXml + "'));"
+            + "$doc=[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom,ContentType=WindowsRuntime]::new();"
+            + "$doc.LoadXml($xml);"
+            + "$toast=[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]::new($doc);"
+            + "$notifier=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier('" + psAumid + "');"
             + "$notifier.Show($toast);";
     }
+
+    private static string EscapeXml(string value)
+        => System.Security.SecurityElement.Escape(value) ?? "";
 
     private void SendToast(string script)
     {

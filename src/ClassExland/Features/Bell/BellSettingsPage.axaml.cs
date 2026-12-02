@@ -59,6 +59,9 @@ public partial class BellSettingsPage : SettingsPageBase
             EnableSoundCheck.IsChecked = _settings.EnableBellSound;
             SoundPathBox.Text = _settings.BellSoundPath;
             VolumeBox.Text = _settings.BellVolume.ToString("0.##");
+            PreNoticeSoundCheck.IsChecked = _settings.PreNoticeSoundEnabled;
+            PreNoticeSoundPathBox.Text = _settings.PreNoticeSoundPath;
+            PreNoticeVolumeBox.Text = _settings.PreNoticeVolume.ToString("0.##");
             UpdatePatchStatus();
         }
         catch (Exception ex)
@@ -188,6 +191,9 @@ public partial class BellSettingsPage : SettingsPageBase
         _settings.EnableBellSound = EnableSoundCheck.IsChecked == true;
         _settings.BellSoundPath = SoundPathBox.Text?.Trim() ?? "";
         _settings.BellVolume = Math.Clamp(ParseFloat(VolumeBox.Text, 0.8f), 0f, 1f);
+        _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
+        _settings.PreNoticeSoundPath = PreNoticeSoundPathBox.Text?.Trim() ?? "";
+        _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);
         _settings.Save();
 
         // 配置变更后立即重算时间轴，并按新开关应用/撤销 Harmony patch。
@@ -212,6 +218,23 @@ public partial class BellSettingsPage : SettingsPageBase
         catch (Exception ex)
         {
             StatusText.Text = $"保存失败：{ex.Message}";
+        }
+    }
+
+    private void ButtonTestPreNotice_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            SaveFromUi();
+            _sound.PlayPreNotice();
+            var resolved = _sound.ResolvePreNoticePath();
+            StatusText.Text = string.IsNullOrEmpty(resolved)
+                ? "提示音未启用或路径为空，未播放。"
+                : $"已尝试试听：{resolved}（若未出声，请检查文件与宿主音频设备）。";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"试听提示音失败：{ex.Message}";
         }
     }
 

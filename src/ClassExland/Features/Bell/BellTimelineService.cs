@@ -12,6 +12,12 @@ public static class BellTimelineReconciliationPolicy
 {
     public static readonly TimeSpan ResumeGap = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan NoneRetryInterval = TimeSpan.FromSeconds(1);
+    /// <summary>事件到期超过该延迟视为陈旧：只推进状态，不补声音/通知（主计时器卡顿或休眠恢复）。</summary>
+    public static readonly TimeSpan MaxRealtimeLatency = TimeSpan.FromSeconds(5);
+
+    /// <summary>判断一条已到期事件是否已超出实时窗口（&gt; <see cref="MaxRealtimeLatency"/>）。</summary>
+    public static bool IsStale(DateTimeOffset now, DateTimeOffset at) =>
+        now - at > MaxRealtimeLatency;
 
     public static bool ShouldReconcile(
         bool initialized,
@@ -295,7 +301,8 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
                 null,
                 mode,
                 stableId,
-                kind == BellSlotKind.Class ? classIndex : 0));
+                kind == BellSlotKind.Class ? classIndex : 0,
+                kind == BellSlotKind.Break ? item.BreakName : null));
 
             segments.Add(new TimelineSegment(
                 kind == BellSlotKind.Class ? VirtualTimeState.OnClass : VirtualTimeState.Breaking,
@@ -338,7 +345,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         var layouts = plan.TimeLayout?.Layouts;
         var layoutSignature = layouts is null
             ? ""
-            : string.Join(",", layouts.Select(i => $"{(int)i.TimeType}:{i.StartTime:c}:{i.EndTime:c}"));
+            : string.Join(",", layouts.Select(i => $"{(int)i.TimeType}:{i.StartTime:c}:{i.EndTime:c}:{i.BreakName}"));
         var preps = layouts is null
             ? ""
             : string.Join(",", layouts
@@ -404,6 +411,10 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
                 case BellMomentKind.PrepareBell:
                     state = VirtualTimeState.PrepareOnClass;
                     break;
+                case BellMomentKind.ClassPrepare:
+                    // 无预备铃的课：提前 60 秒静默切界面，与预备铃同样进入 PrepareOnClass。
+                    state = VirtualTimeState.PrepareOnClass;
+                    break;
                 case BellMomentKind.ClassOnNotice:
                     state = VirtualTimeState.OnClass;
                     break;
@@ -437,15 +448,25 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
 
     private void FireDue(DateTimeOffset now)
     {
-        // 每 tick 最多推进一个事件，避免长时间卡顿后一次性弹出多条提醒。
+        // 一次推进所有到期事件：主计时器卡顿几秒后，若每 tick 只补一条，
+        // 铃声会按 tick 间隔连续拖后。逐条按时间顺序更新状态，
+        // 只有仍在实时窗口（MaxRealtimeLatency）内的才补声音/通知，
+        // 更早的陈旧事件只推进状态（仍然记入 _fired），让界面跟上但不补铃。
         var due = _moments
             .Where(m => !_fired.Contains(Key(m)) && m.At <= now)
             .OrderBy(m => m.At)
-            .FirstOrDefault();
-        if (due != null) Fire(due);
+            .ToList();
+        foreach (var moment in due)
+        {
+            Fire(moment, BellTimelineReconciliationPolicy.IsStale(now, moment.At));
+        }
     }
 
-    private void Fire(BellMoment moment)
+    /// <summary>
+    /// 推进一条事件。<paramref name="stale"/> 为 true（到期已超过实时窗口）时
+    /// 只更新状态并发 VirtualStateChanged，不播声音、不发 MomentReached。
+    /// </summary>
+    private void Fire(BellMoment moment, bool stale = false)
     {
         var key = Key(moment);
         if (!_fired.Add(key)) return;
@@ -458,11 +479,15 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
             case BellMomentKind.PreClassNotice:
                 // 独立提示音：开关、路径由 bell-options.json 的 PreNoticeSound* 控制，
                 // 不切状态、不影响通知文案。
-                _sound.PlayPreNotice();
+                if (!stale) _sound.PlayPreNotice();
                 break;
             case BellMomentKind.PrepareBell:
                 newRealState = VirtualTimeState.PrepareOnClass;
-                _sound.PlayBell();
+                if (!stale) _sound.PlayBell();
+                break;
+            case BellMomentKind.ClassPrepare:
+                // 无预备铃的课：提前 60 秒静默切界面，不响铃、不发通知。
+                newRealState = VirtualTimeState.PrepareOnClass;
                 break;
             case BellMomentKind.ClassOnNotice:
                 // 无预备铃的节次没有 PrepareBell，靠正式上课事件把界面切到上课态，
@@ -486,7 +511,8 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
             current = _forcedState ?? _virtualState;
         }
 
-        SafeRaise(MomentReached, moment);
+        // 陈旧事件不补铃声/通知，只让布局通过 VirtualStateChanged 跟上。
+        if (!stale) SafeRaise(MomentReached, moment);
         if (previous != current) SafeRaise(VirtualStateChanged, current);
     }
 

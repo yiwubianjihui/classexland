@@ -14,8 +14,10 @@ BELL_GUID = "a7e3c1b4-6d52-4f08-9c31-8b0e5a2d7f64"
 NO_PREP_BREAKS = {
     ("14:15:00", "14:30:00"),
     ("21:30:00", "21:35:00"),
-    ("17:05:00", "17:45:00"),
+    ("17:10:00", "17:45:00"),
 }
+# 与运行时 BellTimelineCalculator.LunchBreakMinimum 一致：课间达到 60 分钟即视为午休。
+LUNCH_BREAK_MINUTES = 60
 
 
 def read_json(path: Path):
@@ -27,7 +29,42 @@ def seconds(value: str) -> int:
     return parsed.hour * 3600 + parsed.minute * 60 + parsed.second
 
 
-def effective_prep(slot: dict, options: dict, break_minutes: int | None) -> int | None:
+def break_prep_seconds(break_minutes: int | None, break_name: str) -> int | None:
+    """ByBreak 模式下的提前量：10 分钟→120、15 分钟→180，其余时长与午休/间操不设预备铃。
+
+    与运行时 BellTimelineCalculator.ResolveByBreakPrep 的例外一致：课间 ≥ 60 分钟或名称含
+    「午休」「间操」→ 无预备铃；此处再按 2026-12-02 规则把 10/15 之外的时长（如 35 分钟的
+    晚间食）也视为无预备铃。
+    """
+    if break_minutes is None or break_minutes >= LUNCH_BREAK_MINUTES:
+        return None
+    if "午休" in break_name or "间操" in break_name:
+        return None
+    if break_minutes == 10:
+        return 120
+    if break_minutes == 15:
+        return 180
+    return None
+
+
+def previous_context(slots: list[dict], index: int) -> tuple[dict | None, dict | None]:
+    """取 index 之前「结束时间不晚于本节开始」的最后一个课间与最后一个上课段。
+
+    与运行时 BellTimelineCalculator 的 previousBreak / previousClass 语义一致，
+    因此 TimeType=2 的分割线不会挡住更早的真实课间（旧实现用 slots[index-1] 会漏判）。
+    """
+    start = seconds(slots[index]["StartTime"])
+    breaks = [slot for slot in slots[:index]
+              if slot.get("TimeType") == 1 and slot.get("EndTime") and seconds(slot["EndTime"]) <= start]
+    classes = [slot for slot in slots[:index]
+               if slot.get("TimeType") == 0 and slot.get("EndTime") and seconds(slot["EndTime"]) <= start]
+    latest_break = max(breaks, key=lambda slot: seconds(slot["EndTime"]), default=None)
+    latest_class = max(classes, key=lambda slot: seconds(slot["EndTime"]), default=None)
+    return latest_break, latest_class
+
+
+def effective_prep(slot: dict, options: dict, break_minutes: int | None,
+                   break_name: str) -> int | None:
     attached = (slot.get("AttachedObjects") or {}).get(BELL_GUID) or {}
     if attached.get("IsAttachSettingsEnabled") is False:
         return None
@@ -37,15 +74,13 @@ def effective_prep(slot: dict, options: dict, break_minutes: int | None) -> int 
     if mode == 2:
         return None
     if mode == 1:
-        if break_minutes is None:
+        if break_minutes is None or break_minutes >= LUNCH_BREAK_MINUTES:
             return None
-        matches = [
-            rule for rule in options.get("BreakPrepRules", [])
-            if break_minutes + 0.001 >= float(rule.get("breakMinutes", 0))
-        ]
-        if not matches:
+        if "午休" in break_name or "间操" in break_name:
             return None
-        return int(max(matches, key=lambda rule: float(rule["breakMinutes"]))["prepSeconds"])
+        rule = next((rule for rule in options.get("BreakPrepRules", [])
+                     if int(rule.get("breakMinutes", 0)) == break_minutes), None)
+        return int(rule["prepSeconds"]) if rule else None
     return int(attached.get("prepSeconds", options.get("DefaultPrepSeconds", 120)))
 
 
@@ -78,27 +113,28 @@ def verify_room(root: Path, room: str) -> dict:
     for index, slot in enumerate(slots):
         if slot.get("TimeType") != 0:
             continue
-        previous = slots[index - 1] if index else None
-        adjacent_break = bool(
-            previous
-            and previous.get("TimeType") == 1
-            and previous.get("EndTime") == slot.get("StartTime")
-            and seconds(previous["EndTime"]) > seconds(previous["StartTime"])
+        previous_break, previous_class = previous_context(slots, index)
+        # 与运行时一致：课间时长为正，且课间开始不早于前一节课结束（没有更早的上课段时免检）。
+        after_break = bool(
+            previous_break
+            and seconds(previous_break["EndTime"]) > seconds(previous_break["StartTime"])
+            and (previous_class is None
+                 or seconds(previous_break["StartTime"]) >= seconds(previous_class["EndTime"]))
         )
         break_minutes = None
-        if adjacent_break:
-            break_minutes = (seconds(previous["EndTime"]) - seconds(previous["StartTime"])) // 60
-        break_key = (previous.get("StartTime"), previous.get("EndTime")) if adjacent_break else None
-        break_name = str(previous.get("BreakName") or "") if adjacent_break else ""
-        no_prep = not adjacent_break or break_key in NO_PREP_BREAKS or "午休" in break_name
-        expected = None if no_prep else (120 if break_minutes == 10 else 180 if break_minutes == 15 else None)
-        actual = effective_prep(slot, options, break_minutes)
+        if after_break:
+            break_minutes = (seconds(previous_break["EndTime"]) - seconds(previous_break["StartTime"])) // 60
+        break_key = (previous_break.get("StartTime"), previous_break.get("EndTime")) if after_break else None
+        break_name = str(previous_break.get("BreakName") or "") if after_break else ""
+        no_prep = not after_break or break_key in NO_PREP_BREAKS
+        expected = None if no_prep else break_prep_seconds(break_minutes, break_name)
+        actual = effective_prep(slot, options, break_minutes, break_name)
         ok = actual == expected
         checks.append({
             "slot": index,
             "start": slot.get("StartTime"),
             "end": slot.get("EndTime"),
-            "break": f"{previous.get('StartTime')}-{previous.get('EndTime')}" if adjacent_break else None,
+            "break": f"{previous_break.get('StartTime')}-{previous_break.get('EndTime')}" if after_break else None,
             "breakName": break_name,
             "expectedPrepSeconds": expected,
             "actualPrepSeconds": actual,
@@ -153,11 +189,14 @@ def verify_room(root: Path, room: str) -> dict:
         errors.append("晚间食目标仍保留会在 17:05 提前切换的锚点")
 
     delay = int(options.get("ClassEndDelaySeconds", 0))
-    for end, expected in (("11:55:00", "11:57:00"), ("22:15:00", "22:17:00")):
+    for end, expected in (("11:57:00", "11:59:00"), ("22:17:00", "22:19:00")):
         matches = [slot for slot in slots if slot.get("TimeType") == 0 and slot.get("EndTime") == end]
         actual = (datetime.strptime(end, "%H:%M:%S") + timedelta(seconds=delay)).strftime("%H:%M:%S")
         if len(matches) != 1 or delay != 120 or actual != expected:
-            errors.append(f"{end} 放学边界校验失败：delay={delay}, actual={actual}, expected={expected}")
+            errors.append(
+                f"{end} 放学边界校验失败：结束于该时刻的上课段 {len(matches)} 个，"
+                f"delay={delay}, actual={actual}, expected={expected}"
+            )
 
     return {"room": room, "ok": not errors, "errors": errors, "checks": checks}
 

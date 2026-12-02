@@ -40,7 +40,7 @@ public sealed partial class RemoteSyncModule
                 SetLast(disabledReport);
                 return JsonSerializer.Serialize(new { ok = false, conflict = false, head = "", message = disabled.Message });
             }
-            var result = await UploadLocalAsync(cfg, "手动上传", timeout.Token).ConfigureAwait(false);
+            var result = await UploadLocalAsync(cfg, "手动上传", timeout.Token, force: true).ConfigureAwait(false);
             var report = new SyncReport { Ok = result.Ok, Operation = "upload" };
             report.Add(result.Message);
             SetLast(report);
@@ -146,10 +146,6 @@ public sealed partial class RemoteSyncModule
                 if (RemoteLocalSnapshot.IsLocalDirty(baseline, hashes))
                 {
                     var summary = RemoteLocalSnapshot.DescribeChanges(baseline, hashes);
-                    var backed = ConfigDiffBackup.BackupChanges(
-                        _paths.BackupDirectory, RemoteLocalSnapshot.AllLocalPaths(_paths));
-                    poll.Add($"本地变更即时备份：{backed.Count} 个文件");
-                    _audit.Log("changes-backup", $"备份 {backed.Count} 个文件（{summary}）", ok: backed.Count > 0);
                     var uploaded = await UploadLocalAsync(cfg, "自动上传：" + summary, ct).ConfigureAwait(false);
                     poll.LocalDirty = !uploaded.Ok;
                     poll.Add(uploaded.Message);
@@ -172,7 +168,8 @@ public sealed partial class RemoteSyncModule
     }
 
     /// <summary>把本机现有配置原文整体上传到服务端（服务端负责 diff 与版本管理）。</summary>
-    public async Task<UploadResult> UploadLocalAsync(RemoteConfig cfg, string message, CancellationToken ct = default)
+    public async Task<UploadResult> UploadLocalAsync(RemoteConfig cfg, string message, CancellationToken ct = default,
+        bool force = false)
     {
         var result = new UploadResult();
         if (!IsOperational(cfg))
@@ -183,11 +180,15 @@ public sealed partial class RemoteSyncModule
         }
 
         var files = RemoteLocalSnapshot.ReadAll(_paths);
+        // 核心配置同步关闭时绝不收集：ClassIsland 的 Settings.json 里有 UpdateArtifactHash
+        // 这类禁止键，把它带进来会让每次上传都被策略整份拒绝（1.0.0.25 现场：每分钟一次失败）。
         var dataDirectory = new CorePaths(_paths).DataDirectory;
-        var coreFiles = RemoteLocalSnapshot.ReadCore(dataDirectory);
-        if (files.Count == 0 && coreFiles.Count == 0)
+        var coreFiles = cfg.EnableCoreConfigSync
+            ? RemoteLocalSnapshot.ReadCore(dataDirectory)
+            : new Dictionary<string, RemoteLocalSnapshot.CoreFileData>(StringComparer.Ordinal);
+        if (files.Count == 0)
         {
-            result.Message = "本机还没有可上传的配置（六个插件配置或核心配置）";
+            result.Message = "本机还没有可上传的插件配置";
             return result;
         }
 
@@ -212,7 +213,8 @@ public sealed partial class RemoteSyncModule
         var contentHash = RemoteLocalSnapshot.CombineHash(hashes);
         var lastHash = _state.LoadUploadedHash();
         var lastUploadAt = _state.LoadLastUploadAt();
-        if (!string.IsNullOrEmpty(lastHash)
+        if (!force
+            && !string.IsNullOrEmpty(lastHash)
             && string.Equals(lastHash, contentHash, StringComparison.Ordinal)
             && lastUploadAt is { } uploadedAt
             && DateTimeOffset.Now - uploadedAt < UploadThrottle)
@@ -222,6 +224,33 @@ public sealed partial class RemoteSyncModule
             result.Message = $"与上次上传内容一致，{UploadThrottle.TotalMinutes:0} 分钟内不重复上传";
             _audit.Log("upload-throttle", $"{message} -> 内容未变", ok: true);
             return result;
+        }
+
+        // 失败也节流：1.0.0.25 曾因为核心配置被策略拒绝，每分钟重试一次并重复备份。
+        var (attemptHash, attemptAt) = _state.LoadUploadAttempt();
+        if (!force
+            && string.Equals(attemptHash, contentHash, StringComparison.Ordinal)
+            && attemptAt is { } attemptedAt
+            && DateTimeOffset.Now - attemptedAt < UploadThrottle)
+        {
+            result.Message = $"上次上传未成功，{UploadThrottle.TotalMinutes:0} 分钟内不重试";
+            _audit.Log("upload-retry-throttle", contentHash[..8], ok: false);
+            return result;
+        }
+        _state.MarkUploadAttempt(contentHash);
+
+        // 只在真正要上传时备份一次本地变更；之前放在轮询循环里，
+        // 上传失败时每分钟都会重新备份一遍。
+        try
+        {
+            var backed = ConfigDiffBackup.BackupChanges(
+                _paths.BackupDirectory, RemoteLocalSnapshot.AllLocalPaths(_paths));
+            if (backed.Count > 0)
+                _audit.Log("changes-backup", $"备份 {backed.Count} 个文件", ok: true);
+        }
+        catch (Exception ex)
+        {
+            _audit.Log("changes-backup-fail", ex.Message, ok: false);
         }
 
         try
@@ -307,6 +336,8 @@ public sealed partial class RemoteSyncModule
                     ? "已上传，正在等待云端审阅发布"
                     : detail;
                 _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
+            _state.ClearPendingUpload();
+                _state.MarkPendingUpload(contentHash, result.Version);
                 _audit.Log("upload-pending", $"{message} pending={pendingId}", ok: true);
                 _notifications.NotifySyncCompleted("upload-pending", result.Version);
                 return result;

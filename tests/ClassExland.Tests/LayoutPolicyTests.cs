@@ -308,4 +308,30 @@ public class LayoutPolicyTests
         Assert.Equal(new TimeOnly(17, 45), rule.EndTime);
         Assert.Equal(new[] { DayOfWeek.Monday, DayOfWeek.Friday }, rule.DaysOfWeek);
     }
+
+    [Theory]
+    [InlineData(2026, 11, 30, 17, 9, false)]
+    [InlineData(2026, 11, 30, 17, 10, true)]
+    [InlineData(2026, 11, 30, 17, 44, true)]
+    [InlineData(2026, 11, 30, 17, 45, false)]
+    [InlineData(2026, 12, 5, 17, 20, false)]
+    public void DinnerSchedule_17点10分到17点45分半开区间且周末不含(
+        int year, int month, int day, int hour, int minute, bool expected)
+        => Assert.Equal(expected, DinnerSchedule.Contains(
+            new DateTime(year, month, day, hour, minute, 0, DateTimeKind.Local)));
+
+    [Fact]
+    public void JsonRoundTrip_VerifyHostState默认true且可显式关闭()
+    {
+        Assert.True(new LayoutConfig().VerifyHostState);
+
+        var legacy = JsonSerializer.Deserialize<LayoutConfig>("{\"Enabled\":true}");
+        Assert.NotNull(legacy);
+        Assert.True(legacy.VerifyHostState);
+
+        var json = JsonSerializer.Serialize(new LayoutConfig { VerifyHostState = false });
+        var loaded = JsonSerializer.Deserialize<LayoutConfig>(json);
+        Assert.NotNull(loaded);
+        Assert.False(loaded.VerifyHostState);
+    }
 }

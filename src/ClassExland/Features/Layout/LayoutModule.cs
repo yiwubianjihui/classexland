@@ -25,9 +25,11 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
 
     private readonly object _gate = new();
     private readonly SemaphoreSlim _applyGate = new(1, 1);
+    private static readonly TimeSpan HostVerifyInterval = TimeSpan.FromSeconds(5);
     private string _currentLayout = "";
     private long _selectionVersion;
     private bool _manualOverrideActive;
+    private DateTimeOffset? _lastHostVerifyAt;
     private BellMoment? _lastLayoutMoment;
     private VirtualTimeState _lastLayoutMomentState;
     private CancellationTokenSource? _stopCts;
@@ -294,13 +296,66 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         var target = LayoutPolicy.ResolveAutomaticTarget(config, state,
             ResolveStableId(state), now, _timeline.NextPrepareBell);
         if (target is null) return;
-        lock (_gate)
+        bool sameAsCurrent;
+        lock (_gate) sameAsCurrent = _currentLayout == target;
+        if (sameAsCurrent)
         {
-            if (_currentLayout == target) return;
+            // 目标没变不代表宿主真实布局没变：定期回读并纠正被外部改动的宿主状态。
+            await VerifyHostStateAsync(target, config, now).ConfigureAwait(false);
+            return;
         }
 
         await ApplyResolvedAsync(target, config, force: false, default,
             respectManualOverride: true, requireEnabled: true).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 回读宿主真实布局并与目标比较：每 HostVerifyInterval 最多回读一次，
+    /// 不一致时强制重新应用。全程 try/catch，异常不得抛到 tick 外（宿主会禁用抛异常的插件）。
+    /// </summary>
+    private async Task VerifyHostStateAsync(string target, LayoutConfig config, DateTimeOffset now)
+    {
+        try
+        {
+            if (!config.VerifyHostState) return;
+            long versionAtRead;
+            lock (_gate)
+            {
+                if (_lastHostVerifyAt is { } last && now - last < HostVerifyInterval) return;
+                _lastHostVerifyAt = now;
+                versionAtRead = _selectionVersion;
+            }
+
+            LayoutSnapshot? actual;
+            try
+            {
+                actual = _applier.ReadCurrent();
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"回读宿主布局失败：{ex.GetType().Name}: {ex.Message}");
+                return;
+            }
+            if (actual is null) return;
+
+            var expected = CreateRequest(target, config);
+            if (LayoutStateMatcher.Matches(actual, expected)) return;
+
+            lock (_gate)
+            {
+                // 回读期间用户可能已手动切换，旧的纠正不再覆盖新选择。
+                if (_selectionVersion != versionAtRead || _currentLayout != target) return;
+            }
+
+            _log.Warn($"宿主布局被改动，已纠正：期望 {expected.ComponentConfig}/{expected.Scale:0.###}/{expected.Opacity:0.###}，" +
+                      $"实际 {actual.ComponentConfig}/{actual.Scale:0.###}/{actual.Opacity:0.###}");
+            await ApplyResolvedAsync(target, config, force: true, default,
+                respectManualOverride: false, requireEnabled: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"宿主布局对账异常：{ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private DateTimeOffset GetNow()
@@ -354,6 +409,7 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             {
                 case BellMomentKind.PrepareBell:
                 case BellMomentKind.ClassOnNotice:
+                case BellMomentKind.ClassPrepare:
                 {
                     lock (_gate)
                     {

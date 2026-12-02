@@ -477,6 +477,64 @@ public class LayoutModuleTests : IDisposable
         Assert.Equal("break", Assert.Single(_applier.Requests).Key);
     }
 
+    [Fact]
+    public async Task 宿主布局被外部改动_回读发现后强制纠正()
+    {
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Single(_applier.Requests);
+
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(6));
+
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Equal(2, _applier.Requests.Count);
+        Assert.Equal("Math", _applier.Requests[^1].ComponentConfig);
+    }
+
+    [Fact]
+    public async Task 回读一致或未到回读间隔_不重复应用()
+    {
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Single(_applier.Requests);
+
+        // 回读与目标一致：只更新时间戳，不写日志也不重复应用。
+        _applier.Snapshot = new LayoutSnapshot("Math", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(6));
+        Assert.Single(_applier.Requests);
+
+        // 距上次回读仅 3 秒：即使宿主状态异常也不回读、不纠正。
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(9));
+        Assert.Single(_applier.Requests);
+
+        // 距上次回读已 6 秒：发现不一致后纠正。
+        await ReconcileAsync(_module, now.AddSeconds(12));
+        Assert.Equal(2, _applier.Requests.Count);
+        Assert.Equal("Math", _applier.Requests[^1].ComponentConfig);
+    }
+
+    [Fact]
+    public async Task VerifyHostState关闭_不回读也不纠正()
+    {
+        var config = _store.Load();
+        config.VerifyHostState = false;
+        _store.TrySave(config);
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Single(_applier.Requests);
+
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(60));
+
+        Assert.Single(_applier.Requests);
+    }
+
     private static Task ReconcileAsync(LayoutModule module, DateTimeOffset now)
     {
         var method = typeof(LayoutModule).GetMethod("ReconcileAsync", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -495,6 +553,9 @@ public class LayoutModuleTests : IDisposable
         public List<LayoutApplyRequest> Requests { get; } = new();
         public Func<LayoutApplyRequest, Task>? BeforeApply { get; set; }
         public bool Fail { get; set; }
+        public LayoutSnapshot? Snapshot { get; set; }
+
+        public LayoutSnapshot? ReadCurrent() => Snapshot;
 
         public async Task<LayoutApplyResult> ApplyAsync(LayoutApplyRequest request, CancellationToken ct = default)
         {

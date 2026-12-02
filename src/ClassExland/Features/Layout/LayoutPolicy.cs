@@ -110,7 +110,7 @@ public static class LayoutPolicy
 /// <summary>布局时间规则与倒计时组件共用的晚间食窗口（平日，结束时间不包含）。</summary>
 public static class DinnerSchedule
 {
-    public static readonly TimeOnly Start = new(17, 5, 0);
+    public static readonly TimeOnly Start = new(17, 10, 0);
     public static readonly TimeOnly End = new(17, 45, 0);
 
     public static bool Contains(DateTime local) =>

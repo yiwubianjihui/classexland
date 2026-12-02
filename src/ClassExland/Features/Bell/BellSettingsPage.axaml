@@ -41,6 +41,19 @@
 
             <Separator />
 
+            <TextBlock Text="预备铃前提示音（预备铃前 60 秒单独播一段）" FontWeight="SemiBold" />
+            <TextBlock Text="只对有预备铃的节次生效：到「预备铃前 60 秒」播这段音，不切界面、不替代预备铃本身。"
+                       Opacity="0.7" TextWrapping="Wrap" />
+            <CheckBox x:Name="PreNoticeSoundCheck" Content="启用预备铃前提示音" />
+            <TextBlock Text="提示音文件路径（相对路径按插件配置目录，例如 sounds/pre-notice.mp3）" />
+            <TextBox x:Name="PreNoticeSoundPathBox" Width="420" HorizontalAlignment="Left" />
+            <TextBlock Text="音量（0-1，留空或超范围按 0.8 处理）" />
+            <TextBox x:Name="PreNoticeVolumeBox" Width="160" HorizontalAlignment="Left" />
+            <Button x:Name="ButtonTestPreNotice" Content="试听提示音" Width="110"
+                    Click="ButtonTestPreNotice_OnClick" />
+
+            <Separator />
+
             <TextBlock Text="每节课提前量（单独调整）" FontWeight="SemiBold" />
             <TextBlock Text="勾选「单独设置」的节次使用表格里的秒数；未勾选的节次使用上面的默认提前量。"
                        Opacity="0.7" TextWrapping="Wrap" />

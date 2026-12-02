@@ -29,7 +29,9 @@ public enum BellMomentKind
     /// <summary>连堂衔接：只发一条短提示，不放学、不切界面、不弹值日。</summary>
     ConsecutiveContinue,
     /// <summary>晚辅导分段：做题段结束、讲课段开始，只发一条短提示。</summary>
-    TutoringSplit
+    TutoringSplit,
+    /// <summary>无预备铃的课，提前 60 秒静默切界面，不响铃、不发通知。</summary>
+    ClassPrepare
 }
 
 public sealed record BellMoment(

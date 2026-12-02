@@ -31,6 +31,12 @@ public sealed class LayoutConfig
     public int ClassEndDelaySeconds { get; set; } = 120;
 
     /// <summary>
+    /// 是否每 5 秒回读宿主真实布局，发现被外部改动时自动纠正回目标。
+    /// 关闭后对账只比较插件缓存的当前目标，不再读取宿主状态。
+    /// </summary>
+    public bool VerifyHostState { get; set; } = true;
+
+    /// <summary>
     /// 命名布局配置。锚点使用 TimeLayoutItem 的稳定 Id（class:&lt;guid&gt; / break:&lt;guid&gt;），
     /// 不使用包含开始/结束时间的显示键。旧配置没有此字段时保持为空。
     /// </summary>
