@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ClassExland.Contracts;
+using ClassExland.Features.Bridge;
 
 namespace ClassExland.Features.Remote;
 
@@ -519,7 +520,7 @@ public sealed partial class RemoteSyncModule
                 var result = await _dispatcher.ExecuteAsync(request, ct).ConfigureAwait(false);
                 report.Add($"指令 {command.Command}: {(result.Ok ? "ok" : result.Message)}");
                 _audit.Log("command", $"{command.Command}: {result.Message}", ok: result.Ok);
-                outcomes.Add(NewOutcome(command, result.Ok, result.Message));
+                outcomes.Add(NewOutcome(command, result.Ok, result.Message, SanitizeCommandData(result.Data, cfg)));
                 // 只有 dispatcher 明确成功才确认。失败/异常保留在服务端队列，下轮重试。
                 if (result.Ok)
                 {
@@ -536,7 +537,7 @@ public sealed partial class RemoteSyncModule
                 report.FailedCommandCount++;
                 report.Add($"指令 {command.Command} 异常：{ex.Message}");
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
-                outcomes.Add(NewOutcome(command, false, $"异常：{ex.GetType().Name}: {ex.Message}"));
+                outcomes.Add(NewOutcome(command, false, $"异常：{ex.GetType().Name}: {ex.Message}", null));
             }
         }
 
@@ -546,15 +547,39 @@ public sealed partial class RemoteSyncModule
             await AckCommandsAsync(cfg, succeeded, outcomes, ct).ConfigureAwait(false);
     }
 
-    private static RemoteCommandOutcome NewOutcome(RemoteCommand command, bool ok, string message)
+    private static RemoteCommandOutcome NewOutcome(
+        RemoteCommand command, bool ok, string message, JsonElement? data)
         => new()
         {
             Id = command.Id,
             Command = command.Command,
             Ok = ok,
             Message = Truncate(message, 500),
+            Data = data,
             At = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss")
         };
+
+    /// <summary>命令数据可能包含 token/路径/IP；结果回传前统一脱敏，并限制在 16 KB 内。</summary>
+    private static JsonElement? SanitizeCommandData(object? data, RemoteConfig cfg)
+    {
+        if (data is null) return null;
+        try
+        {
+            var sanitized = BridgeRedaction.Sanitize(data, cfg.BearerToken, cfg.HmacSecret);
+            var json = sanitized.GetRawText();
+            if (json.Length <= 16384) return sanitized;
+            return JsonSerializer.SerializeToElement(new
+            {
+                truncated = true,
+                originalBytes = json.Length,
+                preview = Truncate(json, 8000)
+            });
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     /// <summary>把执行成功的指令 id 与每次执行结果回报给 command.php。</summary>
     private async Task AckCommandsAsync(

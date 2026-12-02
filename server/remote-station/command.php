@@ -65,11 +65,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $rid = trim((string)($item['id'] ?? ''));
             if ($rid === '') continue;
             $at = trim((string)($item['at'] ?? ''));
+            $data = $item['data'] ?? null;
+            if ($data !== null) {
+                $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                if ($encoded === false) {
+                    $data = null;
+                } elseif (strlen($encoded) > 16384) {
+                    $data = ['truncated' => true, 'preview' => mb_substr($encoded, 0, 8000)];
+                }
+            }
             $results[$rid] = [
                 'id'      => $rid,
                 'command' => mb_substr((string)($item['command'] ?? ''), 0, 80),
                 'ok'      => !empty($item['ok']),
                 'message' => mb_substr((string)($item['message'] ?? ''), 0, 500),
+                'data'    => $data,
                 'at'      => $at !== '' ? $at : date('Y-m-d H:i:s'),
             ];
         }
@@ -127,6 +137,7 @@ if (isset($state['devices'][$deviceName])) {
                     'command' => (string)($cmd['command'] ?? ($result['command'] ?? '')),
                     'ok'      => !empty($result['ok']),
                     'message' => mb_substr((string)($result['message'] ?? ''), 0, 500),
+                    'data'    => $result['data'] ?? null,
                     'at'      => (string)($result['at'] ?? date('Y-m-d H:i:s')),
                     'device'  => $deviceName,
                 ];

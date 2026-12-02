@@ -116,6 +116,17 @@ function cx_select(array &$state, string $name): void
     }
 }
 
+/** 把指令返回的 data 渲染成可折叠的 JSON；没有数据时返回空串。 */
+function cx_result_data_html($data): string
+{
+    if ($data === null || $data === '') return '';
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    if ($json === false) return '';
+    return '<details style="margin-top:4px"><summary>返回数据</summary>'
+        . '<pre style="max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);'
+        . 'padding:8px;border-radius:6px;font-size:11.5px">' . cx_h($json) . '</pre></details>';
+}
+
 /** 解析「保留差异键」文本：每行 file:path，或全局 path。 */
 function cx_preserve_paths(string $raw): array
 {
@@ -1071,6 +1082,7 @@ $hmac  = (string)$config['hmac_secret'];
                 <span style="color:<?= !empty($last['ok']) ? 'var(--ok)' : 'var(--danger)' ?>"><?= !empty($last['ok']) ? '成功' : '失败' ?></span>
                 <?= cx_h((string)($last['message'] ?? '')) ?>
                 <br><span class="pill"><?= cx_h((string)($last['at'] ?? '')) ?></span>
+                <?= cx_result_data_html($last['data'] ?? null) ?>
               <?php else: ?>
                 等待执行
               <?php endif; ?>
@@ -1096,7 +1108,7 @@ $hmac  = (string)$config['hmac_secret'];
               <td class="muted"><?= cx_h((string)($r['at'] ?? '')) ?></td>
               <td><code><?= cx_h((string)($r['command'] ?? '')) ?></code></td>
               <td style="color:<?= !empty($r['ok']) ? 'var(--ok)' : 'var(--danger)' ?>"><?= !empty($r['ok']) ? '成功' : '失败' ?></td>
-              <td class="muted"><?= cx_h((string)($r['message'] ?? '')) ?></td>
+              <td class="muted"><?= cx_h((string)($r['message'] ?? '')) ?><?= cx_result_data_html($r['data'] ?? null) ?></td>
             </tr>
           <?php endforeach; ?>
         </table>
