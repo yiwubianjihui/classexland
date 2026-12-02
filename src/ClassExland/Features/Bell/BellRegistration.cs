@@ -26,6 +26,10 @@ public static class BellRegistration
         services.AddSingleton<HarmonyPatcher>();
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<HarmonyPatcher>());
 
+        // Windows 防休眠：只在 EnableBell && KeepAwake 时真正启动后台线程。
+        services.AddSingleton<KeepAwakeService>();
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<KeepAwakeService>());
+
         // 让「档案编辑 → 时间点 → 附加设置」里直接出现预备铃提前量输入框。
         // 不注册的话只能往档案里写数据，用户在课表里看不到也改不了。
         services.AddAttachedSettingsControl<BellSlotSettingsControl>();

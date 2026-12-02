@@ -10,7 +10,7 @@ using ClassIsland.Core.Attributes;
 namespace ClassExland.Features.Layout.Controls;
 
 [ComponentInfo("D51B6F4C-7A2E-4D69-9F3B-6C8A1E5D47A2", "整课节倒计时", "\uE823",
-    "仅平日晚间食（17:05-17:45）按真实课表边界显示剩余时间，不受下课延迟影响。")]
+    "仅平日晚间食（17:10-17:45）按真实课表边界显示剩余时间，不受下课延迟影响。")]
 public partial class CountdownComponent : ComponentBase<CountdownComponentSettings>
 {
     private readonly IBellTimeline _bell;

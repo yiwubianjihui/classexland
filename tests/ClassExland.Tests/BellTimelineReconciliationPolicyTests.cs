@@ -45,4 +45,15 @@ public class BellTimelineReconciliationPolicyTests
         Assert.True(BellTimelineReconciliationPolicy.ShouldReconcile(
             true, false, VirtualTimeState.OnClass, true, Now, Now, Now.AddSeconds(-5)));
     }
+
+    [Fact]
+    public void 到期超过五秒才算陈旧()
+    {
+        // 4.9 秒内仍算实时（补铃声/通知）；恰好 5 秒仍在窗口内；超过 5 秒只补状态。
+        Assert.False(BellTimelineReconciliationPolicy.IsStale(Now, Now.AddMilliseconds(-4900)));
+        Assert.False(BellTimelineReconciliationPolicy.IsStale(Now, Now.AddSeconds(-5)));
+        Assert.True(BellTimelineReconciliationPolicy.IsStale(Now, Now.AddMilliseconds(-5100)));
+        Assert.True(BellTimelineReconciliationPolicy.IsStale(Now, Now.AddMinutes(-3)));
+        Assert.False(BellTimelineReconciliationPolicy.IsStale(Now, Now));
+    }
 }

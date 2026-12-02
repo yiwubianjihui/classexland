@@ -151,6 +151,31 @@ public sealed class HostLayoutApplier : ILayoutApplier
         }
     }
 
+    /// <summary>
+    /// 回读宿主当前布局。查找顺序与 ApplyAsync 一致：先服务本身，其次 Settings 子对象；
+    /// 三项任一读不到即返回 null，异常吞掉只记日志，绝不冒泡。
+    /// </summary>
+    public LayoutSnapshot? ReadCurrent()
+    {
+        try
+        {
+            var service = ResolveSettingsService();
+            if (service is null) return null;
+
+            var settingsObject = ReadProperty(service, "Settings");
+            var componentConfig = ReadPropertyEither(service, settingsObject, "CurrentComponentConfig")?.ToString();
+            var scale = ToDouble(ReadPropertyEither(service, settingsObject, "Scale"));
+            var opacity = ToDouble(ReadPropertyEither(service, settingsObject, "Opacity"));
+            if (string.IsNullOrWhiteSpace(componentConfig) || scale is null || opacity is null) return null;
+            return new LayoutSnapshot(componentConfig!, scale.Value, opacity.Value);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"回读宿主布局失败：{ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
     private object? ResolveSettingsService()
     {
         lock (_gate)
@@ -222,6 +247,26 @@ public sealed class HostLayoutApplier : ILayoutApplier
             var prop = FindProperty(target.GetType(), name);
             return prop?.GetValue(target);
         }
+        catch { return null; }
+    }
+
+    /// <summary>与 ApplyAsync 的写入顺序一致：优先服务本身，其次 Settings 子对象。</summary>
+    private static object? ReadPropertyEither(object service, object? settingsObject, string name)
+    {
+        // 与 ApplyAsync 的写入顺序逐属性对齐：写在哪个对象上，就从哪个对象回读。
+        // 否则服务上存在只读同名属性时会一直读到旧值，导致每 5 秒误判并重复应用。
+        if (HasWritableProperty(service, name)) return ReadProperty(service, name);
+        if (settingsObject is not null && HasWritableProperty(settingsObject, name))
+            return ReadProperty(settingsObject, name);
+        return ReadProperty(service, name) ?? (settingsObject is null ? null : ReadProperty(settingsObject, name));
+    }
+
+    private static bool HasWritableProperty(object target, string name)
+        => FindProperty(target.GetType(), name)?.CanWrite == true;
+
+    private static double? ToDouble(object? value)
+    {
+        try { return value is null ? null : Convert.ToDouble(value, CultureInfo.InvariantCulture); }
         catch { return null; }
     }
 

@@ -24,14 +24,15 @@ public sealed class PluginUpdateNotifications : IPluginUpdateNotifications
     {
         var title = Escape("ClassExland 更新成功");
         var body = Escape($"插件已更新到 {version}，ClassIsland 已重新启动。");
-        var xml = $"<toast><visual><binding template='ToastGeneric'><text>{title}</text><text>{body}</text></binding></visual></toast>";
-        var encodedXml = Convert.ToBase64String(Encoding.Unicode.GetBytes(xml));
+        // ToastText02 + PowerShell 已注册的 AUMID：PS 5.1 不认识 ToastGeneric，
+        // 且未注册的 'ClassExland' AUMID 会让通知静默不显示。
+        var xml = $"<toast><visual><binding template='ToastText02'><text id='1'>{title}</text><text id='2'>{body}</text></binding></visual></toast>";
+        var encodedXml = Convert.ToBase64String(Encoding.UTF8.GetBytes(xml));
         var script = "$ErrorActionPreference='Stop';"
-            + "$x=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encodedXml + "'));"
-            + "$d=New-Object System.Xml.XmlDocument;$d.LoadXml($x);"
-            + "$t=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastGeneric);"
+            + "$x=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedXml + "'));"
+            + "$d=[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom,ContentType=WindowsRuntime]::new();$d.LoadXml($x);"
             + "$n=[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]::new($d);"
-            + "$notifier=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier('ClassExland');"
+            + "$notifier=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe');"
             + "$notifier.Show($n);";
         var info = new ProcessStartInfo("powershell.exe")
         {

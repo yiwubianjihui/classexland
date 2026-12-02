@@ -144,6 +144,7 @@ public sealed partial class BellSettings : ObservableRecipient
     private PreNoticeOverflowPolicy _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
     private int _makeupWindowSeconds = 1800;
     private bool _enableHostStateOverride = true;
+    private bool _keepAwake = true;
     private bool _enableBellSound = true;
     private string _bellSoundPath = "";
     private float _bellVolume = 0.8f;
@@ -208,6 +209,16 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         get => _enableHostStateOverride;
         set => SetAndSave(ref _enableHostStateOverride, value);
+    }
+
+    /// <summary>
+    /// Windows 下插件运行期间阻止系统自动睡眠（只防睡眠、不防熄屏），默认开启。
+    /// 本轮只认 bell-options.json，设置页暂不提供开关。
+    /// </summary>
+    public bool KeepAwake
+    {
+        get => _keepAwake;
+        set => SetAndSave(ref _keepAwake, value);
     }
 
     public bool EnableBellSound
@@ -360,6 +371,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
         _makeupWindowSeconds = 1800;
         _enableHostStateOverride = true;
+        _keepAwake = true;
         _enableBellSound = true;
         _bellSoundPath = "";
         _bellVolume = 0.8f;
@@ -470,6 +482,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _preNoticeOverflow = loaded.PreNoticeOverflow;
         _makeupWindowSeconds = loaded.MakeupWindowSeconds;
         _enableHostStateOverride = loaded.EnableHostStateOverride;
+        _keepAwake = loaded.KeepAwake;
         _enableBellSound = loaded.EnableBellSound;
         _bellSoundPath = loaded.BellSoundPath ?? "";
         _bellVolume = loaded.BellVolume;
@@ -500,6 +513,7 @@ public sealed partial class BellSettings : ObservableRecipient
                 PreNoticeOverflow = _preNoticeOverflow,
                 MakeupWindowSeconds = _makeupWindowSeconds,
                 EnableHostStateOverride = _enableHostStateOverride,
+                KeepAwake = _keepAwake,
                 EnableBellSound = _enableBellSound,
                 BellSoundPath = _bellSoundPath,
                 BellVolume = _bellVolume,
@@ -526,6 +540,7 @@ public sealed partial class BellSettings : ObservableRecipient
         public PreNoticeOverflowPolicy PreNoticeOverflow { get; set; } = PreNoticeOverflowPolicy.ClipToMidpoint;
         public int MakeupWindowSeconds { get; set; } = 1800;
         public bool EnableHostStateOverride { get; set; } = true;
+        public bool KeepAwake { get; set; } = true;
         public bool EnableBellSound { get; set; } = true;
         public string BellSoundPath { get; set; } = "";
         public float BellVolume { get; set; } = 0.8f;

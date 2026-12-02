@@ -9,7 +9,7 @@ public class CountdownComponentPolicyTests
 {
     private static readonly DateTime Monday = new(2026, 11, 30, 0, 0, 0, DateTimeKind.Local);
     private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
-    private static readonly DateTimeOffset DinnerStart = new(Monday.Year, Monday.Month, Monday.Day, 17, 5, 0, ChinaOffset);
+    private static readonly DateTimeOffset DinnerStart = new(Monday.Year, Monday.Month, Monday.Day, 17, 10, 0, ChinaOffset);
     private static readonly DateTimeOffset DinnerEnd = new(Monday.Year, Monday.Month, Monday.Day, 17, 45, 0, ChinaOffset);
     private static readonly TimelineSegment Dinner = new(
         VirtualTimeState.Breaking,
@@ -19,19 +19,21 @@ public class CountdownComponentPolicyTests
         null);
 
     [Fact]
-    public void 晚间食边界_布局策略与倒计时共用17点05分到17点45分()
+    public void 晚间食边界_布局策略与倒计时共用17点10分到17点45分()
     {
-        Assert.Equal(new TimeOnly(17, 5), DinnerSchedule.Start);
+        Assert.Equal(new TimeOnly(17, 10), DinnerSchedule.Start);
         Assert.Equal(new TimeOnly(17, 45), DinnerSchedule.End);
+        Assert.False(CountdownComponentPolicy.ShouldShow(
+            new DateTime(2026, 11, 30, 17, 9, 59, DateTimeKind.Local), false));
         Assert.True(CountdownComponentPolicy.ShouldShow(
-            new DateTime(2026, 11, 30, 17, 5, 0, DateTimeKind.Local), false));
+            new DateTime(2026, 11, 30, 17, 10, 0, DateTimeKind.Local), false));
         Assert.False(CountdownComponentPolicy.ShouldShow(
             new DateTime(2026, 11, 30, 17, 45, 0, DateTimeKind.Local), false));
     }
 
     [Theory]
-    [InlineData(17, 4, 59, false)]
-    [InlineData(17, 5, 0, true)]
+    [InlineData(17, 9, 59, false)]
+    [InlineData(17, 10, 0, true)]
     [InlineData(17, 30, 0, true)]
     [InlineData(17, 44, 59, true)]
     [InlineData(17, 45, 0, false)]
@@ -47,7 +49,7 @@ public class CountdownComponentPolicyTests
     [InlineData(29)]
     public void ShouldShow_周末始终隐藏(int day)
     {
-        var local = new DateTime(2026, 11, day, 17, 5, 0, DateTimeKind.Local);
+        var local = new DateTime(2026, 11, day, 17, 30, 0, DateTimeKind.Local);
 
         Assert.False(CountdownComponentPolicy.ShouldShow(local, isManagementMode: false));
     }
@@ -72,18 +74,18 @@ public class CountdownComponentPolicyTests
         Assert.NotNull(view);
         Assert.Equal(Dinner.StableId, view!.StableId);
         Assert.Equal(VirtualTimeState.Breaking, view.Kind);
-        Assert.Equal(TimeSpan.FromMinutes(15), view.Remaining);
+        Assert.Equal(TimeSpan.FromMinutes(10), view.Remaining);
         Assert.Equal(DinnerEnd, view.End);
         Assert.Equal("课间", view.Label);
     }
 
     [Fact]
-    public void Resolve_开始边界显示完整40分钟()
+    public void Resolve_开始边界显示完整35分钟()
     {
         var view = CountdownComponentPolicy.Resolve(Dinner, DinnerStart);
 
         Assert.NotNull(view);
-        Assert.Equal(TimeSpan.FromMinutes(40), view!.Remaining);
+        Assert.Equal(TimeSpan.FromMinutes(35), view!.Remaining);
     }
 
     [Fact]

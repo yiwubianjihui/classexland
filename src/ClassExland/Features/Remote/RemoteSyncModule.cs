@@ -366,9 +366,24 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
 
         // 无冲突才覆盖：手动/后台同步都先确认本地没有未上报改动。
-        // 空基线（首次安装）视为干净，否则新设备永远拿不到第一份快照。
         var localBaseline = _state.LoadLocalHashes();
         var localBefore = RemoteLocalSnapshot.HashAll(_paths);
+        var contentHash = RemoteLocalSnapshot.CombineHash(localBefore);
+
+        // review 模式：本机内容已在待审队列且服务端版本未变 → 绝不能拿旧快照覆盖本地，
+        // 否则等于把刚上传的内容又抹掉（2026-12-02 12:13 就是这样丢了提示音与 ByBreak）。
+        var (pendingHash, pendingVersion) = _state.LoadPendingUpload();
+        if (pendingHash.Length > 0
+            && string.Equals(pendingHash, contentHash, StringComparison.Ordinal)
+            && string.Equals(pendingVersion, _state.LoadServerVersion(), StringComparison.Ordinal))
+        {
+            report.Add("本机配置已在云端待审，等待管理页发布；本次不覆盖本地");
+            report.Ok = true;
+            _audit.Log("apply-skip-pending", $"pending={pendingHash[..8]}", ok: true);
+            return report;
+        }
+        if (pendingHash.Length > 0) _state.ClearPendingUpload();
+
         if (RemoteLocalSnapshot.IsLocalDirty(localBaseline, localBefore))
         {
             var skip = RemoteLocalSnapshot.DescribeChanges(localBaseline, localBefore);
@@ -376,6 +391,27 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _audit.Log("apply-skip-local-dirty", skip, ok: false);
             report.Ok = true;
             return report;
+        }
+
+        // 空基线（首次安装）且本地已有配置：先上传候选再覆盖，绝不静默丢弃。
+        // 2026-12-02 12:13 的覆盖事故就是空基线被当成「干净」导致的。
+        if (localBaseline.Count == 0 && localBefore.Count > 0)
+        {
+            var saved = await UploadLocalAsync(cfg, "空基线：覆盖前保存本机配置", ct).ConfigureAwait(false);
+            report.Add(saved.Message);
+            _audit.Log("empty-baseline-backup", saved.Message, ok: saved.Ok);
+            if (!saved.Ok)
+            {
+                report.Add("本机配置保存失败，已中止本次覆盖");
+                report.Ok = false;
+                return report;
+            }
+            if (saved.Pending)
+            {
+                report.Add("本机配置已进入待审队列，本次不覆盖；发布后会自动对齐");
+                report.Ok = true;
+                return report;
+            }
         }
 
         var applied = new List<ApplyFileResult>();
