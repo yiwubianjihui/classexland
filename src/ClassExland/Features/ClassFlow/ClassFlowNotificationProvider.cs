@@ -3,6 +3,7 @@ using ClassIsland.Core.Abstractions.Services.NotificationProviders;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.ClassFlow;
 
@@ -45,7 +46,7 @@ public sealed class ClassFlowNotificationProvider : NotificationProviderBase
             var seconds = Math.Clamp(_store.Load().NoticeSeconds, 3, 60);
             ShowNotification(new NotificationRequest
             {
-                MaskContent = NotificationContent.Empty,
+                MaskContent = NotificationMaskFactory.OverlayOnly(),
                 OverlayContent = new NotificationContent(text.Trim())
                 {
                     Duration = TimeSpan.FromSeconds(seconds)

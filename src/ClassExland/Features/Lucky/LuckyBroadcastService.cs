@@ -9,6 +9,7 @@ using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.Lucky;
 
@@ -272,7 +273,7 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
             // 统一不遮罩：只保留顶部横幅，不铺全屏蓝底。
             // MaskContent 必须非 null —— 宿主的 MainWindowLine 会无条件解引用它，
             // 传 null 会直接抛 NullReferenceException（22:43 那次崩溃就是这么来的）。
-            var mask = NotificationContent.Empty;
+            var mask = NotificationMaskFactory.OverlayOnly();
 
             var request = new NotificationRequest
             {

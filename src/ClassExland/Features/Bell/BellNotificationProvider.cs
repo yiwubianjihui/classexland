@@ -6,6 +6,7 @@ using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using ClassIsland.Shared.Models.Profile;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.Bell;
 
@@ -77,7 +78,7 @@ public sealed class BellNotificationProvider : NotificationProviderBase
             // MaskContent 必须非 null —— 宿主 MainWindowLine 会无条件解引用它。
             var request = new NotificationRequest
             {
-                MaskContent = NotificationContent.Empty,
+                MaskContent = NotificationMaskFactory.OverlayOnly(),
                 OverlayContent = NotificationContent.CreateSimpleTextContent(
                     text, x => x.Duration = OverlayDuration)
             };

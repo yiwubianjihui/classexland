@@ -80,6 +80,7 @@ ClassIsland 插件：**贴着现有课表长出来的"上课自动化"整合包*
 - [配置同步三方合并设计](docs/DESIGN-CONFIG-MERGE.md)
 - [远程管理能力盘点](docs/REMOTE-MANAGEMENT-AUDIT.md)
 - [远程 P0 实施说明](docs/REMOTE-P0-20261203.md)
+- [空白蓝底遮罩与部署脚本修复](docs/FIX-20261203-NOTIFICATION-DEPLOY.md)
 - [迁移指南](docs/MIGRATION.md) · [部署/交接](docs/HANDOVER-20261201.md)
 
 ## 与旧插件的替代关系
