@@ -7,6 +7,7 @@ using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Popups;
 using ClassExland.Features.Duty.Services;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.Duty.Reminders;
 
@@ -194,7 +195,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             {
                 ShowNotification(new NotificationRequest
                 {
-                    MaskContent = NotificationContent.Empty,
+                    MaskContent = NotificationMaskFactory.OverlayOnly(),
                     OverlayContent = new NotificationContent("")
                     {
                         Duration = TimeSpan.Zero,
@@ -239,7 +240,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             var request = new NotificationRequest
             {
                 // 统一不遮罩：活动提醒也只用顶部横幅，不铺全屏蓝底。
-                MaskContent = NotificationContent.Empty,
+                MaskContent = NotificationMaskFactory.OverlayOnly(),
                 OverlayContent = NotificationContent.CreateSimpleTextContent(
                     body,
                     c =>

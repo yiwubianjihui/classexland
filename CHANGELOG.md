@@ -4,6 +4,20 @@
 
 ## [未发布]
 
+## [1.0.0.35] - 2026-12-03
+
+### 修复
+
+- **预备铃 / 摇人广播的空白蓝底**：`NotificationContent.Empty` 的默认时长是 5 秒，
+  宿主只有在 `MaskContent.Duration > 0` 时才处理 `OverlayContent`，于是出现 5 秒全屏蓝底、
+  没有文字。新增 `NotificationMaskFactory.OverlayOnly()`：给 1 毫秒空遮罩，
+  让宿主进入 overlay 分支但不显示空白蓝底；预备铃、LuckyPicker 广播、课堂流程提示、
+  值日/活动提醒统一改用。
+- **部署脚本在结束进程后卡住**：进程查询从 `Get-CimInstance` 改为 `Get-Process`，
+  避免 WMI 卡顿；启动时关闭当前控制台的“快速编辑”（鼠标选中会暂停所有输出），
+  并把日志改为先写文件再回显。19.bat / 20.bat 与 `deploy-process-helper.ps1` 已同步到
+  U 盘 1.0.0.35 部署包。
+
 ## [1.0.0.34] - 2026-12-03
 
 ### 修复
