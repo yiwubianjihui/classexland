@@ -64,6 +64,8 @@ new NotificationContent
 
 ## 3. 产物
 
-- 插件：1.0.0.35（cipx `b001ab68…`，size 611666）
-- 更新通道：latest 1.0.0.35
-- U 盘：`H:\ClassExland-v1.0.0.35-部署包`
+- 插件：1.0.0.35（自建通道 cipx `b001ab68…`，size 611666）
+- 更新通道：latest 1.0.0.35，`update.php` 已验证 `size=611666`、SHA256 `b001ab68…`
+- GitHub Release `1.0.0.35` 已发布 cipx + SHA256SUMS；CI 构建哈希 `185d697d…`，
+  与自建通道字节不同但版本/功能一致
+- U 盘：`H:\ClassExland-v1.0.0.35-部署包`（19/20.bat 与 helper 均已修复）
