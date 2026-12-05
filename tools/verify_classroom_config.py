@@ -303,6 +303,17 @@ def verify_room(root: Path, room: str) -> dict:
         if int(node.get("FixedWidth", 0)) != 80 or not node.get("IsFixedWidthEnabled"):
             errors.append(f"{name} 的远程同步状态组件固定宽度应为 80")
 
+    offclass_layout = read_json(data / "Config" / "ComponentLayouts" / "offclass.json")
+    duty_line = next((line for line in offclass_layout.get("Lines", [])
+                      if any(str(c.get("Id", "")).upper() == "B4E8A1C7-6D23-4F90-A5B1-3C7D9E2F4A08"
+                             for c in line.get("Children", []))), None)
+    if duty_line is None:
+        errors.append("下课布局缺少值日行")
+    else:
+        duty_rules = (((duty_line.get("HidingRules") or {}).get("Groups") or [{}])[0].get("Rules") or [])
+        if not any(r.get("Id") == "yibianhui.duty.hasPerson" and r.get("IsReversed") is True for r in duty_rules):
+            errors.append("值日行缺少「无人时隐藏」规则 yibianhui.duty.hasPerson(IsReversed=true)")
+
     return {"room": room, "ok": not errors, "errors": errors, "checks": checks}
 
 

@@ -5,6 +5,7 @@ using Avalonia.VisualTree;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Core.Attributes;
+using ClassIsland.Shared;
 using ClassExland.Contracts;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Services;
@@ -13,7 +14,7 @@ namespace ClassExland.Features.Duty.Controls;
 
 /// <summary>
 /// 主界面值日组件：严格单行“[时段] 项目：姓名 · 项目：姓名”，超长省略；
-/// 空数据显示「暂无安排」占位而不是整块消失；编辑模式强制可见。
+/// 无人时整块隐藏（并通过规则集把整行也隐藏）；编辑模式强制可见。
 /// </summary>
 [ComponentInfo("B4E8A1C7-6D23-4F90-A5B1-3C7D9E2F4A08", "值日表", "\uE823",
     "单行显示当前时段的值日名单，课间与上课均可用。")]
@@ -23,17 +24,20 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessonsService;
     private readonly IComponentsService _componentsService;
+    private readonly DutyRulesetState _rulesetState;
 
     private bool _settingsHooked;
     private bool _dutySettingsHooked;
 
     public DutyComponent(DutyService dutyService, IBellTimeline bell,
-        ILessonsService lessonsService, IComponentsService componentsService)
+        ILessonsService lessonsService, IComponentsService componentsService,
+        DutyRulesetState rulesetState)
     {
         _dutyService = dutyService;
         _bell = bell;
         _lessonsService = lessonsService;
         _componentsService = componentsService;
+        _rulesetState = rulesetState;
         InitializeComponent();
 
         try
@@ -76,6 +80,12 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
 
     private void RefreshOnUiThread() => Dispatcher.UIThread.Post(Refresh);
 
+    private static void NotifyRulesetChanged()
+    {
+        try { IAppHost.TryGetService<IRulesetService>()?.NotifyStatusChanged(); }
+        catch { /* 规则服务不可用时只影响整行隐藏，组件自身仍正确隐藏。 */ }
+    }
+
     private void Refresh()
     {
         try
@@ -96,6 +106,7 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
             var hasPeople = view?.Items.Any(item =>
                 item.Persons.Any(person => !string.IsNullOrWhiteSpace(person.Name))) == true;
             var isEmpty = !hasPeople || string.IsNullOrWhiteSpace(text);
+            if (_rulesetState.Update(hasPeople)) NotifyRulesetChanged();
             TitleText.Text = Settings.Title;
             BadgeText.Text = view == null ? "" : $"[{view.SlotLabel}]";
             BadgeText.IsVisible = !isEmpty && _dutyService.Settings.ShowSlotBadge;
