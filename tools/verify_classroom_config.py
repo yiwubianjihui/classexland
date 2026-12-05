@@ -17,6 +17,8 @@ NO_PREP_BREAKS = {
     ("21:30:00", "21:35:00"),
     ("17:10:00", "17:45:00"),
 }
+REMOTE_COMPONENT_ID = "C4F2A8B1-9D37-4E6A-8B15-2F70D9A3C6E4"
+
 BUILTIN_SOUNDS = {
     "builtin:我和我的祖国", "builtin:春日影", "builtin:兰亭序", "builtin:冬（维瓦尔第）",
     "builtin:晨曲", "builtin:晴天", "builtin:书店女孩", "builtin:月茶会", "builtin:江南",
@@ -252,13 +254,57 @@ def verify_room(root: Path, room: str) -> dict:
                 f"delay={delay}, actual={actual}, expected={expected}"
             )
 
-    # 上课界面最右侧的远程同步状态组件（图标 + 短文字，替代频繁 Toast）。
-    component_path = data / "Config" / "ComponentLayouts" / "Default.json"
-    if not component_path.exists():
-        errors.append("缺少上课组件布局 Default.json")
-    elif "c4f2a8b1-9d37-4e6a-8b15-2f70d9a3c6e4" not in component_path.read_text(
-            encoding="utf-8-sig").lower():
-        errors.append("上课布局缺少远程同步状态组件 C4F2A8B1-9D37-4E6A-8B15-2F70D9A3C6E4")
+    # 摇人：蓝色遮罩 3 秒 + 横幅 5 秒，文案模板使用当前配置字段。
+    lucky = read_json(plugin_dir / "lucky.json")
+    if not lucky.get("Enabled"):
+        errors.append("lucky.json Enabled 应为 true")
+    if int(lucky.get("MaskDurationSeconds", 0)) != 3:
+        errors.append("幸运摇人遮罩时长应为 3 秒")
+    if int(lucky.get("OverlayDurationSeconds", 0)) != 5:
+        errors.append("幸运摇人横幅时长应为 5 秒")
+    if (lucky.get("OverlayTemplate") or "").strip() != "抽到了：{names}":
+        errors.append("幸运摇人横幅模板应为「抽到了：{names}」")
+    for legacy in ("MessageTemplate", "MaskTitle"):
+        if legacy in lucky:
+            errors.append(f"lucky.json 仍使用旧字段 {legacy}，会被插件忽略")
+
+    # 预备铃时序配置：模式与分段规则必须与规则表一致。
+    if options.get("DefaultPrepMode") != "ByBreak":
+        errors.append("DefaultPrepMode 应为 ByBreak")
+    rules = {(int(r.get("breakMinutes", -1)), int(r.get("prepSeconds", -1))) for r in options.get("BreakPrepRules") or []}
+    if rules != {(10, 120), (15, 180)}:
+        errors.append(f"BreakPrepRules 应为 10→120 / 15→180，实际 {sorted(rules)}")
+
+    # bell.json 的周六条目 ID 必须跟 Profile 的 12:12 / 17:02 对齐。
+    bell_entries = read_json(plugin_dir / "bell.json")
+    sat_ends = {s.get("StartTime"): s.get("EndTime") for s in saturday_slots if s.get("TimeType") == 0}
+    if bell_entries:
+        for start, expected_end in (("11:30:00", "12:12:00"), ("15:05:00", "17:02:00")):
+            matched = [b for b in bell_entries if str(b.get("id", "")).startswith(
+                "b2ad8725-be3f-47ac-b9d9-e5121118695f|" + start + "|")]
+            if sat_ends.get(start) != expected_end or len(matched) != 1 or not str(
+                    matched[0].get("id", "")).endswith("|" + expected_end):
+                errors.append(f"bell.json 周六 {start[:5]} 条目应结束于 {expected_end[:5]}")
+    # 远程同步状态组件：上课与下课布局都要有，且必须在第一行右侧（HorizontalAlignment=2）。
+    for name in ("Default.json", "offclass.json"):
+        component_path = data / "Config" / "ComponentLayouts" / name
+        if not component_path.exists():
+            errors.append(f"缺少组件布局 {name}")
+            continue
+        tree = read_json(component_path)
+        placed = False
+        stray = False
+        for line in tree.get("Lines", []):
+            for child in line.get("Children", []):
+                if str(child.get("Id", "")).upper() == REMOTE_COMPONENT_ID:
+                    stray = True
+                settings = child.get("Settings")
+                leaves = settings.get("Children", []) if isinstance(settings, dict) else []
+                for leaf in leaves:
+                    if str(leaf.get("Id", "")).upper() == REMOTE_COMPONENT_ID:
+                        placed = leaf.get("HorizontalAlignment") == 2
+        if stray or not placed:
+            errors.append(f"{name} 的远程同步状态组件应放在第一行右侧（HorizontalAlignment=2），且不能散落为顶层子项")
 
     return {"room": room, "ok": not errors, "errors": errors, "checks": checks}
 
