@@ -1,5 +1,6 @@
 using ClassExland.Features.Update;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace ClassExland.Updater;
 
@@ -20,6 +21,9 @@ public sealed class UpdateDirectorySwitcher
     private readonly Func<UpdaterRequest, Process> _restart;
     private readonly IHostRestartProbe _restartProbe;
     private readonly TimeProvider _timeProvider;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 
     public UpdateDirectorySwitcher(Action<string, string>? move = null, Action<int>? waitForExit = null,
         Func<UpdaterRequest, Process>? restart = null, TimeProvider? timeProvider = null, IHostRestartProbe? restartProbe = null)
@@ -144,10 +148,25 @@ public sealed class UpdateDirectorySwitcher
 
     private static void WaitForExit(int pid)
     {
-        using var process = Process.GetProcessById(pid);
-        if (!process.WaitForExit((int)TimeSpan.FromMinutes(5).TotalMilliseconds))
-            throw new TimeoutException("等待宿主正常退出超时；未执行强杀，也未切换目录。");
-        if (process.ExitCode != 0) throw new InvalidOperationException($"宿主退出码为 {process.ExitCode}，取消更新。");
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (!process.WaitForExit((int)TimeSpan.FromMinutes(5).TotalMilliseconds))
+                throw new TimeoutException("等待宿主正常退出超时；未执行强杀，也未切换目录。");
+            // Process.GetProcessById 拿到的对象没有启动进程，直接读 ExitCode 会抛
+            // "Process was not started by this object"，导致更新在切换目录前被误判失败。
+            if (!GetExitCodeProcess(process.Handle, out var exitCode))
+                throw new InvalidOperationException("无法读取宿主退出码，取消更新。");
+            if (exitCode != 0) throw new InvalidOperationException($"宿主退出码为 {exitCode}，取消更新。");
+        }
+        catch (ArgumentException)
+        {
+            // 宿主在更新器接管前就已退出并释放 PID：视为已正常退出。
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("exited", StringComparison.OrdinalIgnoreCase))
+        {
+            // 同上：竞态导致进程对象失效，不阻塞目录切换。
+        }
     }
 
     private static Process StartHost(UpdaterRequest request)
