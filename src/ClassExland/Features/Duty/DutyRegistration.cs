@@ -21,6 +21,10 @@ public static class DutyRegistration
     {
         services.AddSingleton(sp => ActivityService.Load(sp.GetRequiredService<IPluginPaths>()));
 
+        services.AddSingleton<DutyRulesetState>();
+        services.AddRule(DutyRulesetState.RuleId, "值日有人", "\uE823",
+            _ => DutyRulesetState.Current?.HasPeople == true);
+
         services.AddSingleton<DutyService>();
         services.AddSingleton<IDutyQuery>(sp => sp.GetRequiredService<DutyService>());
         services.AddSingleton<ActivityService>();
