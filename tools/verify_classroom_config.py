@@ -292,19 +292,16 @@ def verify_room(root: Path, room: str) -> dict:
             errors.append(f"缺少组件布局 {name}")
             continue
         tree = read_json(component_path)
-        placed = False
-        stray = False
-        for line in tree.get("Lines", []):
-            for child in line.get("Children", []):
-                if str(child.get("Id", "")).upper() == REMOTE_COMPONENT_ID:
-                    stray = True
-                settings = child.get("Settings")
-                leaves = settings.get("Children", []) if isinstance(settings, dict) else []
-                for leaf in leaves:
-                    if str(leaf.get("Id", "")).upper() == REMOTE_COMPONENT_ID:
-                        placed = leaf.get("HorizontalAlignment") == 2
-        if stray or not placed:
-            errors.append(f"{name} 的远程同步状态组件应放在第一行右侧（HorizontalAlignment=2），且不能散落为顶层子项")
+        matches = [c for c in tree["Lines"][0].get("Children", [])
+                   if str(c.get("Id", "")).upper() == REMOTE_COMPONENT_ID]
+        if len(matches) != 1:
+            errors.append(f"{name} 的远程同步状态组件应作为第一行顶层子项且仅出现一次")
+            continue
+        node = matches[0]
+        if node.get("HorizontalAlignment") != 2:
+            errors.append(f"{name} 的远程同步状态组件应右对齐（HorizontalAlignment=2）")
+        if int(node.get("FixedWidth", 0)) != 80 or not node.get("IsFixedWidthEnabled"):
+            errors.append(f"{name} 的远程同步状态组件固定宽度应为 80")
 
     return {"room": room, "ok": not errors, "errors": errors, "checks": checks}
 
