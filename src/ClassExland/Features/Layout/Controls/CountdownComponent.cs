@@ -10,7 +10,7 @@ using ClassIsland.Core.Attributes;
 namespace ClassExland.Features.Layout.Controls;
 
 [ComponentInfo("D51B6F4C-7A2E-4D69-9F3B-6C8A1E5D47A2", "整课节倒计时", "\uE823",
-    "仅平日晚间食（17:10-17:45）按真实课表边界显示剩余时间，不受下课延迟影响。")]
+    "按真实课表边界显示当前课节/课间剩余时间，全时段可用，不受下课延迟影响。")]
 public partial class CountdownComponent : ComponentBase<CountdownComponentSettings>
 {
     private readonly IBellTimeline _bell;
@@ -74,7 +74,8 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
 
             var local = _time.GetCurrentLocalDateTime();
             var now = new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Local));
-            var shouldShow = CountdownComponentPolicy.ShouldShow(local, _componentsService.IsManagementMode);
+            var managementMode = _componentsService.IsManagementMode;
+            var shouldShow = CountdownComponentPolicy.ShouldShow(local, managementMode);
             // 只认物理 CurrentSegment；虚拟状态可能仍停留在已结束的课节，不能用于倒计时边界。
             var view = shouldShow
                 ? CountdownComponentPolicy.Resolve(_bell.CurrentSegment, now)
@@ -85,7 +86,8 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
             ValueText.Text = view == null
                 ? "--:--"
                 : CountdownCalculator.Format(view.Remaining);
-            RootCard.IsVisible = shouldShow;
+            // 普适模式：没有正在进行的课节/课间时不占位置；编辑模式仍保留占位以便调整布局。
+            RootCard.IsVisible = shouldShow && (view is not null || managementMode);
         }
         catch
         {
@@ -94,11 +96,14 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
     }
 }
 
-/// <summary>倒计时组件的晚间食显示策略与物理边界计算。</summary>
+/// <summary>倒计时组件的普适显示策略与物理边界计算。</summary>
 public static class CountdownComponentPolicy
 {
-    public static bool ShouldShow(DateTime local, bool isManagementMode) =>
-        isManagementMode || DinnerSchedule.Contains(local);
+    /// <summary>
+    /// 任意时间段都允许显示；真正有没有课节可倒计时由 <see cref="Resolve"/> 决定，
+    /// 这样同一组件在全校所有课表都能用，而不是只服务晚间食。
+    /// </summary>
+    public static bool ShouldShow(DateTime local, bool isManagementMode) => true;
 
     public static CountdownView? Resolve(TimelineSegment? currentSegment, DateTimeOffset now)
     {

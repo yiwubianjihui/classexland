@@ -19,39 +19,34 @@ public class CountdownComponentPolicyTests
         null);
 
     [Fact]
-    public void 晚间食边界_布局策略与倒计时共用17点10分到17点45分()
+    public void 晚间食边界_仍与布局切换共用17点10分到17点45分()
     {
         Assert.Equal(new TimeOnly(17, 10), DinnerSchedule.Start);
         Assert.Equal(new TimeOnly(17, 45), DinnerSchedule.End);
-        Assert.False(CountdownComponentPolicy.ShouldShow(
-            new DateTime(2026, 11, 30, 17, 9, 59, DateTimeKind.Local), false));
-        Assert.True(CountdownComponentPolicy.ShouldShow(
-            new DateTime(2026, 11, 30, 17, 10, 0, DateTimeKind.Local), false));
-        Assert.False(CountdownComponentPolicy.ShouldShow(
-            new DateTime(2026, 11, 30, 17, 45, 0, DateTimeKind.Local), false));
     }
 
     [Theory]
-    [InlineData(17, 9, 59, false)]
-    [InlineData(17, 10, 0, true)]
-    [InlineData(17, 30, 0, true)]
-    [InlineData(17, 44, 59, true)]
-    [InlineData(17, 45, 0, false)]
-    public void ShouldShow_平日仅晚间食半开区间可见(int hour, int minute, int second, bool expected)
+    [InlineData(8, 0, 0)]
+    [InlineData(11, 30, 0)]
+    [InlineData(17, 9, 59)]
+    [InlineData(17, 10, 0)]
+    [InlineData(17, 45, 0)]
+    [InlineData(22, 30, 0)]
+    public void ShouldShow_全时段普适可见(int hour, int minute, int second)
     {
         var local = new DateTime(Monday.Year, Monday.Month, Monday.Day, hour, minute, second, DateTimeKind.Local);
 
-        Assert.Equal(expected, CountdownComponentPolicy.ShouldShow(local, isManagementMode: false));
+        Assert.True(CountdownComponentPolicy.ShouldShow(local, isManagementMode: false));
     }
 
     [Theory]
     [InlineData(28)]
     [InlineData(29)]
-    public void ShouldShow_周末始终隐藏(int day)
+    public void ShouldShow_周末也普适(int day)
     {
         var local = new DateTime(2026, 11, day, 17, 30, 0, DateTimeKind.Local);
 
-        Assert.False(CountdownComponentPolicy.ShouldShow(local, isManagementMode: false));
+        Assert.True(CountdownComponentPolicy.ShouldShow(local, isManagementMode: false));
     }
 
     [Theory]
@@ -77,6 +72,20 @@ public class CountdownComponentPolicyTests
         Assert.Equal(TimeSpan.FromMinutes(10), view.Remaining);
         Assert.Equal(DinnerEnd, view.End);
         Assert.Equal("课间", view.Label);
+    }
+
+    [Fact]
+    public void Resolve_上午课节同样按物理边界倒计时()
+    {
+        var start = new DateTimeOffset(2026, 11, 30, 8, 0, 0, ChinaOffset);
+        var segment = new TimelineSegment(VirtualTimeState.OnClass, "class:morning", start,
+            start.AddMinutes(40), null);
+
+        var view = CountdownComponentPolicy.Resolve(segment, start.AddMinutes(10));
+
+        Assert.NotNull(view);
+        Assert.Equal(TimeSpan.FromMinutes(30), view!.Remaining);
+        Assert.Equal("本课节", view.Label);
     }
 
     [Fact]
