@@ -30,12 +30,15 @@
 
 同步范围（在 `remote.json` 的 `Scope` 中逐项开关）：插件配置（默认开）、ClassIsland 档案（默认关，高风险）、ClassIsland 全局设置（默认关，高风险）。
 
-### 域名失效时使用 IP 作为当前地址
+### 服务器迁移后直接使用域名
 
-保留 `ServerUrl=https://classisland.yibianhui.cn` 作为规范域名，设置 `ActiveServerUrl=https://47.238.193.61`。
+正常情况下只配置 `ServerUrl=https://classisland.yibianhui.cn`，省略或留空
+`ActiveServerUrl`，让所有请求直接使用规范域名。只有域名失效或 DNS 异常时，才临时把
+`ActiveServerUrl` 设为服务器 IP；迁移完成后应删除该覆盖，恢复域名直连。
+
 直连 IP 时，如果服务器证书只覆盖主域名（例如 `*.yibianhui.cn`），客户端仍要求证书链有效，并额外验证证书覆盖 `ServerUrl` 的主机名；
 只有“请求主机是 IP、且仅主机名不匹配”这一项可被“证书覆盖规范域名”所解释，链错误、过期、不受信任仍会拒绝连接。
-IP 请求会带上规范域名的 `Host` 头，避免服务器按 IP 虚拟主机路由到错误站点。以后服务器迁移时，只需修改 `ActiveServerUrl`，原域名配置仍保留。
+IP 请求会带上规范域名的 `Host` 头，避免服务器按 IP 虚拟主机路由到错误站点。
 
 ## 服务端部署约定
 

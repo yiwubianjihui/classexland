@@ -133,8 +133,15 @@ public sealed class RemoteStateStore
 
     public DateTimeOffset? LoadLastSyncNoticeAt() => Read().LastSyncNoticeAt;
 
+    /// <summary>上次同步通知的 (类型, 内容指纹, 时间)；指纹用于跨重启、跨合并窗口去重。</summary>
+    public (string Kind, string Key, DateTimeOffset? At) LoadLastSyncNotice()
+    {
+        var doc = Read();
+        return (doc.LastSyncNoticeKind, doc.LastSyncNoticeKey, doc.LastSyncNoticeAt);
+    }
+
     /// <summary>记录同步完成通知的时间，用于 60 秒合并窗口（与配置应用的 10 分钟冷却互不干扰）。</summary>
-    public bool TryMarkSyncNotice(string kind, DateTimeOffset? at = null)
+    public bool TryMarkSyncNotice(string kind, DateTimeOffset? at = null, string? key = null)
     {
         lock (_gate)
         {
@@ -143,6 +150,8 @@ public sealed class RemoteStateStore
                 var doc = ReadUnsafe() ?? new StateDoc();
                 doc.LastSyncNoticeAt = at ?? DateTimeOffset.Now;
                 doc.LastSyncNoticeKind = kind;
+                // 无指纹的事件（如失败）不覆盖上一条指纹，避免随后同内容待审通知重复弹出。
+                if (!string.IsNullOrWhiteSpace(key)) doc.LastSyncNoticeKey = key;
                 return Write(doc);
             }
             catch { return false; }
@@ -339,6 +348,8 @@ public sealed class RemoteStateStore
         public DateTimeOffset? LastNotificationAt { get; set; }
         public DateTimeOffset? LastSyncNoticeAt { get; set; }
         public string LastSyncNoticeKind { get; set; } = "";
+        /// <summary>上次已通知的内容指纹；同内容不再弹 Toast（review 模式下尤其重要）。</summary>
+        public string LastSyncNoticeKey { get; set; } = "";
         public string LastNotifiedVersion { get; set; } = "";
         /// <summary>上次上传尝试（无论成败）的内容指纹与时间，防止失败时每分钟重试。</summary>
         public string LastUploadAttemptHash { get; set; } = "";

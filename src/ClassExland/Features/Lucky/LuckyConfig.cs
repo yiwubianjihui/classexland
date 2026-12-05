@@ -24,11 +24,11 @@ public sealed class LuckyConfig
     /// <summary>轮询间隔（秒）。LuckyPicker 是独立程序，没有 IPC，只能靠看文件变化。</summary>
     public int PollIntervalSeconds { get; set; } = 2;
 
-    /// <summary>广播遮罩时长（秒）。</summary>
-    public int MaskDurationSeconds { get; set; } = 5;
+    /// <summary>蓝色遮罩显示人名的时长（秒）。宿主淡入有 0.2 秒延迟，至少 1 秒文字才看得见。</summary>
+    public int MaskDurationSeconds { get; set; } = 3;
 
-    /// <summary>广播正文时长（秒）。</summary>
-    public int OverlayDurationSeconds { get; set; } = 12;
+    /// <summary>遮罩之后横幅正文的时长（秒）。默认 5 秒，避免长时间挡住课表。</summary>
+    public int OverlayDurationSeconds { get; set; } = 5;
 
     /// <summary>正文文案模板，{names} 会替换成抽到的名字（遮罩上直接显示人名）。</summary>
     public string OverlayTemplate { get; set; } = "抽到了：{names}";
@@ -56,8 +56,8 @@ public sealed class LuckyConfig
         var c = raw ?? new LuckyConfig();
         c.HistoryPath = (c.HistoryPath ?? "").Trim();
         c.PollIntervalSeconds = c.PollIntervalSeconds is < 1 or > 600 ? 2 : c.PollIntervalSeconds;
-        c.MaskDurationSeconds = c.MaskDurationSeconds is < 1 or > 120 ? 5 : c.MaskDurationSeconds;
-        c.OverlayDurationSeconds = c.OverlayDurationSeconds is < 1 or > 300 ? 12 : c.OverlayDurationSeconds;
+        c.MaskDurationSeconds = c.MaskDurationSeconds is < 1 or > 30 ? 3 : c.MaskDurationSeconds;
+        c.OverlayDurationSeconds = c.OverlayDurationSeconds is < 1 or > 60 ? 5 : c.OverlayDurationSeconds;
         c.OverlayTemplate = string.IsNullOrWhiteSpace(c.OverlayTemplate) ? "抽到了：{names}" : c.OverlayTemplate;
         c.MaskLeftIcon = c.MaskLeftIcon ?? "\uE823";
         c.MaskRightIcon = c.MaskRightIcon ?? "";

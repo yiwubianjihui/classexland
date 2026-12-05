@@ -72,6 +72,7 @@ public class BellPrepModeTests
 
         var bell = Assert.Single(moments.Where(m => m.Kind == BellMomentKind.PrepareBell));
         Assert.Equal(TimeSpan.Parse("09:33"), bell.At.TimeOfDay);
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PreClassNotice);
     }
 
     [Fact]

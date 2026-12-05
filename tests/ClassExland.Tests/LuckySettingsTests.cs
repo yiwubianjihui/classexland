@@ -55,6 +55,8 @@ public sealed class LuckySettingsTests : IDisposable
         Assert.True(File.Exists(store.ConfigPath));
         Assert.False(config.Enabled);
         Assert.Equal("", config.HistoryPath);
+        Assert.Equal(3, config.MaskDurationSeconds);
+        Assert.Equal(5, config.OverlayDurationSeconds);
         Assert.Equal("抽到了：{names}", config.OverlayTemplate);
     }
 
@@ -75,11 +77,33 @@ public sealed class LuckySettingsTests : IDisposable
         var config = store.Load();
 
         Assert.Equal(2, config.PollIntervalSeconds);
-        Assert.Equal(5, config.MaskDurationSeconds);
-        Assert.Equal(12, config.OverlayDurationSeconds);
+        Assert.Equal(3, config.MaskDurationSeconds);
+        Assert.Equal(5, config.OverlayDurationSeconds);
         Assert.Equal("抽到了：{names}", config.OverlayTemplate);
         Assert.Equal("\uE823", config.MaskLeftIcon);
         Assert.Equal("", config.MaskRightIcon);
+    }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(31, 3)]
+    [InlineData(3, 3)]
+    public void 遮罩时长收敛到一秒以上三十秒以内(int raw, int expected)
+    {
+        var cfg = LuckyConfig.Sanitize(new LuckyConfig { MaskDurationSeconds = raw });
+
+        Assert.Equal(expected, cfg.MaskDurationSeconds);
+    }
+
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(61, 5)]
+    [InlineData(5, 5)]
+    public void 正文时长收敛到一秒以上六十秒以内(int raw, int expected)
+    {
+        var cfg = LuckyConfig.Sanitize(new LuckyConfig { OverlayDurationSeconds = raw });
+
+        Assert.Equal(expected, cfg.OverlayDurationSeconds);
     }
 
     [Fact]

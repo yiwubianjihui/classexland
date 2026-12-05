@@ -363,8 +363,9 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         // 全局默认模式与规则进签名：切 Fixed/ByBreak/Off 或改规则后，下一个 tick 立即重算。
         var globalMode = _settings.DefaultPrepMode;
         var ruleSig = string.Join(",", _settings.BreakPrepRules.Select(r => $"{r.BreakMinutes}:{r.PrepSeconds}"));
+        var tenMinutePreNotice = _settings.EnablePreNoticeFor10MinuteBreaks;
 
-        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}|{FlowSignature(plan.TimeRule.WeekDay)}";
+        return $"{plan.Name}|{plan.TimeLayoutId}|{plan.IsOverlay}|{plan.OverlaySourceId}|{changed}|{attachedKeys}|{layoutSignature}|{preps}|{globalMode}|{ruleSig}|{tenMinutePreNotice}|{FlowSignature(plan.TimeRule.WeekDay)}";
     }
 
     /// <summary>改 class-flow.json 后下一个 tick 就要重建时间线，不需要重启宿主。</summary>

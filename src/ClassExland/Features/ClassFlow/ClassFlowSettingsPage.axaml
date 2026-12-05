@@ -26,6 +26,16 @@
                         <TextBlock Text="显示秒数" VerticalAlignment="Center" Margin="12,0,0,0" />
                         <NumericUpDown x:Name="SecondsBox" Minimum="3" Maximum="60" Increment="1" Width="110" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="连堂遮罩" VerticalAlignment="Center" />
+                        <TextBox x:Name="ConsecutiveMaskTextBox" Width="300" Watermark="留空则不显示遮罩" />
+                        <TextBlock Text="晚辅导遮罩" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <TextBox x:Name="TutoringMaskTextBox" Width="300" Watermark="留空则不显示遮罩" />
+                        <TextBlock Text="遮罩秒数" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <NumericUpDown x:Name="MaskSecondsBox" Minimum="0" Maximum="30" Increment="1" Width="110" />
+                    </StackPanel>
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                               Text="遮罩是提示出现时盖在课表上的大字，写短句；留空或遮罩秒数填 0 就只显示顶部横幅。遮罩秒数低于 1 秒时文字来不及显示。" />
                 </StackPanel>
             </Border>
 

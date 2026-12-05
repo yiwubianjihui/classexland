@@ -1,0 +1,32 @@
+<ci:ComponentBase x:Class="ClassExland.Features.Layout.Controls.RemoteStatusComponent"
+                  x:TypeArguments="componentSettings:RemoteStatusComponentSettings"
+                  xmlns="https://github.com/avaloniaui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                  xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                  xmlns:componentSettings="clr-namespace:ClassExland.Features.Layout.Controls"
+                  mc:Ignorable="d"
+                  d:DesignHeight="32" d:DesignWidth="110">
+    <Border x:Name="RootCard"
+            CornerRadius="6"
+            Padding="6,2"
+            VerticalAlignment="Center"
+            HorizontalAlignment="Right"
+            Background="Transparent">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+            <TextBlock x:Name="IconText"
+                       FontSize="12"
+                       Width="14"
+                       TextAlignment="Center"
+                       VerticalAlignment="Center"
+                       TextWrapping="NoWrap"/>
+            <TextBlock x:Name="StateText"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       Opacity="0.85"/>
+        </StackPanel>
+    </Border>
+</ci:ComponentBase>

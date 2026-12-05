@@ -33,11 +33,21 @@
 
             <TextBlock Text="铃声（走宿主声音通道）" FontWeight="SemiBold" />
             <CheckBox x:Name="EnableSoundCheck" Content="预备铃播放声音" />
-            <TextBlock Text="铃声文件路径" />
-            <TextBox x:Name="SoundPathBox" Width="420" HorizontalAlignment="Left" />
+            <TextBlock Text="内置铃声" />
+            <ComboBox x:Name="SoundBuiltInCombo" Width="240" HorizontalAlignment="Left"
+                      SelectionChanged="SoundBuiltInCombo_OnSelectionChanged">
+                <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
+            </ComboBox>
+            <StackPanel x:Name="SoundCustomPanel" Spacing="6" IsVisible="False">
+                <TextBlock Text="铃声文件路径（自定义时填写）" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="SoundPathBox" Width="300" HorizontalAlignment="Left" />
+                    <Button x:Name="ButtonPickSound" Content="选择文件" Width="90" Click="ButtonPickSound_OnClick" />
+                    <Button x:Name="ButtonTestSound" Content="试听" Width="90" Click="ButtonTestSound_OnClick" />
+                </StackPanel>
+            </StackPanel>
             <TextBlock Text="音量（0-1）" />
             <TextBox x:Name="VolumeBox" Width="160" HorizontalAlignment="Left" />
-            <Button x:Name="ButtonTestSound" Content="试听" Width="90" Click="ButtonTestSound_OnClick" />
 
             <Separator />
 
@@ -45,12 +55,26 @@
             <TextBlock Text="只对有预备铃的节次生效：到「预备铃前 60 秒」播这段音，不切界面、不替代预备铃本身。"
                        Opacity="0.7" TextWrapping="Wrap" />
             <CheckBox x:Name="PreNoticeSoundCheck" Content="启用预备铃前提示音" />
-            <TextBlock Text="提示音文件路径（相对路径按插件配置目录，例如 sounds/pre-notice.mp3）" />
-            <TextBox x:Name="PreNoticeSoundPathBox" Width="420" HorizontalAlignment="Left" />
+            <CheckBox x:Name="TenMinutePreNoticeCheck"
+                      Content="10 分钟课间也播放预备铃前提醒（默认关闭）" />
+            <TextBlock Text="此选项只控制预备铃前 1 分钟的独立提醒；10 分钟课间的预备铃仍按原时间响。"
+                       Opacity="0.7" TextWrapping="Wrap" />
+            <TextBlock Text="内置提示音" />
+            <ComboBox x:Name="PreNoticeBuiltInCombo" Width="240" HorizontalAlignment="Left"
+                      SelectionChanged="PreNoticeBuiltInCombo_OnSelectionChanged">
+                <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
+            </ComboBox>
+            <StackPanel x:Name="PreNoticeCustomPanel" Spacing="6" IsVisible="False">
+                <TextBlock Text="提示音文件路径（相对路径按插件配置目录，例如 sounds/pre-notice.mp3）" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="PreNoticeSoundPathBox" Width="280" HorizontalAlignment="Left" />
+                    <Button x:Name="ButtonPickPreNotice" Content="选择文件" Width="90" Click="ButtonPickPreNotice_OnClick" />
+                    <Button x:Name="ButtonTestPreNotice" Content="试听提示音" Width="110"
+                            Click="ButtonTestPreNotice_OnClick" />
+                </StackPanel>
+            </StackPanel>
             <TextBlock Text="音量（0-1，留空或超范围按 0.8 处理）" />
             <TextBox x:Name="PreNoticeVolumeBox" Width="160" HorizontalAlignment="Left" />
-            <Button x:Name="ButtonTestPreNotice" Content="试听提示音" Width="110"
-                    Click="ButtonTestPreNotice_OnClick" />
 
             <Separator />
 

@@ -62,6 +62,9 @@ public partial class ClassFlowSettingsPage : SettingsPageBase
         ConsecutiveTextBox.Text = settings.ConsecutiveText;
         TutoringTextBox.Text = settings.TutoringText;
         SecondsBox.Value = settings.NoticeSeconds;
+        ConsecutiveMaskTextBox.Text = settings.ConsecutiveMaskText;
+        TutoringMaskTextBox.Text = settings.TutoringMaskText;
+        MaskSecondsBox.Value = settings.MaskSeconds;
 
         Links.Clear();
         foreach (var link in settings.ConsecutiveLinks.OrderBy(l => l.Weekday).ThenBy(l => l.ClassIndex))
@@ -134,6 +137,9 @@ public partial class ClassFlowSettingsPage : SettingsPageBase
                 TutoringEnabled = TutoringEnabledBox.IsChecked == true,
                 TutoringText = TutoringTextBox.Text ?? "",
                 NoticeSeconds = (int)(SecondsBox.Value ?? 8),
+                ConsecutiveMaskText = ConsecutiveMaskTextBox.Text ?? "",
+                TutoringMaskText = TutoringMaskTextBox.Text ?? "",
+                MaskSeconds = (int)(MaskSecondsBox.Value ?? 3),
                 SuppressDutyReminder = SuppressDutyBox.IsChecked == true,
                 ConsecutiveLinks = Links.Select(r => new ConsecutiveClassLink
                 {

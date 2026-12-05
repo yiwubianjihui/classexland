@@ -147,6 +147,7 @@ public sealed partial class BellSettings : ObservableRecipient
     private int _defaultPrepSeconds = 120;
     private int _classEndDelaySeconds = 120;
     private int _preNoticeLeadSeconds = 60;
+    private bool _enablePreNoticeFor10MinuteBreaks = false;
     private PreNoticeOverflowPolicy _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
     private int _makeupWindowSeconds = 1800;
     private bool _enableHostStateOverride = true;
@@ -199,6 +200,13 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         get => _preNoticeLeadSeconds;
         set => SetAndSave(ref _preNoticeLeadSeconds, value);
+    }
+
+    /// <summary>10 分钟课间是否也播放预备铃前提醒；默认关闭，只影响独立预告音。</summary>
+    public bool EnablePreNoticeFor10MinuteBreaks
+    {
+        get => _enablePreNoticeFor10MinuteBreaks;
+        set => SetAndSave(ref _enablePreNoticeFor10MinuteBreaks, value);
     }
 
     public PreNoticeOverflowPolicy PreNoticeOverflow
@@ -465,6 +473,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _defaultPrepSeconds = 120;
         _classEndDelaySeconds = 120;
         _preNoticeLeadSeconds = 60;
+        _enablePreNoticeFor10MinuteBreaks = false;
         _preNoticeOverflow = PreNoticeOverflowPolicy.ClipToMidpoint;
         _makeupWindowSeconds = 1800;
         _enableHostStateOverride = true;
@@ -491,6 +500,7 @@ public sealed partial class BellSettings : ObservableRecipient
         PrepSecondsDefault = DefaultPrepSeconds,
         ClassEndDelaySeconds = ClassEndDelaySeconds,
         PreNoticeLeadSeconds = PreNoticeLeadSeconds,
+        EnablePreNoticeFor10MinuteBreaks = EnablePreNoticeFor10MinuteBreaks,
         PreNoticeOverflow = PreNoticeOverflow,
         MakeupWindowSeconds = MakeupWindowSeconds,
         PrepMode = DefaultPrepMode,
@@ -589,6 +599,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _defaultPrepSeconds = loaded.DefaultPrepSeconds;
         _classEndDelaySeconds = loaded.ClassEndDelaySeconds;
         _preNoticeLeadSeconds = loaded.PreNoticeLeadSeconds;
+        _enablePreNoticeFor10MinuteBreaks = loaded.EnablePreNoticeFor10MinuteBreaks;
         _preNoticeOverflow = loaded.PreNoticeOverflow;
         _makeupWindowSeconds = loaded.MakeupWindowSeconds;
         _enableHostStateOverride = loaded.EnableHostStateOverride;
@@ -626,6 +637,7 @@ public sealed partial class BellSettings : ObservableRecipient
                 DefaultPrepSeconds = _defaultPrepSeconds,
                 ClassEndDelaySeconds = _classEndDelaySeconds,
                 PreNoticeLeadSeconds = _preNoticeLeadSeconds,
+                EnablePreNoticeFor10MinuteBreaks = _enablePreNoticeFor10MinuteBreaks,
                 PreNoticeOverflow = _preNoticeOverflow,
                 MakeupWindowSeconds = _makeupWindowSeconds,
                 EnableHostStateOverride = _enableHostStateOverride,
@@ -659,6 +671,7 @@ public sealed partial class BellSettings : ObservableRecipient
         public int DefaultPrepSeconds { get; set; } = 120;
         public int ClassEndDelaySeconds { get; set; } = 120;
         public int PreNoticeLeadSeconds { get; set; } = 60;
+        public bool EnablePreNoticeFor10MinuteBreaks { get; set; } = false;
         public PreNoticeOverflowPolicy PreNoticeOverflow { get; set; } = PreNoticeOverflowPolicy.ClipToMidpoint;
         public int MakeupWindowSeconds { get; set; } = 1800;
         public bool EnableHostStateOverride { get; set; } = true;

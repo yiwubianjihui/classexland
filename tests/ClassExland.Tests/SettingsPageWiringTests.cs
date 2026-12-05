@@ -104,6 +104,22 @@ public sealed class SettingsPageWiringTests
         Assert.DoesNotContain("MaskTitle", doc);
     }
 
+    [Fact]
+    public void 铃声设置页仅在自定义项时显示路径控件()
+    {
+        var root = Path.Combine(RepoRoot, "src", "ClassExland", "Features", "Bell");
+        var xaml = File.ReadAllText(Path.Combine(root, "BellSettingsPage.axaml"));
+        var code = File.ReadAllText(Path.Combine(root, "BellSettingsPage.axaml.cs"));
+
+        Assert.Contains("x:Name=\"SoundCustomPanel\"", xaml);
+        Assert.Contains("x:Name=\"PreNoticeCustomPanel\"", xaml);
+        Assert.Contains("SelectionChanged=\"SoundBuiltInCombo_OnSelectionChanged\"", xaml);
+        Assert.Contains("SelectionChanged=\"PreNoticeBuiltInCombo_OnSelectionChanged\"", xaml);
+        Assert.Contains("SoundCustomPanel.IsVisible", code);
+        Assert.Contains("PreNoticeCustomPanel.IsVisible", code);
+        Assert.Contains("BuiltInBellSounds.TryParse", code);
+    }
+
     private static int Count(string text, string value)
     {
         var count = 0;

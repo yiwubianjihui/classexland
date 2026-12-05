@@ -118,6 +118,8 @@ public class LuckyHistoryTests
         var cfg = LuckyConfig.Sanitize(null);
         Assert.False(cfg.Enabled);            // 默认不读别人的文件
         Assert.Equal(2, cfg.PollIntervalSeconds);
+        Assert.Equal(3, cfg.MaskDurationSeconds);
+        Assert.Equal(5, cfg.OverlayDurationSeconds);
         // 遮罩显示人名、正文才是「抽到了……」这句话
         Assert.Equal("抽到了：{names}", cfg.OverlayTemplate);
         Assert.False(string.IsNullOrEmpty(cfg.MaskLeftIcon));
@@ -165,13 +167,12 @@ public class LuckyHistoryTests
         Assert.Equal(@"D:\tmp\h.json", cfg.ResolveHistoryPath());
     }
     [Fact]
-    public void 横幅默认不是完整时长_避免遮挡主界面()
+    public void 默认遮罩三秒横幅五秒_缩短后续提示时间()
     {
-        // 宿主 MainWindowLine.PreProcessNotificationContent 会无条件解引用 MaskContent，
-        // 传 null 会直接 NullReferenceException（1.0.0.14 的崩溃事故就是这么来的），
-        // 所以横幅无法完全不发。这里锁住"默认只闪现约 1 秒"这一约定。
+        // 宿主淡入有 0.2 秒延迟，遮罩至少要 1 秒；横幅 5 秒即可读完，不再长时间挡课表。
         var cfg = LuckyConfig.Sanitize(null);
-        Assert.False(cfg.EnableMask);
-        Assert.True(cfg.MaskDurationSeconds > 0);
+        Assert.Equal(3, cfg.MaskDurationSeconds);
+        Assert.Equal(5, cfg.OverlayDurationSeconds);
+        Assert.True(cfg.MaskDurationSeconds >= 1);
     }
 }

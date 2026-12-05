@@ -49,13 +49,34 @@ public class BellTimelineCalculatorTests
     public void Build_课间之后那节课生成四个时刻且时间正确()
     {
         var moments = BellTimelineCalculator.Build(
-            new[] { Break("B0", "07:50", "08:00"), Class("A", "08:00", "08:40") }, Default, Day);
+            new[] { Break("B0", "07:30", "08:00"), Class("A", "08:00", "08:40") }, Default, Day);
 
         Assert.Equal(4, moments.Count);
         Assert.Equal(TimeSpan.Parse("07:57"), TimeOf(Single(moments, BellMomentKind.PreClassNotice).At));
         Assert.Equal(TimeSpan.Parse("07:58"), TimeOf(Single(moments, BellMomentKind.PrepareBell).At));
         Assert.Equal(TimeSpan.Parse("08:00"), TimeOf(Single(moments, BellMomentKind.ClassOnNotice).At));
         Assert.Equal(TimeSpan.Parse("08:42"), TimeOf(Single(moments, BellMomentKind.ClassEnd).At));
+    }
+
+    [Fact]
+    public void Build_十分钟课间默认跳过预告但保留预备铃()
+    {
+        var moments = BellTimelineCalculator.Build(
+            new[] { Break("B", "09:25", "09:35"), Class("A", "09:35", "10:10") }, Default, Day);
+
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.PreClassNotice);
+        Assert.Equal(TimeSpan.Parse("09:33"), TimeOf(Single(moments, BellMomentKind.PrepareBell).At));
+    }
+
+    [Fact]
+    public void Build_打开选项后十分钟课间恢复预告()
+    {
+        var options = Default with { EnablePreNoticeFor10MinuteBreaks = true };
+        var moments = BellTimelineCalculator.Build(
+            new[] { Break("B", "09:25", "09:35"), Class("A", "09:35", "10:10") }, options, Day);
+
+        Assert.Equal(TimeSpan.Parse("09:32"), TimeOf(Single(moments, BellMomentKind.PreClassNotice).At));
+        Assert.Equal(TimeSpan.Parse("09:33"), TimeOf(Single(moments, BellMomentKind.PrepareBell).At));
     }
 
     [Fact]
@@ -138,7 +159,7 @@ public class BellTimelineCalculatorTests
     public void Build_课间槽位不产生事件()
     {
         var moments = BellTimelineCalculator.Build(
-            new[] { Break("B0", "07:50", "08:00"), Class("A", "08:00", "08:40") }, Default, Day);
+            new[] { Break("B0", "07:30", "08:00"), Class("A", "08:00", "08:40") }, Default, Day);
 
         Assert.Equal(4, moments.Count);
     }
@@ -160,9 +181,10 @@ public class BellTimelineCalculatorTests
     public void Build_预告越过课间起点时裁剪到课间中点()
     {
         // 预备 10 分钟 + 预告 1 分钟 = 11 分钟前 → 07:49，早于课间起点 07:50
+        var options = Default with { EnablePreNoticeFor10MinuteBreaks = true };
         var moments = BellTimelineCalculator.Build(
             new[] { Break("B0", "07:50", "08:00"), Class("A", "08:00", "08:40", prep: 600) },
-            Default, Day);
+            options, Day);
 
         Assert.Equal(TimeSpan.Parse("07:55"), TimeOf(Single(moments, BellMomentKind.PreClassNotice).At));
     }
@@ -170,7 +192,11 @@ public class BellTimelineCalculatorTests
     [Fact]
     public void Build_预告越过课间且策略为跳过时不产生预告()
     {
-        var options = Default with { PreNoticeOverflow = PreNoticeOverflowPolicy.Skip };
+        var options = Default with
+        {
+            EnablePreNoticeFor10MinuteBreaks = true,
+            PreNoticeOverflow = PreNoticeOverflowPolicy.Skip
+        };
         var moments = BellTimelineCalculator.Build(
             new[] { Break("B0", "07:50", "08:00"), Class("A", "08:00", "08:40", prep: 600) },
             options, Day);

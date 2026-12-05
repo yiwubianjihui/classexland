@@ -74,8 +74,9 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         _services = serviceProvider;
         // 命令层可能稍后由 AddCommandBridge 注册，这里用 IServiceProvider 安全解析，缺失也不抛。
         _dispatcher = serviceProvider.GetService(typeof(ICommandDispatcher)) as ICommandDispatcher;
+        // 默认关闭 Toast：上课期间改用课表最右侧的轻量状态组件，审计日志照常保留。
         _notifications = notifications ?? new RemoteNotificationService(
-            state, configStore, paths, audit, GetDashboardUrl);
+            state, configStore, paths, audit, GetDashboardUrl, toastAllowed: () => false);
         _mergeBase = mergeBase ?? new RemoteMergeBaseStore(paths);
     }
 
@@ -185,6 +186,24 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                     : _lastReport is { NeedApply: true } ? SyncState.UpdateAvailable
                     : version.Length > 0 ? SyncState.UpToDate
                     : SyncState.Idle;
+
+                // 待审是本地状态，不依赖「上次报告」：云端版本更新后报告可能被覆盖，
+                // 但只要本机内容仍与已上传副本一致，课表组件就该显示「待审」而不是反复提示上传。
+                var (pendingHash, _) = _state.LoadPendingUpload();
+                if (!string.IsNullOrEmpty(pendingHash) &&
+                    state is not (SyncState.Disabled or SyncState.Syncing or SyncState.Failed))
+                {
+                    try
+                    {
+                        var currentHash = RemoteLocalSnapshot.CombineHash(RemoteLocalSnapshot.HashAll(_paths));
+                        if (string.Equals(pendingHash, currentHash, StringComparison.Ordinal))
+                            state = SyncState.Pending;
+                    }
+                    catch
+                    {
+                        // 指纹读取失败时沿用报告状态，不影响宿主。
+                    }
+                }
                 return new RemotePublicStatus
                 {
                     Enabled = enabled,
@@ -198,6 +217,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                         SyncState.Failed => "同步失败",
                         SyncState.Uploaded => "上传成功",
                         SyncState.UpdateAvailable => "发现新版本",
+                        SyncState.Pending => "待审",
                         SyncState.UpToDate => "已同步",
                         _ => canSync ? "待同步" : "配置不完整"
                     },
@@ -668,7 +688,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 _state.MarkConflicts(manifest.Head, conflictFiles);
                 _audit.Log("merge-conflicts", string.Join("、", conflictFiles), ok: false);
                 _notifications.NotifySyncCompleted("merge-conflict", manifest.Version,
-                    $"冲突文件：{string.Join("、", conflictFiles.Take(3))}");
+                    $"冲突文件：{string.Join("、", conflictFiles.Take(3))}", manifest.Head);
                 return report;
             }
 
@@ -703,7 +723,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 $"version={manifest.Version} etag={manifest.ETag} merged={mergedFiles} conflicts={conflictFiles.Count}",
                 ok: report.Ok);
             if (report.Ok)
-                _notifications.NotifySyncCompleted("apply-ok", manifest.Version);
+                _notifications.NotifySyncCompleted("apply-ok", manifest.Version, null, manifest.Head);
             return report;
         }
         catch (Exception ex)
