@@ -65,6 +65,8 @@ public partial class BellSettingsPage : SettingsPageBase
             SelectBuiltInSound(SoundBuiltInCombo, _settings.BellSoundPath);
             UpdateSoundCustomVisibility();
             VolumeBox.Text = _settings.BellVolume.ToString("0.##");
+            RandomSoundCheck.IsChecked = _settings.RandomBellSoundEnabled;
+            RandomSoundPoolBox.Text = string.Join(",", _settings.RandomBellSoundPool);
             PreNoticeSoundCheck.IsChecked = _settings.PreNoticeSoundEnabled;
             PreNoticeSoundPathBox.Text = BuiltInBellSounds.TryParse(_settings.PreNoticeSoundPath, out _) ? "" : _settings.PreNoticeSoundPath;
             SelectBuiltInSound(PreNoticeBuiltInCombo, _settings.PreNoticeSoundPath);
@@ -211,6 +213,8 @@ public partial class BellSettingsPage : SettingsPageBase
         _settings.EnableBellSound = EnableSoundCheck.IsChecked == true;
         _settings.BellSoundPath = ResolveSoundPath(SoundBuiltInCombo, SoundPathBox.Text);
         _settings.BellVolume = Math.Clamp(ParseFloat(VolumeBox.Text, 0.8f), 0f, 1f);
+        _settings.RandomBellSoundEnabled = RandomSoundCheck.IsChecked == true;
+        _settings.RandomBellSoundPool = SplitList(RandomSoundPoolBox.Text);
         _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
         _settings.PreNoticeSoundPath = ResolveSoundPath(PreNoticeBuiltInCombo, PreNoticeSoundPathBox.Text);
         _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);

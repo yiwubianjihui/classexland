@@ -154,6 +154,8 @@ public sealed partial class BellSettings : ObservableRecipient
     private bool _keepAwake = true;
     private bool _enableBellSound = true;
     private string _bellSoundPath = "";
+    private bool _randomBellSoundEnabled = false;
+    private List<string> _randomBellSoundPool = new();
     private float _bellVolume = 0.8f;
     private bool _preNoticeSoundEnabled = false;
     private string _preNoticeSoundPath = "";
@@ -251,6 +253,20 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         get => _bellSoundPath;
         set => SetAndSave(ref _bellSoundPath, value);
+    }
+
+    /// <summary>开启后每次播放从候选池随机选一段；候选池为空时使用全部内置铃声。</summary>
+    public bool RandomBellSoundEnabled
+    {
+        get => _randomBellSoundEnabled;
+        set => SetAndSave(ref _randomBellSoundEnabled, value);
+    }
+
+    /// <summary>随机播放候选，元素与现有路径格式一致（builtin:名称 或文件路径）。</summary>
+    public IReadOnlyList<string> RandomBellSoundPool
+    {
+        get => _randomBellSoundPool;
+        set => SetAndSave(ref _randomBellSoundPool, NormalizeList(value));
     }
 
     public float BellVolume
@@ -606,6 +622,8 @@ public sealed partial class BellSettings : ObservableRecipient
         _keepAwake = loaded.KeepAwake;
         _enableBellSound = loaded.EnableBellSound;
         _bellSoundPath = loaded.BellSoundPath ?? "";
+        _randomBellSoundEnabled = loaded.RandomBellSoundEnabled;
+        _randomBellSoundPool = NormalizeList(loaded.RandomBellSoundPool);
         _bellVolume = loaded.BellVolume;
         _preNoticeSoundEnabled = loaded.PreNoticeSoundEnabled;
         _preNoticeSoundPath = loaded.PreNoticeSoundPath ?? "";
@@ -644,6 +662,8 @@ public sealed partial class BellSettings : ObservableRecipient
                 KeepAwake = _keepAwake,
                 EnableBellSound = _enableBellSound,
                 BellSoundPath = _bellSoundPath,
+                RandomBellSoundEnabled = _randomBellSoundEnabled,
+                RandomBellSoundPool = _randomBellSoundPool,
                 BellVolume = _bellVolume,
                 PreNoticeSoundEnabled = _preNoticeSoundEnabled,
                 PreNoticeSoundPath = _preNoticeSoundPath,
@@ -678,6 +698,8 @@ public sealed partial class BellSettings : ObservableRecipient
         public bool KeepAwake { get; set; } = true;
         public bool EnableBellSound { get; set; } = true;
         public string BellSoundPath { get; set; } = "";
+        public bool RandomBellSoundEnabled { get; set; } = false;
+        public List<string> RandomBellSoundPool { get; set; } = new();
         public float BellVolume { get; set; } = 0.8f;
         public bool PreNoticeSoundEnabled { get; set; } = false;
         public string PreNoticeSoundPath { get; set; } = "";

@@ -243,6 +243,10 @@ public static class DutyFeaturePolicy
         return true;
     }
 
+    /// <summary>没有值日人员时整块隐藏；编辑模式保留占位以便调整布局。</summary>
+    public static bool ShouldRenderComponent(bool hasContent, bool isManagementMode)
+        => hasContent || isManagementMode;
+
     public static bool CanShowDutyReminder(DutySettings settings) => settings.Enabled;
 
     public static bool CanShowClassEndReminder(DutySettings settings)

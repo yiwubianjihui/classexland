@@ -48,6 +48,10 @@
             </StackPanel>
             <TextBlock Text="音量（0-1）" />
             <TextBox x:Name="VolumeBox" Width="160" HorizontalAlignment="Left" />
+            <CheckBox x:Name="RandomSoundCheck" Content="随机播放铃声与提示音（每次从候选池随机选一段）" />
+            <TextBlock Text="随机候选池：builtin:名称 或文件路径，逗号分隔；留空表示全部内置铃声。"
+                       Opacity="0.7" TextWrapping="Wrap" />
+            <TextBox x:Name="RandomSoundPoolBox" Width="420" HorizontalAlignment="Left" />
 
             <Separator />
 
