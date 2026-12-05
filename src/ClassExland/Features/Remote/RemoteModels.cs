@@ -185,7 +185,9 @@ public enum SyncState
     UpToDate,
     UpdateAvailable,
     Failed,
-    Uploaded
+    Uploaded,
+    /// <summary>本机内容已提交云端待审，发布前不再重复上传/通知。</summary>
+    Pending
 }
 
 /// <summary>所有 remote.status / CLI / loopback 共用的公开状态，绝不包含凭据或配置原文。</summary>

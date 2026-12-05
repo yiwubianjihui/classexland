@@ -42,6 +42,10 @@ public sealed class ClassFlowSettings
     [JsonPropertyName("ConsecutiveText")]
     public string ConsecutiveText { get; set; } = "继续上课，请保持安静";
 
+    /// <summary>连堂衔接处遮罩上的大字；留空则只显示横幅。</summary>
+    [JsonPropertyName("ConsecutiveMaskText")]
+    public string ConsecutiveMaskText { get; set; } = "继续上课";
+
     [JsonPropertyName("ConsecutiveLinks")]
     public List<ConsecutiveClassLink> ConsecutiveLinks { get; set; } = new();
 
@@ -52,12 +56,20 @@ public sealed class ClassFlowSettings
     [JsonPropertyName("TutoringText")]
     public string TutoringText { get; set; } = "做题时间结束，开始讲课";
 
+    /// <summary>晚辅导分段处遮罩上的大字；留空则只显示横幅。</summary>
+    [JsonPropertyName("TutoringMaskText")]
+    public string TutoringMaskText { get; set; } = "开始讲课";
+
     [JsonPropertyName("TutoringBlocks")]
     public List<TutoringBlock> TutoringBlocks { get; set; } = new();
 
     /// <summary>提示条显示秒数。</summary>
     [JsonPropertyName("NoticeSeconds")]
     public int NoticeSeconds { get; set; } = 8;
+
+    /// <summary>遮罩大字显示秒数；0 表示不显示遮罩。宿主遮罩文字淡入有 0.2 秒延迟，低于 1 秒会看不到字。</summary>
+    [JsonPropertyName("MaskSeconds")]
+    public int MaskSeconds { get; set; } = 3;
 
     /// <summary>连堂与晚辅导期间不弹下课值日提醒。</summary>
     [JsonPropertyName("SuppressDutyReminder")]

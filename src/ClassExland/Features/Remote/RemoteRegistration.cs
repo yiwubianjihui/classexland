@@ -39,7 +39,9 @@ public static class RemoteRegistration
             sp.GetRequiredService<RemoteConfigStore>(),
             sp.GetRequiredService<Contracts.IPluginPaths>(),
             sp.GetRequiredService<RemoteAuditLogger>(),
-            () => sp.GetRequiredService<Bridge.BridgeEndpoint>().Ensure().WebUrl ?? ""));
+            () => sp.GetRequiredService<Bridge.BridgeEndpoint>().Ensure().WebUrl ?? "",
+            // 上课期间不弹 Toast：远程状态由课表最右侧的 RemoteStatusComponent 常驻展示。
+            toastAllowed: () => false));
 
         return services;
     }

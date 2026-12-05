@@ -20,6 +20,7 @@ public static class PreNoticeSoundPathResolver
 
         var path = configuredPath?.Trim();
         if (string.IsNullOrEmpty(path)) return null;
+        if (BuiltInBellSounds.TryParse(path, out _)) return path;
 
         // 配置里允许写正斜杠（跨平台编辑友好），但返回给文件 API 的路径要按当前平台规范化。
         if (Path.IsPathRooted(path)) return Path.GetFullPath(path);
@@ -38,6 +39,7 @@ public static class BellSoundPathResolver
     {
         var path = configuredPath?.Trim();
         if (string.IsNullOrEmpty(path)) return null;
+        if (BuiltInBellSounds.TryParse(path, out _)) return path;
         if (Path.IsPathRooted(path)) return Path.GetFullPath(path);
         var combined = Path.Combine(configDirectory, path.Replace('/', Path.DirectorySeparatorChar));
         return Path.GetFullPath(combined);
@@ -108,6 +110,13 @@ public sealed class BellSoundService
     {
         try
         {
+            if (!_settings.PreNoticeSoundEnabled) return;
+            if (BuiltInBellSounds.TryParse(_settings.PreNoticeSoundPath, out var builtIn))
+            {
+                PlayEmbedded(builtIn, (float)Math.Clamp(_settings.PreNoticeVolume, 0d, 1d), "预备铃提示音");
+                return;
+            }
+
             var path = ResolvePreNoticePath();
             if (string.IsNullOrEmpty(path)) return;
             if (!File.Exists(path))
@@ -136,6 +145,12 @@ public sealed class BellSoundService
 
     private void PlayCurrent()
     {
+        if (BuiltInBellSounds.TryParse(_settings.BellSoundPath, out var builtIn))
+        {
+            PlayEmbedded(builtIn, Math.Clamp(_settings.BellVolume, 0f, 1f), "预备铃");
+            return;
+        }
+
         var path = BellSoundPathResolver.Resolve(_settings.BellSoundPath, _paths.ConfigDirectory);
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
@@ -164,6 +179,33 @@ public sealed class BellSoundService
             try
             {
                 await using var stream = File.OpenRead(path);
+                await audio.PlayAudioAsync(stream, volume).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "{What}播放失败，已忽略。", what);
+            }
+        });
+    }
+
+    private void PlayEmbedded(BuiltInBellSound sound, float volume, string what)
+    {
+        if (_audio == null)
+        {
+            if (!_warnedMissingService)
+            {
+                _warnedMissingService = true;
+                _logger.LogWarning("宿主未提供 IAudioService，预备铃静音。");
+            }
+            return;
+        }
+
+        var audio = _audio;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var stream = BuiltInBellSounds.OpenRead(sound);
                 await audio.PlayAudioAsync(stream, volume).ConfigureAwait(false);
             }
             catch (Exception ex)

@@ -205,34 +205,39 @@ public sealed partial class RemoteSyncModule
         }
 
         var hashes = RemoteLocalSnapshot.HashAll(_paths);
-
-        // 同内容不重复上传：review 模式下上传不推进版本，轮询会反复看到「本地脏」。
         var contentHash = RemoteLocalSnapshot.CombineHash(hashes);
-        var lastHash = _state.LoadUploadedHash();
-        var lastUploadAt = _state.LoadLastUploadAt();
-        if (!force
-            && !string.IsNullOrEmpty(lastHash)
-            && string.Equals(lastHash, contentHash, StringComparison.Ordinal)
-            && lastUploadAt is { } uploadedAt
-            && DateTimeOffset.Now - uploadedAt < UploadThrottle)
-        {
-            result.Ok = true;
-            result.Version = _state.LoadLastUploadedVersion();
-            result.Message = $"与上次上传内容一致，{UploadThrottle.TotalMinutes:0} 分钟内不重复上传";
-            _audit.Log("upload-throttle", $"{message} -> 内容未变", ok: true);
-            return result;
-        }
 
-        // 失败也节流：1.0.0.25 曾因为核心配置被策略拒绝，每分钟重试一次并重复备份。
+        // review 模式下上传不推进服务端版本，轮询只与最新云端版本 diff：
+        // 光靠 5 分钟时间窗，过期后同一份内容会再次 POST 并再次通知，
+        // 表现就是「一直显示本地上传待审」。命中待审指纹时永久抑制，直到内容变化或手动上传。
+        var (pendingHash, pendingVersion) = _state.LoadPendingUpload();
         var (attemptHash, attemptAt) = _state.LoadUploadAttempt();
-        if (!force
-            && string.Equals(attemptHash, contentHash, StringComparison.Ordinal)
-            && attemptAt is { } attemptedAt
-            && DateTimeOffset.Now - attemptedAt < UploadThrottle)
+        var skip = RemoteUploadDedup.Decide(
+            contentHash,
+            _state.LoadUploadedHash(), _state.LoadLastUploadAt(),
+            attemptHash, attemptAt,
+            pendingHash, force, DateTimeOffset.Now, UploadThrottle);
+        switch (skip)
         {
-            result.Message = $"上次上传未成功，{UploadThrottle.TotalMinutes:0} 分钟内不重试";
-            _audit.Log("upload-retry-throttle", contentHash[..8], ok: false);
-            return result;
+            case UploadSkipReason.AlreadyPending:
+                result.Ok = true;
+                result.Pending = true;
+                result.Version = string.IsNullOrEmpty(pendingVersion)
+                    ? _state.LoadLastUploadedVersion() : pendingVersion;
+                result.Head = _state.LoadHead();
+                result.Message = "同内容已在云端待审，等待发布；本次不重复上传";
+                _audit.Log("upload-pending-dedup", $"{message} -> {RemoteNoticeDedup.Short(contentHash)}", ok: true);
+                return result;
+            case UploadSkipReason.UploadedThrottled:
+                result.Ok = true;
+                result.Version = _state.LoadLastUploadedVersion();
+                result.Message = $"与上次上传内容一致，{UploadThrottle.TotalMinutes:0} 分钟内不重复上传";
+                _audit.Log("upload-throttle", $"{message} -> 内容未变", ok: true);
+                return result;
+            case UploadSkipReason.AttemptThrottled:
+                result.Message = $"上次上传未成功，{UploadThrottle.TotalMinutes:0} 分钟内不重试";
+                _audit.Log("upload-retry-throttle", RemoteNoticeDedup.Short(contentHash), ok: false);
+                return result;
         }
         _state.MarkUploadAttempt(contentHash);
 
@@ -312,13 +317,13 @@ public sealed partial class RemoteSyncModule
             // review 模式：服务端收下内容但不推进版本，等管理页发布。
             if ((int)resp.StatusCode == 202)
             {
-                string pendingId = "", detail = "", pendingVersion = "", pendingHead = "";
+                string pendingId = "", detail = "", responseVersion = "", pendingHead = "";
                 try
                 {
                     using var doc = JsonDocument.Parse(raw);
                     if (doc.RootElement.TryGetProperty("pendingId", out var p)) pendingId = p.GetString() ?? "";
                     if (doc.RootElement.TryGetProperty("message", out var m)) detail = m.GetString() ?? "";
-                    if (doc.RootElement.TryGetProperty("version", out var v)) pendingVersion = v.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("version", out var v)) responseVersion = v.GetString() ?? "";
                     if (doc.RootElement.TryGetProperty("head", out var h)) pendingHead = h.GetString() ?? "";
                 }
                 catch { /* 非 JSON 时用通用文案 */ }
@@ -326,7 +331,7 @@ public sealed partial class RemoteSyncModule
                 result.Ok = true;
                 result.Pending = true;
                 result.PendingId = pendingId;
-                result.Version = pendingVersion;
+                result.Version = responseVersion;
                 result.Head = string.IsNullOrEmpty(pendingHead) ? _state.LoadHead() : pendingHead;
                 result.UploadedAt = DateTimeOffset.Now;
                 result.Message = string.IsNullOrEmpty(detail)
@@ -336,7 +341,7 @@ public sealed partial class RemoteSyncModule
             _state.ClearPendingUpload();
                 _state.MarkPendingUpload(contentHash, result.Version);
                 _audit.Log("upload-pending", $"{message} pending={pendingId}", ok: true);
-                _notifications.NotifySyncCompleted("upload-pending", result.Version);
+                _notifications.NotifySyncCompleted("upload-pending", result.Version, null, contentHash);
                 return result;
             }
 
@@ -379,7 +384,7 @@ public sealed partial class RemoteSyncModule
             result.Message = $"已上传 {result.Files.Count} 个配置（{message}）";
             _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
             _audit.Log("upload", $"{message} files={result.Files.Count} head={result.Head[..Math.Min(12, result.Head.Length)]}", ok: true);
-            _notifications.NotifySyncCompleted("upload-ok", result.Version);
+            _notifications.NotifySyncCompleted("upload-ok", result.Version, null, contentHash);
             return result;
         }
         catch (Exception ex)

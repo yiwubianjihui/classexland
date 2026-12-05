@@ -13,8 +13,14 @@ if hasattr(sys.stdout, "reconfigure"):
 BELL_GUID = "a7e3c1b4-6d52-4f08-9c31-8b0e5a2d7f64"
 NO_PREP_BREAKS = {
     ("14:15:00", "14:30:00"),
+    ("15:10:00", "15:15:00"),
     ("21:30:00", "21:35:00"),
     ("17:10:00", "17:45:00"),
+}
+BUILTIN_SOUNDS = {
+    "builtin:我和我的祖国", "builtin:春日影", "builtin:兰亭序", "builtin:冬（维瓦尔第）",
+    "builtin:晨曲", "builtin:晴天", "builtin:书店女孩", "builtin:月茶会", "builtin:江南",
+    "builtin:爱在西元前", "builtin:相遇天使", "builtin:轻飘飘时间", "builtin:雨（久石让）",
 }
 # 与运行时 BellTimelineCalculator.LunchBreakMinimum 一致：课间达到 60 分钟即视为午休。
 LUNCH_BREAK_MINUTES = 60
@@ -38,7 +44,7 @@ def break_prep_seconds(break_minutes: int | None, break_name: str) -> int | None
     """
     if break_minutes is None or break_minutes >= LUNCH_BREAK_MINUTES:
         return None
-    if "午休" in break_name or "间操" in break_name:
+    if "午休" in break_name or "间操" in break_name or "眼保健操" in break_name:
         return None
     if break_minutes == 10:
         return 120
@@ -94,22 +100,67 @@ def verify_room(root: Path, room: str) -> dict:
     checks: list[dict] = []
     if len(layouts) != 1:
         return {"room": room, "ok": False, "errors": [f"平日时间布局数量={len(layouts)}"], "checks": []}
+    saturday_layouts = [item for item in profile.get("TimeLayouts", {}).values() if item.get("Name") == "周六"]
+    if len(saturday_layouts) != 1:
+        errors.append(f"周六时间布局数量={len(saturday_layouts)}")
+        saturday_slots = []
+    else:
+        saturday_slots = saturday_layouts[0].get("Layouts") or []
+        saturday_class = next((slot for slot in saturday_slots
+                               if slot.get("StartTime") == "11:30:00" and slot.get("TimeType") == 0), None)
+        saturday_lunch = next((slot for slot in saturday_slots
+                               if slot.get("StartTime") == "12:12:00" and slot.get("TimeType") == 1), None)
+        saturday_divider = next((slot for slot in saturday_slots
+                                 if slot.get("StartTime") == "12:12:00" and slot.get("TimeType") == 2), None)
+        saturday_last = next((slot for slot in saturday_slots
+                              if slot.get("StartTime") == "15:05:00" and slot.get("TimeType") == 0), None)
+        if not saturday_class or saturday_class.get("EndTime") != "12:12:00":
+            errors.append("周六 11:30 上课段应于 12:12 结束")
+        if not saturday_lunch or saturday_lunch.get("EndTime") != "13:25:00":
+            errors.append("周六午休应为 12:12-13:25")
+        if not saturday_divider or saturday_divider.get("EndTime") != "12:12:00":
+            errors.append("周六 12:12 分割线应位于 12:12")
+        if not saturday_last or saturday_last.get("EndTime") != "17:02:00":
+            errors.append("周六最后一段应保持 17:02 结束")
 
-    # 预备铃前 60 秒提示音：19 班开、20 班关；启用时音频文件必须真实存在。
+    # 铃声：所有预备铃静音；只有 19 班在预备铃前 60 秒播预告音（含 10 分钟课间）。
     plugin_dir = data / "Config" / "Plugins" / "yibianhui.classexland"
+    if options.get("EnableBellSound") is not False:
+        errors.append("预备铃不应播放音频（EnableBellSound=false）")
     pre_notice_on = bool(options.get("PreNoticeSoundEnabled"))
-    if room == "19" and not pre_notice_on:
-        errors.append("19 班应启用预备铃前提示音（PreNoticeSoundEnabled=true）")
-    if room == "20" and pre_notice_on:
-        errors.append("20 班不应启用预备铃前提示音（PreNoticeSoundEnabled=false）")
+    if room == "19":
+        if not pre_notice_on:
+            errors.append("19 班应启用预备铃前提示音（PreNoticeSoundEnabled=true）")
+        if options.get("EnablePreNoticeFor10MinuteBreaks") is not True:
+            errors.append("19 班 10 分钟课间也应有预备铃前提示音（EnablePreNoticeFor10MinuteBreaks=true）")
+        if int(options.get("PreNoticeLeadSeconds", 0)) != 60:
+            errors.append("预备铃前提示音应提前 60 秒（PreNoticeLeadSeconds=60）")
+    if room == "20":
+        if pre_notice_on:
+            errors.append("20 班不应启用预备铃前提示音（PreNoticeSoundEnabled=false）")
+        if options.get("EnablePreNoticeFor10MinuteBreaks") is not False:
+            errors.append("20 班 10 分钟课间提示音应保持关闭（EnablePreNoticeFor10MinuteBreaks=false）")
     if pre_notice_on:
         rel = (options.get("PreNoticeSoundPath") or "").strip()
         if not rel:
             errors.append("PreNoticeSoundPath 为空，无法播放预备铃提示音")
+        elif rel in BUILTIN_SOUNDS:
+            pass
         elif not (plugin_dir / rel).exists():
             errors.append(f"预备铃提示音文件不存在：{rel}")
 
     slots = layouts[0].get("Layouts") or []
+    eye = next((slot for slot in slots if slot.get("StartTime") == "15:10:00"), None)
+    afternoon_break = next((slot for slot in slots if slot.get("StartTime") == "15:15:00"), None)
+    if not eye or eye.get("EndTime") != "15:15:00" or eye.get("TimeType") != 1 or eye.get("BreakName") != "眼保健操":
+        errors.append("平日 15:10-15:15 应为眼保健操课间")
+    if not afternoon_break or afternoon_break.get("EndTime") != "15:25:00" or afternoon_break.get("TimeType") != 1 or afternoon_break.get("BreakName") != "课间":
+        errors.append("平日 15:15-15:25 应为课间")
+    if "眼保健操" not in (options.get("NoPrepBreakNames") or []):
+        errors.append("NoPrepBreakNames 应包含眼保健操")
+    if room == "19" and (options.get("PreNoticeSoundPath") or "").strip() != "builtin:晴天":
+        errors.append("19 班预备铃前提示音应使用内置铃声 builtin:晴天")
+
     for index, slot in enumerate(slots):
         if slot.get("TimeType") != 0:
             continue
@@ -200,6 +251,14 @@ def verify_room(root: Path, room: str) -> dict:
                 f"{end} 放学边界校验失败：结束于该时刻的上课段 {len(matches)} 个，"
                 f"delay={delay}, actual={actual}, expected={expected}"
             )
+
+    # 上课界面最右侧的远程同步状态组件（图标 + 短文字，替代频繁 Toast）。
+    component_path = data / "Config" / "ComponentLayouts" / "Default.json"
+    if not component_path.exists():
+        errors.append("缺少上课组件布局 Default.json")
+    elif "c4f2a8b1-9d37-4e6a-8b15-2f70d9a3c6e4" not in component_path.read_text(
+            encoding="utf-8-sig").lower():
+        errors.append("上课布局缺少远程同步状态组件 C4F2A8B1-9D37-4E6A-8B15-2F70D9A3C6E4")
 
     return {"room": room, "ok": not errors, "errors": errors, "checks": checks}
 

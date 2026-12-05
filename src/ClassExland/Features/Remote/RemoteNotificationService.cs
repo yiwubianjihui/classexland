@@ -22,6 +22,7 @@ public sealed class RemoteNotificationService
     private readonly RemoteAuditLogger _audit;
     private readonly Func<string> _dashboardUrlProvider;
     private readonly Action<string> _toastSender;
+    private readonly Func<bool> _toastAllowed;
     private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
 
@@ -32,28 +33,44 @@ public sealed class RemoteNotificationService
         RemoteAuditLogger audit,
         Func<string> dashboardUrlProvider,
         Action<string>? toastSender = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<bool>? toastAllowed = null)
     {
         _state = state;
         _configStore = configStore;
         _audit = audit;
         _dashboardUrlProvider = () => configStore.Load().Loopback.Enabled ? dashboardUrlProvider() : "";
         _toastSender = toastSender ?? SendToast;
+        _toastAllowed = toastAllowed ?? (() => true);
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
-    /// 同步完成通知：上传待审 / 上传成功 / 应用成功 / 失败，60 秒内只弹一条（合并窗口）。
+    /// 同步完成通知：上传待审 / 上传成功 / 应用成功 / 失败，60 秒内只弹一条（合并窗口）；
+    /// 传入 <paramref name="dedupKey"/>（内容指纹）后，同一份内容即使超过合并窗口也不再重复通知。
     /// 与 <see cref="NotifyConfigurationApplied"/> 的 10 分钟冷却互不干扰，各记各的时间。
     /// </summary>
-    public bool NotifySyncCompleted(string kind, string? version = null, string? detail = null)
+    public bool NotifySyncCompleted(string kind, string? version = null, string? detail = null, string? dedupKey = null)
     {
         if (!OperatingSystem.IsWindows()) return false;
         if (string.IsNullOrWhiteSpace(kind)) kind = "done";
+        if (!_toastAllowed())
+        {
+            // 上课期间由课表最右侧的状态组件承载，Toast 全部关闭，只留审计。
+            _audit.Log("notify-suppressed", $"sync-completed kind={kind}", ok: true);
+            return false;
+        }
 
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
+            var (_, lastKey, _) = _state.LoadLastSyncNotice();
+            if (RemoteNoticeDedup.ShouldSkip(lastKey, dedupKey))
+            {
+                _audit.Log("notify-dedup", $"kind={kind}，内容 {RemoteNoticeDedup.Short(dedupKey)} 已通知过", ok: true);
+                return false;
+            }
+
             var last = _state.LoadLastSyncNoticeAt();
             if (last is not null && now - last.Value.UtcDateTime < MergeWindow)
             {
@@ -75,7 +92,7 @@ public sealed class RemoteNotificationService
                 _ => ("远程同步完成", string.IsNullOrWhiteSpace(detail) ? "本次同步已完成。" : TruncateForToast(detail))
             };
 
-            if (!_state.TryMarkSyncNotice(kind, now))
+            if (!_state.TryMarkSyncNotice(kind, now, dedupKey))
             {
                 _audit.Log("notify-skip", "同步通知状态写入失败，本次不通知", ok: false);
                 return false;
@@ -110,6 +127,11 @@ public sealed class RemoteNotificationService
     {
         if (!syncSucceeded || !configurationChanged || string.IsNullOrWhiteSpace(version)) return false;
         if (!OperatingSystem.IsWindows()) return false;
+        if (!_toastAllowed())
+        {
+            _audit.Log("notify-suppressed", $"configuration-version={version}", ok: true);
+            return false;
+        }
 
         lock (_gate)
         {

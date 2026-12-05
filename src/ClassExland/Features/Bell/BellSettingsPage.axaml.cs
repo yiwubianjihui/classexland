@@ -41,6 +41,8 @@ public partial class BellSettingsPage : SettingsPageBase
         InitializeComponent();
         DataContext = this;
         SlotList.ItemsSource = _slotRows;
+        PopulateBuiltInSounds(SoundBuiltInCombo);
+        PopulateBuiltInSounds(PreNoticeBuiltInCombo);
         LoadToUi();
         LoadSlotRows();
     }
@@ -54,13 +56,19 @@ public partial class BellSettingsPage : SettingsPageBase
             PrepSecondsBox.Text = _settings.DefaultPrepSeconds.ToString();
             ClassEndDelayBox.Text = _settings.ClassEndDelaySeconds.ToString();
             PreNoticeLeadBox.Text = _settings.PreNoticeLeadSeconds.ToString();
+            TenMinutePreNoticeCheck.IsChecked = _settings.EnablePreNoticeFor10MinuteBreaks;
             MakeupWindowBox.Text = _settings.MakeupWindowSeconds.ToString();
             OverflowCombo.SelectedIndex = (int)_settings.PreNoticeOverflow;
             EnableSoundCheck.IsChecked = _settings.EnableBellSound;
-            SoundPathBox.Text = _settings.BellSoundPath;
+            // 内置铃声不把 "builtin:xxx" 写进路径框；切回自定义时由用户填写或选择文件。
+            SoundPathBox.Text = BuiltInBellSounds.TryParse(_settings.BellSoundPath, out _) ? "" : _settings.BellSoundPath;
+            SelectBuiltInSound(SoundBuiltInCombo, _settings.BellSoundPath);
+            UpdateSoundCustomVisibility();
             VolumeBox.Text = _settings.BellVolume.ToString("0.##");
             PreNoticeSoundCheck.IsChecked = _settings.PreNoticeSoundEnabled;
-            PreNoticeSoundPathBox.Text = _settings.PreNoticeSoundPath;
+            PreNoticeSoundPathBox.Text = BuiltInBellSounds.TryParse(_settings.PreNoticeSoundPath, out _) ? "" : _settings.PreNoticeSoundPath;
+            SelectBuiltInSound(PreNoticeBuiltInCombo, _settings.PreNoticeSoundPath);
+            UpdatePreNoticeCustomVisibility();
             PreNoticeVolumeBox.Text = _settings.PreNoticeVolume.ToString("0.##");
             BreakRulesBox.Text = string.Join(",", _settings.BreakPrepRules
                 .OrderBy(r => r.BreakMinutes)
@@ -197,13 +205,14 @@ public partial class BellSettingsPage : SettingsPageBase
         _settings.DefaultPrepSeconds = Math.Clamp(ParseInt(PrepSecondsBox.Text, 120), 0, 3600);
         _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 120), 0, 300);
         _settings.PreNoticeLeadSeconds = Math.Clamp(ParseInt(PreNoticeLeadBox.Text, 60), 0, 600);
+        _settings.EnablePreNoticeFor10MinuteBreaks = TenMinutePreNoticeCheck.IsChecked == true;
         _settings.MakeupWindowSeconds = Math.Clamp(ParseInt(MakeupWindowBox.Text, 1800), 0, 86400);
         _settings.PreNoticeOverflow = (PreNoticeOverflowPolicy)Math.Clamp(OverflowCombo.SelectedIndex, 0, 2);
         _settings.EnableBellSound = EnableSoundCheck.IsChecked == true;
-        _settings.BellSoundPath = SoundPathBox.Text?.Trim() ?? "";
+        _settings.BellSoundPath = ResolveSoundPath(SoundBuiltInCombo, SoundPathBox.Text);
         _settings.BellVolume = Math.Clamp(ParseFloat(VolumeBox.Text, 0.8f), 0f, 1f);
         _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
-        _settings.PreNoticeSoundPath = PreNoticeSoundPathBox.Text?.Trim() ?? "";
+        _settings.PreNoticeSoundPath = ResolveSoundPath(PreNoticeBuiltInCombo, PreNoticeSoundPathBox.Text);
         _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);
         _settings.SetBreakPrepRules(ParseBreakRules(BreakRulesBox.Text));
         _settings.LunchBreakMinutes = Math.Clamp(ParseInt(LunchBreakBox.Text, 60), 1, 600);
@@ -218,6 +227,99 @@ public partial class BellSettingsPage : SettingsPageBase
         _timeline.InvalidateSchedule();
         _patcher.Refresh();
         UpdatePatchStatus();
+    }
+
+    private static void PopulateBuiltInSounds(ComboBox combo)
+    {
+        foreach (var sound in BuiltInBellSounds.All)
+        {
+            combo.Items.Add(new ComboBoxItem
+            {
+                Content = sound.Name,
+                Tag = BuiltInBellSounds.GetPath(sound.Name)
+            });
+        }
+    }
+
+    private static void SelectBuiltInSound(ComboBox combo, string path)
+    {
+        combo.SelectedIndex = 0;
+        for (var i = 1; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Tag as string, path, StringComparison.Ordinal))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
+    private static string ResolveSoundPath(ComboBox combo, string? customPath)
+    {
+        if (combo.SelectedItem is ComboBoxItem item &&
+            !string.IsNullOrEmpty(item.Tag as string))
+        {
+            return item.Tag!.ToString()!;
+        }
+
+        return customPath?.Trim() ?? "";
+    }
+
+    private static bool IsCustomSoundSelected(ComboBox combo) =>
+        combo.SelectedItem is not ComboBoxItem item || string.IsNullOrEmpty(item.Tag as string);
+
+    /// <summary>只有「自定义（使用下方路径）」项才显示路径框、选择文件与试听按钮。</summary>
+    private void UpdateSoundCustomVisibility()
+    {
+        var visible = IsCustomSoundSelected(SoundBuiltInCombo);
+        SoundCustomPanel.IsVisible = visible;
+        SoundPathBox.IsVisible = visible;
+        ButtonPickSound.IsVisible = visible;
+        ButtonTestSound.IsVisible = visible;
+    }
+
+    private void UpdatePreNoticeCustomVisibility()
+    {
+        var visible = IsCustomSoundSelected(PreNoticeBuiltInCombo);
+        PreNoticeCustomPanel.IsVisible = visible;
+        PreNoticeSoundPathBox.IsVisible = visible;
+        ButtonPickPreNotice.IsVisible = visible;
+        ButtonTestPreNotice.IsVisible = visible;
+    }
+
+    private void SoundBuiltInCombo_OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
+        UpdateSoundCustomVisibility();
+
+    private void PreNoticeBuiltInCombo_OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
+        UpdatePreNoticeCustomVisibility();
+
+    private async void ButtonPickSound_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new OpenFileDialog { Title = "选择铃声文件", AllowMultiple = false };
+            var files = await dialog.ShowAsync(TopLevel.GetTopLevel(this) as Window);
+            if (files is { Length: > 0 }) SoundPathBox.Text = files[0];
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"选择铃声文件失败：{ex.Message}";
+        }
+    }
+
+    private async void ButtonPickPreNotice_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new OpenFileDialog { Title = "选择预备铃前提示音文件", AllowMultiple = false };
+            var files = await dialog.ShowAsync(TopLevel.GetTopLevel(this) as Window);
+            if (files is { Length: > 0 }) PreNoticeSoundPathBox.Text = files[0];
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"选择提示音文件失败：{ex.Message}";
+        }
     }
 
     private static int ParseInt(string? text, int fallback) =>

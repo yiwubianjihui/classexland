@@ -24,6 +24,8 @@ public static class LayoutRegistration
 
         // 设置入口统一由 Plugin 注册到 ClassExlandSettingsPage 的“界面切换”标签。
         services.AddComponent<CountdownComponent, CountdownComponentSettings>();
+        // 远程状态是只读的轻量组件；默认放在上课课表最右侧，不弹 Toast。
+        services.AddComponent<RemoteStatusComponent, RemoteStatusComponentSettings>();
         return services;
     }
 }

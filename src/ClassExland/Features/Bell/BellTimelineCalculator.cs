@@ -32,6 +32,8 @@ public sealed record BellTimelineOptions
     public int PrepSecondsDefault { get; init; } = 120;
     public int ClassEndDelaySeconds { get; init; } = 120;
     public int PreNoticeLeadSeconds { get; init; } = 60;
+    /// <summary>10 分钟课间是否也生成预备铃前提醒；默认关闭。</summary>
+    public bool EnablePreNoticeFor10MinuteBreaks { get; init; } = false;
     public PreNoticeOverflowPolicy PreNoticeOverflow { get; init; } = PreNoticeOverflowPolicy.ClipToMidpoint;
     public int MakeupWindowSeconds { get; init; } = 1800;
 
@@ -188,8 +190,9 @@ public static class BellTimelineCalculator
 
             if (afterBreak)
             {
-                var addNotice = true;
-                if (noticeAt < previousBreak!.Start)
+                var isTenMinuteBreak = previousBreak!.End - previousBreak.Start == TimeSpan.FromMinutes(10);
+                var addNotice = !isTenMinuteBreak || options.EnablePreNoticeFor10MinuteBreaks;
+                if (addNotice && noticeAt < previousBreak.Start)
                 {
                     switch (options.PreNoticeOverflow)
                     {

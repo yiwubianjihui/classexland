@@ -24,7 +24,6 @@ namespace ClassExland.Features.Bell;
     "预备铃预告与预备铃提醒；文案可用各科目的上课提示。")]
 public sealed class BellNotificationProvider : NotificationProviderBase
 {
-    private static readonly TimeSpan MaskDuration = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan OverlayDuration = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(2);
 
@@ -75,13 +74,8 @@ public sealed class BellNotificationProvider : NotificationProviderBase
             if (string.IsNullOrWhiteSpace(text)) return;
 
             // 统一不遮罩：只让顶部横幅变蓝，不铺全屏蓝底（宿主会闪一下很刺眼）。
-            // MaskContent 必须非 null —— 宿主 MainWindowLine 会无条件解引用它。
-            var request = new NotificationRequest
-            {
-                MaskContent = NotificationMaskFactory.OverlayOnly(),
-                OverlayContent = NotificationContent.CreateSimpleTextContent(
-                    text, x => x.Duration = OverlayDuration)
-            };
+            // 铃声由插件自己的提示音负责，宿主提醒音效在工厂里关掉，避免双响。
+            var request = NotificationRequestFactory.Banner(text, OverlayDuration);
 
             CancelActive();
             _activeRequest = request;

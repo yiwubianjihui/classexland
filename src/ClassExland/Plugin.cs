@@ -36,6 +36,9 @@ public class Plugin : PluginBase
         var dutySettings = DutyService.Load(paths);
         services.AddSingleton(dutySettings);
 
+        services.AddSingleton<HostConfigWriteGuard>();
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<HostConfigWriteGuard>());
+
         // 连堂/晚辅导要在 Bell 之前注册：铃声时间线构建时会读这份配置。
         services.AddClassFlow();
         services.AddBell();

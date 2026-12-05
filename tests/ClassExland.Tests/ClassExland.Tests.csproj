@@ -25,6 +25,11 @@
     -->
     <PackageReference Include="ClassIsland.Shared" Version="2.0.0.2" />
     <!--
+      通知构造的回归测试要真的实例化宿主的 NotificationRequest / NotificationContent，
+      光有 Shared 不够；这里按插件编译时用的同一版本引入 Core 的运行时资产（仅测试需要）。
+    -->
+    <PackageReference Include="ClassIsland.Core" Version="2.0.0.2" />
+    <!--
       ClassIsland.Shared 2.0.0.2 的元数据引用了 System.Text.Json 9.0.0.0，
       而测试宿主是 .NET 8，框架自带的 8.x 版本号对不上。补上 9.x 让它复制到输出目录；
       宿主 ClassIsland 自己也带了这个 DLL，插件运行时不依赖这条。

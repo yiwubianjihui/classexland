@@ -95,6 +95,26 @@ public class BellSettingsLoadTests
     }
 
     [Fact]
+    public void 十分钟课间预告开关旧配置默认关闭且可保存恢复()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cex-bell-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new Paths(root);
+            Prepare(paths, OptionsTemplate.Replace("{MODE}", "\"ByBreak\""));
+            var settings = new BellSettings(paths);
+            Assert.False(settings.EnablePreNoticeFor10MinuteBreaks);
+
+            settings.EnablePreNoticeFor10MinuteBreaks = true;
+            var reloaded = new BellSettings(new Paths(root));
+            Assert.True(reloaded.EnablePreNoticeFor10MinuteBreaks);
+            Assert.Contains("\"EnablePreNoticeFor10MinuteBreaks\": true",
+                File.ReadAllText(paths.Get("bell-options.json")));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
     public void 读取失败后Save不覆盖原文件()
     {
         var root = Path.Combine(Path.GetTempPath(), "cex-bell-" + Guid.NewGuid().ToString("N"));
