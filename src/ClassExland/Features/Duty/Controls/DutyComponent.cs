@@ -92,7 +92,10 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
             var text = string.Join(" · ", parts);
             if (view != null && view.Items.Count > Settings.MaxItems) text += " …";
 
-            var isEmpty = string.IsNullOrWhiteSpace(text);
+            // 「无人」不只等于没有时段：时段存在但人员全为空/空白时也要整块隐藏。
+            var hasPeople = view?.Items.Any(item =>
+                item.Persons.Any(person => !string.IsNullOrWhiteSpace(person.Name))) == true;
+            var isEmpty = !hasPeople || string.IsNullOrWhiteSpace(text);
             TitleText.Text = Settings.Title;
             BadgeText.Text = view == null ? "" : $"[{view.SlotLabel}]";
             BadgeText.IsVisible = !isEmpty && _dutyService.Settings.ShowSlotBadge;
@@ -108,7 +111,7 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
                 Settings,
                 _lessonsService.CurrentState,
                 _componentsService.IsManagementMode)
-                && (!isEmpty || !string.IsNullOrWhiteSpace(Settings.Title));
+                && DutyFeaturePolicy.ShouldRenderComponent(!isEmpty, _componentsService.IsManagementMode);
 
             RootCard.IsVisible = visible;
         }

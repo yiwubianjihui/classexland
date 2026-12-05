@@ -47,6 +47,28 @@ public static class BellSoundPathResolver
 }
 
 /// <summary>
+/// 随机铃声选曲：纯函数，候选池为空时退化为全部内置铃声。
+/// 关闭时返回 null，调用方继续用配置的固定路径。
+/// </summary>
+public static class BellSoundRandomizer
+{
+    public static IReadOnlyList<string> AllBuiltInPaths { get; } =
+        BuiltInBellSounds.All.Select(sound => BuiltInBellSounds.GetPath(sound.Name)).ToArray();
+
+    public static string? Pick(bool enabled, IReadOnlyList<string>? pool, Random? random = null)
+    {
+        if (!enabled) return null;
+        var candidates = (pool ?? Array.Empty<string>())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (candidates.Length == 0) candidates = AllBuiltInPaths.ToArray();
+        return candidates[(random ?? Random.Shared).Next(candidates.Length)];
+    }
+}
+
+/// <summary>
 /// 预备铃声音：完全走宿主 IAudioService，不自带任何音频解码逻辑。
 /// 宿主未提供音频服务或配置缺失时静默降级为无声音，绝不抛异常导致插件被禁用。
 /// </summary>
@@ -56,6 +78,7 @@ public sealed class BellSoundService
     private readonly IPluginPaths _paths;
     private readonly ILogger<BellSoundService> _logger;
     private readonly IAudioService? _audio;
+    private readonly Random _random = new();
     private bool _warnedMissingService;
 
     public BellSoundService(BellSettings settings, IPluginPaths paths, ILogger<BellSoundService> logger)
@@ -111,13 +134,16 @@ public sealed class BellSoundService
         try
         {
             if (!_settings.PreNoticeSoundEnabled) return;
-            if (BuiltInBellSounds.TryParse(_settings.PreNoticeSoundPath, out var builtIn))
+            var configured = BellSoundRandomizer.Pick(
+                _settings.RandomBellSoundEnabled, _settings.RandomBellSoundPool, _random)
+                ?? _settings.PreNoticeSoundPath;
+            if (BuiltInBellSounds.TryParse(configured, out var builtIn))
             {
                 PlayEmbedded(builtIn, (float)Math.Clamp(_settings.PreNoticeVolume, 0d, 1d), "预备铃提示音");
                 return;
             }
 
-            var path = ResolvePreNoticePath();
+            var path = PreNoticeSoundPathResolver.Resolve(true, configured, _paths.ConfigDirectory);
             if (string.IsNullOrEmpty(path)) return;
             if (!File.Exists(path))
             {
@@ -145,13 +171,16 @@ public sealed class BellSoundService
 
     private void PlayCurrent()
     {
-        if (BuiltInBellSounds.TryParse(_settings.BellSoundPath, out var builtIn))
+        var configured = BellSoundRandomizer.Pick(
+            _settings.RandomBellSoundEnabled, _settings.RandomBellSoundPool, _random)
+            ?? _settings.BellSoundPath;
+        if (BuiltInBellSounds.TryParse(configured, out var builtIn))
         {
             PlayEmbedded(builtIn, Math.Clamp(_settings.BellVolume, 0f, 1f), "预备铃");
             return;
         }
 
-        var path = BellSoundPathResolver.Resolve(_settings.BellSoundPath, _paths.ConfigDirectory);
+        var path = BellSoundPathResolver.Resolve(configured, _paths.ConfigDirectory);
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _logger.LogInformation("未配置有效的铃声文件，跳过播放。");
