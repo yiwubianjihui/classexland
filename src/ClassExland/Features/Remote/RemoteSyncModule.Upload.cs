@@ -603,8 +603,17 @@ public sealed partial class RemoteSyncModule
                 {
                     Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
                 };
+                // command.php 与 manifest/command 拉取一样要求 Bearer；漏掉会 401，
+                // 指令永远无法从服务端队列移除，只能靠本地 id 去重掩盖。
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cfg.BearerToken);
+                var version = typeof(RemoteSyncModule).Assembly.GetName().Version?.ToString();
+                if (!string.IsNullOrEmpty(version))
+                    request.Headers.TryAddWithoutValidation("X-ClassExland-Version", version);
                 return request;
-            }, ct).ConfigureAwait(false);
+            // 高危命令（plugin.update / host.restart）执行成功后宿主会立刻退出，
+            // 传入的 ct 会被关闭流程取消，ACK 来不及发出，指令永远留在服务端队列。
+            // 这里用独立 token 保证 ACK 在退出前完成。
+            }, CancellationToken.None).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 _audit.Log("command-ack-fail", $"HTTP {(int)resp.StatusCode}", ok: false);
         }
