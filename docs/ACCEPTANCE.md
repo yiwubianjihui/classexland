@@ -60,7 +60,7 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 > `:115-:122` 把同一个值写进 Release 正文的 `CLASSISLAND_PKG_MD5` 块，`tools/verify_release_assets.py:238-244`
 > 再按「cipx ↔ MD5SUMS ↔ RELEASE_NOTES」三者互相核对；不要用本地构建的哈希去核对线上产物。
 
-## A. 静态与构建（可自动化，全部本次复跑通过）
+## A. 静态与构建（可自动化项本次全部复跑通过；唯一未勾选的是「构建产物与包哈希」，已改为说明性条目，见该条）
 
 - [x] **8 个功能模块注册齐全**：`AddClassFlow` / `AddBell` / `AddDuty` / `AddLayout` / `AddRemoteSync` / `AddPluginUpdate` / `AddLucky` / `AddCommandBridge` —— `src/ClassExland/Plugin.cs:43-50`。
       *（原清单写「5 个注册扩展」已过时：ClassFlow、PluginUpdate、Lucky 为后续新增。）*
@@ -283,7 +283,7 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `LocalHashes`/`AppliedCommandIds`/`ConflictFiles` 写成 `null` 是真实输入（人工改过、别的工具产出、
       旧版本字段缺省）。`System.Text.Json` 会反序列化成 null 集合，而 `StateDoc.Clone()` 原先直接
       `new Dictionary<>(null)` → `ArgumentNullException` 在 `ReadUnsafe` 的 catch 里**再抛一次**，
-      异常逃出读取路径，整个远程同步不可用。现在 `ReadUnsafe:437-465` 反序列化后立即
+      异常逃出读取路径，整个远程同步不可用。现在 `ReadUnsafe:437-481` 反序列化后立即
       `doc.NormalizeCollections()`（`StateDoc.NormalizeCollections:555`，`??= new(...)`），
       `Clone:541` 也改为逐字段判空（含 `CloneHashes`），catch 里再套一层 try——
       回退快照本身失败就置 `_readFailed` 返回 null，**绝不把异常抛给调用方**。
@@ -292,7 +292,7 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       （这条同时证明 P2-2 没有把 1.0.0.45 的快照回退机制打掉）、空对象/缺字段 JSON 同样可用、
       待审抑制在 null 集合文件上仍然生效。把 `NormalizeCollections` 调用去掉，5 项全部以
       `ArgumentNullException` 失败（已实跑验证，是真正的缺陷复现）。
-- [x] **状态文件读失败不再伪装成「无变化」**（1.0.0.45）：`RemoteStateStore.cs:437-465`（`ReadUnsafe`
+- [x] **状态文件读失败不再伪装成「无变化」**（1.0.0.45）：`RemoteStateStore.cs:437-481`（`ReadUnsafe`
       记住最后一次成功的文档 `Snapshot()`（`:41`）并按 mtime+长度缓存；读失败返回上一份并置
       `LastReadFailed`）、`RemoteModels.cs:220`（`StateReadFailed`）、
       `RemoteSyncModule.cs:217`（`BuildStatus` 单次读取）、`:273`、`:317`（显示「状态读取失败」）。
