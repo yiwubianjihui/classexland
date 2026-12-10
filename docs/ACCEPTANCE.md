@@ -44,6 +44,20 @@ dotnet test ClassExland.sln -c Release                      → 已通过! 失�
 python -m unittest tests.test_verify_release_assets         → Ran 11 tests OK
 python -m unittest tools.test_generate_plugin_update_manifest → Ran 9 tests OK
 python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → {"ok": true, rooms: 19 ok / 20 ok}
+
+# 2026-12-11 深夜，第 2 轮独立审查新发现的 P2-1（复用收敛不得写回未应用的 version/head）+ P3-2 注释 + P3-3 文档订正之后
+dotnet build src/ClassExland/ClassExland.csproj -c Release --no-incremental → 已成功生成，19 个警告 / 0 个错误
+dotnet test ClassExland.sln -c Release                      → 已通过! 失败 0，通过 634，跳过 0，总计 634
+python -m unittest tests.test_verify_release_assets         → Ran 11 tests in 0.407s OK
+python -m unittest tools.test_generate_plugin_update_manifest → Ran 9 tests in 0.056s OK
+python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → ok= true（rooms 19 ok / 20 ok，只读校验，未改配置）
+# 反证（改回旧写法 → 测试失败）实测：--filter RemoteUploadReuseConvergence → 失败 4，通过 5，总计 9
+#   轮询到新版本后待审抑制解除… → 「服务端版本已前进时仍抑制，等于本机永远拒绝应用云端快照」
+#   轮询到新版本后待审抑制解除… → 「服务端版本已前进时仍抑制，等于本机永远拒绝应用云端快照」（第 266 行断言）
+#   服务端已发布新版本时的复用… → Expected "h1"，Actual "h2"（LoadHead 被未应用的响应 head 污染）
+#   复用收敛不刷新成功时间与已上传版本 → Expected "v1"，Actual "v2-preview"
+#   上传侧reused分支只写指纹… → 找不到 SaveReusedPending(pendingId, hashes, contentHash)
+#   还原后同一 filter 9/9 通过，全量回到 634 通过 / 0 失败。
 ```
 
 1.0.0.45 构建产物：`src/ClassExland/cipx/ClassExland.cipx`（本轮实测约 3.25 MB，**只在本机生成，未上传、未发布**）。
@@ -68,8 +82,8 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `python -m unittest tests.test_verify_release_assets`（11 项）通过，其中含「index 版本与包内 manifest 不一致时报错」的用例。
 - [x] **源码无硬编码凭据与服务器地址**：本次全量 grep `src/` —— 域名/IP（`yibianhui.cn`、`154.201.`）0 命中，
       `token|secret|password|hmac = "<字面量>"` 0 命中，`ghp_`/`AKIA` 0 命中。服务器地址与令牌只来自 `remote.json`。
-- [x] **单测规模与结果**：69 个测试文件、**631** 项通过（`dotnet test ClassExland.sln -c Release`，失败 0）。
-      增长轨迹：合并基线 549 → 第一轮修复 604（64 文件）→ 审查轮修复 631（69 文件）。
+- [x] **单测规模与结果**：69 个测试文件、**634** 项通过（`dotnet test ClassExland.sln -c Release`，失败 0）。
+      增长轨迹：合并基线 549 → 第一轮修复 604（64 文件）→ 审查轮修复 631（69 文件）→ 第 2 轮审查 P2-1 修复 634。
       覆盖 Bell / Duty / Layout / Remote / PluginUpdate / Lucky / ClassFlow / ConfigMerge / CLI 策略层。
       1.0.0.45 新增测试文件：`RemoteFingerprintScopeTests.cs`（指纹作用域与旧 11 键基线迁移）、
       `DutyRulesetMonitorTests.cs`、`ConfigStoreCacheTests.cs`、`HostRestartTargetTests.cs`、
@@ -256,29 +270,63 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `RemoteStatusDwell`（`:39+`）+ 组件 `RemoteStatusComponent.cs:19`（`TextDwell = 12 s`）、`:24`、`:144-146`：
       瞬时状态要连续保持 12 秒才上屏，稳定状态（待审/失败/已同步）立即生效，真实故障不会被延迟隐藏。
       单测：`RemoteStatusComponentTests.cs`、`RemoteStatusDedupTests.cs`。
-- [x] **服务器复用同一条待审记录时状态收敛**（1.0.0.45，审查 P2-3 修订）：`Remote/RemoteSyncDedup.cs:56`
-      （`ReusedPendingRecord`）+ `RemoteSyncModule.Upload.cs:360-372` —— HTTP 202 且 `pendingId` 与已知一致
-      （持久化在 `remote-state.json`，`RemoteStateStore.MarkPendingUpload` / `LoadPendingUploadId`）时，
-      **不再只 return**：调用 `RemoteStateStore.SaveReusedPending`（`RemoteStateStore.cs:159`）把本次指纹写入
-      `LocalHashes` / `LastUploadedHash` / `PendingUploadHash`，并同步 `PendingServerVersion`/`ServerVersion`、
-      `HeadHash`/`ServerHead`、`PendingUploadId`，随后照常返回、只记一条 `upload-pending-reuse` 审计。
+- [x] **服务器复用同一条待审记录时状态收敛**（1.0.0.45，审查 P2-3 修订 + 第 2 轮审查 P2-1 收敛口径）：
+      `Remote/RemoteSyncDedup.cs:72`（`ReusedPendingRecord`）+ `RemoteSyncModule.Upload.cs:362-375` —— HTTP 202 且
+      `pendingId` 与已知一致（持久化在 `remote-state.json`，`RemoteStateStore.MarkPendingUpload:310` /
+      `LoadPendingUploadId`）时，**不再只 return**：调用 `RemoteStateStore.SaveReusedPending`（`RemoteStateStore.cs:175`）
+      把本次指纹写入 `LocalHashes` / `LastUploadedHash` / `PendingUploadHash` 与 `PendingUploadId`，随后照常返回、
+      只记一条 `upload-pending-reuse` 审计（`:372`）。
+      **只写指纹，绝不写响应里的 version/head**（P2-1 选「完全不写」这一档：方法签名里就没有 `head`/`version`
+      两个参数，改回去会编译不过，比「相等才写」更防回归）。202 响应带回来的 `responseVersion` / `result.Head`
+      是服务端当时的值、本机一份都没应用过，写进状态有两个具体后果：① `HeadHash` 是三方合并基线的取值
+      （`RemoteSyncModule.cs:661` `_mergeBase.Load(_state.LoadHead())`）和上传体 `@base` 的取值
+      （`RemoteSyncModule.Upload.cs:303`），而那份 head 的原文从没进过 `_mergeBase`（只有应用成功时的
+      `SaveApplied:733` 会 `Save`），基线退化成「哈希未变则采用远端」，`@base` 又让服务端在 base 命中时按
+      fast-forward 直接发布本机快照、把别人已发布的改动回退掉；② `ServerVersion` 被提前改成响应值后，
+      `pendingVersion == LoadServerVersion()` 恒成立，本机从此拒绝应用云端快照。
       刻意**不动** `LastUploadAt` / `LastSuccessfulUploadAt` / `LastUploadedVersion`，也**不发通知**——
       云端还没审核，「上次成功同步时间」不能被一次复用刷掉（否则现场看到「刚刚同步过」而实际仍在待审）。
+      待审抑制口径（必须不被这次收敛破坏）：判定条件抽成纯函数 `RemoteUploadDedup.SuppressesCloudApply:58`
+      （`pendingHash` 非空 && `pendingHash == contentHash` && `pendingVersion == LoadServerVersion()`，
+      唯一使用点 `RemoteSyncModule.cs:514`，手动同步与后台轮询都走 `SyncOnceAsync` 所以共用同一条判定）。
+      收敛写入只吃「指纹 + pendingId」，`Decide` 的 `AlreadyPending` 也只比 `pendingHash == contentHash`
+      （`RemoteSyncDedup.cs:36`），所以抑制照旧成立；等服务端版本被 `SavePolled`（`RemoteSyncModule.cs:875`）
+      推进后抑制自动解除，本机照常应用云端快照——这是「安全放弃抑制、按云端为准」，不是错误覆盖：
+      此时待审那份内容已经落在本机文件里，且合并基线仍是本机真正应用过的 head。
       根因：`RemoteLocalSnapshot.HashAll`（`RemoteLocalSnapshot.cs:53`）给空白配置文件也记指纹，
       而上传集合在 `ReadAll:176-186` 跳过 `IsNullOrWhiteSpace` 的文件，
       于是「指纹集合 ⊃ 上传集合」→ 内容哈希永远追不上基线 → 每 5 分钟冷却一过就重复 POST、被服务端复用（即用户看到的抖动）。
-      单测：`tests/ClassExland.Tests/RemoteUploadReuseConvergenceTests.cs`（6 项）。其中
+      单测：`tests/ClassExland.Tests/RemoteUploadReuseConvergenceTests.cs`（**9 项**）。其中
       `空白配置造成指纹集合与上传集合不一致` 直接钉住两个集合的差异；
       `复用前的旧状态会再次判脏并再次POST_缺陷复现` 按「复用分支只 return」留在磁盘上的那份状态断言第二轮
       `IsDirtyInScope=true` 且 `Decide=None`（节流窗口已过、待审指纹又不是这一份）→ 会再 POST、再被复用；
       `复用后写入基线_第二次轮询不判脏也不再上传` 断言收敛后 `IsDirtyInScope=false` 且 `Decide=AlreadyPending`
-      （待审抑制优先于 5 分钟节流），并保留反向断言：内容真的再变一次时 `Decide=None`，抑制不会把新改动挡死；另两项断言不刷新成功时间与已上传版本、空指纹/空内容不写盘；
-      第 6 项是源码守卫：取 `if (reused)` 到正常 202 分支 `result.UploadedAt = DateTimeOffset.Now;` 之间的代码，
-      要求出现 `SaveReusedPending(...)` 且**不得**出现 `SaveUploaded(` / `ClearPendingUpload(` /
-      `NotifySyncCompleted(` / `result.UploadedAt`，钉住「收敛但不发通知、不刷新成功时间」的约定不被改坏。
+      （待审抑制优先于 5 分钟节流），并保留反向断言：内容真的再变一次时 `Decide=None`，抑制不会把新改动挡死；
+      `复用收敛不刷新成功时间与已上传版本` 断言两段时间戳与 `LastUploadedVersion` 都不前进，且待审记录登记的版本
+      仍是**创建这条 pending 时**的 `v1`（不是复用响应带回来的值）；`复用收敛的空指纹与空内容不写盘` 守住写入前置校验；
+      `服务端已发布新版本时的复用_不把未应用的head写进合并基线`（P2-1 新增）构造「待审创建于 v1/h1、复用响应带回
+      未应用的 v2/`v2-preview`」，断言 `LoadHead()` 仍是 h1、`LoadServerVersion()` 仍是 v1、待审版本仍是 v1，
+      同时收敛仍达成（不判脏 + `Decide=AlreadyPending`）——即「不写未应用的 head」不等于「退回不收敛」；
+      `轮询到新版本后待审抑制解除_本机照常应用云端快照`（P2-1 新增）先断复用后抑制成立，再 `SavePolled("v2","e2","h2")`，
+      断言抑制解除且基线仍是 h1（`SavePolled:195` 只推进展示用的 `ServerHead`，不动已应用基线 `HeadHash`）；
+      `待审抑制判定的三个条件缺一不可`（P2-1 新增）覆盖无待审、内容已变、服务端已前进、大小写四种不抑制形状；
+      最后一项 `上传侧reused分支只写指纹_不传未应用的head与版本` 是源码守卫：取 `if (reused)` 到正常 202 分支
+      `result.UploadedAt = DateTimeOffset.Now;` 之间的代码，要求出现 `SaveReusedPending(pendingId, hashes, contentHash)`，
+      且**不得**出现 `SaveReusedPending(result.Head` / `SaveReusedPending(responseVersion` / `SaveUploaded(` /
+      `SavePolled(` / `MarkPendingUpload(` / `ClearPendingUpload(` / `NotifySyncCompleted(` / `result.UploadedAt`；
+      再切出 `SaveReusedPending` 方法体断言不含 `doc.HeadHash` / `doc.ServerHead` / `doc.ServerVersion` /
+      `doc.PendingServerVersion` 四个写入，钉住「收敛但不发通知、不刷新成功时间、不采纳未应用的版本」的约定。
+      **反证已实跑**：把签名、四个字段写入和调用点原样改回旧写法（`SaveReusedPending(result.Head, responseVersion, …)`）后
+      重跑该文件，4 项按预期失败——`轮询到新版本后待审抑制解除…` 报「服务端版本已前进时仍抑制，等于本机永远拒绝应用
+      云端快照」（旧写法把 `ServerVersion` 提前写成响应里的 v2，轮询到 v2 后抑制条件恒成立）、
+      `服务端已发布新版本时的复用…` 报 Expected `"h1"` / Actual `"h2"`（`LoadHead` 即合并基线与 `@base` 的取值被污染）、
+      `复用收敛不刷新成功时间与已上传版本` 报 Expected `"v1"` / Actual `"v2-preview"`、源码守卫报找不到
+      `SaveReusedPending(pendingId, hashes, contentHash)`；随后从备份完整还原，该文件 9 项与全量 634 项恢复全绿。
       **未做**：没有真 HTTP 往返的端到端测试——`RemoteEndpoints.Add` 只收 HTTPS，本机 `HttpListener` 桩
       进不了上传路径，`RemoteNotificationService` 又是 `sealed`，所以按「状态层 + 模块实际使用的两个谓词
-      （`IsDirtyInScope`、`RemoteUploadDedup.Decide`）+ 源码守卫」证明，需实机复核上传频次回落。
+      （`IsDirtyInScope`、`RemoteUploadDedup.Decide`）+ `SuppressesCloudApply` + 源码守卫」证明，需实机复核上传频次回落。
+      服务端 `upload.php:183` 的 fast-forward 分支本轮**没有本地副本可核对**（快照里不含该文件），
+      该风险按审查结论采信并规避，未独立验证。
 - [x] **状态文件里集合为 null 不再让同步停摆**（1.0.0.45，审查 P2-2 修复）：合法 JSON 把
       `LocalHashes`/`AppliedCommandIds`/`ConflictFiles` 写成 `null` 是真实输入（人工改过、别的工具产出、
       旧版本字段缺省）。`System.Text.Json` 会反序列化成 null 集合，而 `StateDoc.Clone()` 原先直接
@@ -367,6 +415,29 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 8. 插件远程更新在真实网络下的下载、验签、切换与回滚（含 1.0.0.45 的状态快照落盘）。
 9. `app.restart` 在两种启动方式下（同目录 exe / `dotnet ClassIsland.dll`）的真实重启效果——
    本机只能验证命令与解析，不能验证教室端恢复显示。
+10. **上传频次回落的实机核对**：E 节「复用收敛」那条在单测里证明了「不判脏 + `Decide=AlreadyPending`」，
+    但没有真 HTTP 往返（见该条「未做」）。1.0.0.45 装上后需回看 `audit.log` 里
+    `upload-pending` / `upload-pending-reuse` 的条数是否随冷却窗口停止线性增长，以及管理页待审队列
+    是否不再新增同内容候选。
+
+## I. 已知遗留（第 2 轮审查明确不在本轮处理）
+
+1. **`AuditLogCapacity` 的轮转竞态（审查 P3-1）**：`audit.log` 有两个写入方
+   （`RemoteAuditLogger.cs:31`、`Bridge/CommandAudit.cs:38`），各自持**独立锁**调用 `TrimIfNeeded`，
+   极端时序下（A 判完超限、B 已把 `audit.log` 移走）A 的 `File.Move` 会失败并被自己的 catch 吞掉；
+   反向交错则是后进入 `Rotate` 的一方先 `File.Delete(audit.log.1)` 把对方刚轮转出去的那代历史删掉。
+   两种交错都**最坏丢一代轮转记录**（约 512 KiB 历史），不会崩溃、不会影响同步与命令主流程，
+   当前文件仍会重新开始追加。修法是在 `AuditLogCapacity` 内部加进程级锁
+   让两个写入方串行，属独立改动，本轮按审查结论**只做记录**，与 P3-1 一起留给下一轮。
+2. **复用分支缺端到端 HTTP 测试（审查「测试 P3」）**：补这条需要一个可注入的传输层接缝
+   （`RemoteHttpClient(cfg)` 现在自己造 `HttpClient`，`RemoteNotificationService` 是 `sealed`），
+   属架构改动而非缺陷修复，本轮按审查结论不做；当前的证明层级见 E 节该条。
+3. **git 历史里的既存 PII**：19 班真实学生姓名仍存在于 `main` 与 `feat` 的既有提交（`CHANGELOG.md`、
+   `docs/PROGRESS.md`、`docs/HANDOVER-20261128.md` 的旧版本）。工作区与本轮提交已脱敏，
+   彻底清除要 `filter-repo` 重写历史 + 强推，属破坏性/发布操作，**未执行、未请求授权**，等用户定调
+   （详见 `docs/PRIVACY-SCAN-20261211.md` 第 3 节）。
+4. **服务端 `upload.php` 的 fast-forward 分支未独立核实**：本地只有管理页快照，没有该文件副本，
+   因此「base 命中即发布本机快照」按审查结论采信并规避（不写未应用的 head），未拿到一手证据。
 
 ## 附录 A. v1.0.0.0 / v1.0.0.1 历史验收记录（**已过期，仅存档**）
 
@@ -390,6 +461,18 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
   已用 `PYTHONIOENCODING=utf-8` + `sys.stdout.reconfigure` 双保险修复 —— **该坑仍适用**。
 
 ## 附录 B. 修订本清单时实际读过的实现位置
+
+> 1.0.0.45 第四轮修订（第 2 轮独立审查 P2-1/P3-2/P3-3）额外读过：`Features/Remote/RemoteStateStore.cs` 的
+> `SaveUploaded:126` / `SavePolled:195` / `SaveReusedPending:175` / `MarkPendingUpload:310` / `ClearPendingUpload` /
+> `LoadHead:62` / `LoadServerVersion:397` / `LoadPendingUpload:301`（确认 `HeadHash` 只在「上传成功」与「应用成功」
+> 两处写入、`SavePolled` 只写 `ServerHead` 不写 `HeadHash`）、`Features/Remote/RemoteSyncModule.cs:661`（合并基线取
+> `_state.LoadHead()`）与 `:733-734`（`SaveApplied` + `_mergeBase.Save` 成对出现）、`:510-516`（抑制判定的唯一使用点）、
+> `RemoteSyncModule.Upload.cs:303`（上传体 `@base`）、`:340-384`（202 解析 → reused 分支 → 正常分支）、
+> `RemoteSyncDedup.cs` 的 `Decide`（`AlreadyPending:36` 只比 `pendingHash == contentHash`，不看 version/head，
+> 因此收敛不依赖这两个字段）、`:58` 新增的 `SuppressesCloudApply`、`:72` 的 `ReusedPendingRecord`；
+> 管理页快照 `artifacts/site-snapshot-20261211/remote__index.php:605`（「base 不一致时仍按冲突策略处理」）与
+> `:1189`（待审记录带 `base`）。`server/remote-station/upload.php:183` 的 fast-forward 行**本地无副本可核**，
+> 该风险按审查结论采信并规避。反证一次实跑（改回旧写法 → 4 项失败，见 E 节该条与上方实测命令）。
 
 > 1.0.0.45 审查轮（第三轮）额外读过：`Features/Remote/{RemoteStateStore,RemoteSyncModule.Upload,RemoteAuditLogger}.cs`、
 > `Features/Layout/LayoutModule.cs`（挂接与驱动分支）、`Features/Bridge/CommandAudit.cs`、`Infra/AuditLogCapacity.cs`（新增）、

@@ -346,7 +346,9 @@ public sealed partial class RemoteSyncModule
                 catch { /* 非 JSON 时用通用文案 */ }
 
                 // 二次去重：服务端把本次上传合进了同一条待审记录（pendingId 未变），
-                // 说明云端内容没有新信息。此时不刷新基线时间、不改写待审指纹、不再通知，
+                // 说明云端内容没有新信息。此时不刷新基线时间、不再通知，但要把本次指纹写回本地
+                // 基线与待审记录（否则下一轮照样判脏，见下面 reused 分支）；
+                // 响应里的 version/head 是服务端当时的值、本机并未应用，一律不写进状态（审查 P2-1）。
                 // 否则「上传成功/待审」会在每分钟轮询下反复刷出来（19 班待审队列 11 条、
                 // 最新一条 changedFiles 为空就是这个形状）。上传前的 AlreadyPending 挡不住，
                 // 因为它只比内容指纹，而本地状态此前没记住服务端的 pendingId。
@@ -364,8 +366,9 @@ public sealed partial class RemoteSyncModule
                         : detail;
                     // 只 return 是不够的（审查 P2-3）：本地基线还停在旧指纹上，下一轮照样判脏，
                     // 5 分钟重试冷却一过就再 POST、再被服务端复用——正是要消灭的那类重复上传。
-                    // 这里把本次指纹写回基线与待审记录，但保持「不刷新成功时间、不通知」的语义。
-                    _state.SaveReusedPending(result.Head, responseVersion, pendingId, hashes, contentHash);
+                    // 这里只把本次指纹写回基线与待审记录；responseVersion / result.Head 是服务端
+                    // 当前值、本机并未应用，不能写进状态（审查 P2-1），也不刷新成功时间、不发通知。
+                    _state.SaveReusedPending(pendingId, hashes, contentHash);
                     _audit.Log("upload-pending-reuse",
                         $"{message} pending={pendingId} baseline={RemoteNoticeDedup.Short(contentHash)}", ok: true);
                     return result;

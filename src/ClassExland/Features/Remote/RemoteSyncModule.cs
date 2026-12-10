@@ -509,10 +509,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
         // review 模式：本机内容已在待审队列且服务端版本未变 → 绝不能拿旧快照覆盖本地，
         // 否则等于把刚上传的内容又抹掉（2026-12-02 12:13 就是这样丢了提示音与 ByBreak）。
+        // 判定抽成 RemoteUploadDedup.SuppressesCloudApply，让「复用上传不破坏这条抑制」可测（审查 P2-1）。
         var (pendingHash, pendingVersion) = _state.LoadPendingUpload();
-        if (pendingHash.Length > 0
-            && string.Equals(pendingHash, contentHash, StringComparison.Ordinal)
-            && string.Equals(pendingVersion, _state.LoadServerVersion(), StringComparison.Ordinal))
+        if (RemoteUploadDedup.SuppressesCloudApply(
+                pendingHash, contentHash, pendingVersion, _state.LoadServerVersion()))
         {
             report.Add("本机配置已在云端待审，等待管理页发布；本次不覆盖本地");
             report.Ok = true;

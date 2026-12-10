@@ -155,8 +155,24 @@ public sealed class RemoteStateStore
     /// 也不推进 LastUploadedVersion、不发通知。
     /// 少了这一步，指纹集合与上传集合不一致（空白或仅 BOM 的配置文件、两次读取之间的写入）时
     /// 本机永远判脏 → 5 分钟节流一过再 POST、再被复用，形成静默重试环（审查 P2-3）。
+    ///
+    /// <b>故意不接受、也不写入响应里的 version/head</b>（审查 P2-1）：
+    /// <list type="bullet">
+    /// <item><description><c>HeadHash</c> 是「本机真正应用过的那份远端树」的键——合并基线按它取原文
+    /// （<c>RemoteSyncModule.cs:661</c> 的 <c>_mergeBase.Load(_state.LoadHead())</c>），上传时又作为
+    /// <c>@base</c> 发给服务端（<c>RemoteSyncModule.Upload.cs:303</c>）。而 202 响应里的 head 是服务端
+    /// 当时的值，本机从没应用过它，<c>_mergeBase</c> 里也没有这份原文（只有 <c>SaveApplied</c> 才会
+    /// <c>_mergeBase.Save</c>）。写进来等于把基线换成一份不存在的树，并把一个未应用的 head 当作 base
+    /// 上报——服务端在 base 命中时按 fast-forward 直接发布本机快照，别人已发布的改动就被回退了。</description></item>
+    /// <item><description><c>ServerVersion</c> 只能由「轮询到」或「应用成功」推进。复用响应把它改掉，会让
+    /// <c>pendingVersion == LoadServerVersion()</c> 这条待审保护恒成立，本机从此拒绝应用云端快照。</description></item>
+    /// <item><description><c>PendingServerVersion</c> 保持「登记这条待审时服务端所处的版本」，
+    /// 才是待审保护要比较的那个值。</description></item>
+    /// </list>
+    /// 抑制本身不依赖这三个字段：上传侧 <c>RemoteUploadDedup.Decide</c> 只比
+    /// <c>PendingUploadHash == contentHash</c>，判脏只比 <c>LocalHashes</c>，所以不写它们不影响收敛。
     /// </summary>
-    public bool SaveReusedPending(string head, string version, string pendingId,
+    public bool SaveReusedPending(string pendingId,
         IReadOnlyDictionary<string, string> localHashes, string contentHash)
     {
         if (string.IsNullOrWhiteSpace(contentHash)) return false;
@@ -170,16 +186,6 @@ public sealed class RemoteStateStore
                 doc.LastUploadedHash = contentHash;
                 doc.PendingUploadHash = contentHash;
                 doc.PendingUploadId = pendingId ?? "";
-                if (!string.IsNullOrWhiteSpace(version))
-                {
-                    doc.PendingServerVersion = version;
-                    doc.ServerVersion = version;
-                }
-                if (!string.IsNullOrWhiteSpace(head))
-                {
-                    doc.HeadHash = head;
-                    doc.ServerHead = head;
-                }
                 return Write(doc);
             }
             catch { return false; }

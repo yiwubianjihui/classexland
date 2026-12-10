@@ -81,8 +81,47 @@
 - 目录级门禁复核（`git status --porcelain --ignored`）：`!! .trae/`、`!! artifacts/`、`!! TestResults/`、
   `!! src/ClassExland/cipx/`、各项目 `bin/`、`obj/` 均被排除，索引内 `.trae` 条目 **0**
   （`git ls-files | grep -c '^\.trae'` = 0，历史上也从未提交过）。
-- **仓库卫生（必修 5）落地**：`.gitignore` 由「只忽略 `.trae/mcp.json`」改为整目录忽略 `.trae/`（`:26`），
-  `git check-ignore -v .trae/mcp.json` → `.gitignore:26:.trae/`。该文件含本机绝对路径与 MCP 注册信息，
-  本轮起连同同类文件一起挡在索引外；此前它只是一处未提交的工作区改动。
-- 本轮工作区改动清单与交付内容完全一致（10 改 + 6 新，无第三方文件、无临时产物混入）。
+- **仓库卫生（必修 5）落地**：`.gitignore` 新增整目录忽略 `.trae/`（`:26`，提交 `11510bc`，相对 `8f7f180` 是
+  **+4 行**：1 空行 + 2 行注释 + 1 行规则，`35fd950..a075cd5`），`git check-ignore -v .trae/mcp.json`
+  → `.gitignore:26:.trae/`。该文件含本机绝对路径与 MCP 注册信息，本轮起连同同类文件一起挡在索引外。
+  - 订正（第二轮审查 P3-3）：本条目原先写成「由只忽略 `.trae/mcp.json` 改为整目录忽略」，**不成立**。
+    实际核对：`git show 8f7f180:.gitignore` 里 **没有任何 `trae` 规则**（末尾只有 `data/`、`artifacts/`）；
+    `git log --all -S'trae' -- .gitignore` 只有 `11510bc` 一条，`git log --all -S'.trae/mcp.json' -- .gitignore`
+    **0 条**——「只忽略单个文件」的规则从未进入任何提交，所以本轮不是「放宽」而是**首次入库**。
+    `.trae/mcp.json` 本身也从未被跟踪（`git log --all --diff-filter=A -- .trae` 为空，`git ls-files | grep -c '^\.trae'` = 0），
+    它此前只是本机工作区里一个未被忽略、也未被提交的文件。门禁结论不变（索引内仍 0 条 `.trae`）。
+- 本轮工作区改动清单与交付内容完全一致（**12 改 + 6 新 = 18 个文件**，`git diff --name-status 8f7f180..114c026`
+  与 `git diff --stat` 的 `18 files changed, 1143 insertions(+), 37 deletions(-)` 对得上；
+  无第三方文件、无临时产物混入）。
+  - 订正（第二轮审查 P3-3）：原写「10 改 + 6 新」是漏计，实际修改文件为 12 个——
+    `.gitignore`、`CHANGELOG.md`、`docs/{ACCEPTANCE,CONTRIBUTING,PRIVACY-SCAN-20261211}.md`、
+    `src/ClassExland/Features/{Bridge/CommandAudit,Layout/LayoutModule,Remote/RemoteAuditLogger,Remote/RemoteStateStore,Remote/RemoteSyncDedup,Remote/RemoteSyncModule.Upload}.cs`、
+    `tests/ClassExland.Tests/ConfigStoreCacheTests.cs`。
+
+## 7. 第 3 轮复扫（2026-12-11 深夜，审查 P2-1 收敛口径修正 + P3-2/P3-3 文档订正）
+
+同一脚本（`artifacts/scan_repo_20261211.py`，名单基准仍从两班 `duty.json` 运行时读取，人名不打印）复跑：
+
+- 本轮改动 8 个文件：`src/ClassExland/Features/Remote/{RemoteStateStore,RemoteSyncDedup,RemoteSyncModule,RemoteSyncModule.Upload}.cs`、
+  `tests/ClassExland.Tests/RemoteUploadReuseConvergenceTests.cs`，文档 3 个（本节、`docs/ACCEPTANCE.md`、`CHANGELOG.md`）。
+  **没有新增文件**，所以扫描规模仍是 337 个文本文件。
+- **`roster-name` 0 命中**（40 个真实人名逐名匹配）；`possible-name-list` 启发式本轮 **23 处**（§1 记的 22 处是当时的工作区，
+  计数随文档增补浮动，判定口径不变），逐条抽查均为普通中文短语（如 `docs/HANDOVER-20261211.md:143` 的
+  「午休、间操、眼保健操」），没有一处是人名。落在本轮改动文件里的只有 `CHANGELOG.md:766` 与
+  `docs/PRIVACY-SCAN-20261211.md:17` 两条**既有行**的既有误报，位置未变。
+- `credential-literal`：本轮改动文件 **0 命中**。全仓库 35 处「需人工判定」命中 = 11 处 `credential-literal`
+  （单测夹具合成值 `test-bearer-token` / `audit-hmac-secret` / `test-update-secret` 等 9 处 + `tools/test_update_endpoint.py:20-21`）
+  + 23 处 `possible-name-list` + 1 处 `url-with-credentials`，全部落在既有文件的既有位置——其中
+  `docs/PRIVACY-SCAN-20261211.md:14` 那条是**规则说明本身**（表格里写着 `scheme://user:pass@host`，被自己的形态规则捕获），
+  在 `git show 114c026` 的同行同形，属既有误报。已知凭据形态（GitHub token / AWS / 私钥块 /
+  JWT / Slack / Basic-Auth 头）、手机号、身份证：本轮同样 0 命中。
+- URL / 公网 IP：本轮改动文件 **0 新增**，没有写出任何 `https?://` 或主机地址。脚本的「IP 提及」信息行里
+  `src/ClassExland/Features/Remote/RemoteSyncModule.cs → 2.1.0.1` 是宿主版本号（`git show 114c026` 同文件已存在该行），
+  `2.0.0.x` / `9.0.0.0` 同理是版本串；`47.238.193.61`、`154.201.66.241` 只在 HEAD 已有的历史文档位置出现，位置未变。
+  面板入口、FTP/SSH 凭据 0 命中。
+- 目录级门禁：`git status --porcelain --ignored` 复核 `!! artifacts/`、`!! .trae/`、`!! TestResults/`、
+  `!! src/ClassExland/cipx/`、各项目 `bin/`、`obj/` 仍在索引外；本轮未新增任何未忽略的临时文件
+  （反证实验用的备份放在 `/tmp`，不在仓库内，且已从备份完整还原）。
+- 结论：凭据 NO_HARDCODED_CREDENTIALS、隐私 NO_PERSONAL_INFO 两条门禁维持不变；
+  第 3 节记录的 **git 历史 PII 残留仍是未闭环项**，等用户定调，本轮仍未执行任何历史重写。
 

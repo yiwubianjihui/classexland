@@ -49,10 +49,24 @@ public static class RemoteUploadDedup
     }
 
     /// <summary>
+    /// 「本机内容已在云端待审且服务端版本未变」——同步时不要用云端快照覆盖本地。
+    /// 这就是 <c>RemoteSyncModule.SyncOnceAsync</c> 里那条 apply-skip-pending 保护（2026-12-02 12:13
+    /// 丢配置的教训），抽成纯函数是为了让「复用上传会不会破坏它」能被测试钉住（审查 P2-1）：
+    /// 三个条件必须同时成立才抑制，其中 <c>pendingVersion</c> 是登记这条待审时服务端所处的版本，
+    /// <c>serverVersion</c> 只能由轮询/应用成功推进。轮询到更新的版本后抑制自动解除，本机照常应用云端快照。
+    /// </summary>
+    public static bool SuppressesCloudApply(string pendingHash, string contentHash,
+        string pendingVersion, string serverVersion)
+        => pendingHash.Length > 0
+           && string.Equals(pendingHash, contentHash, StringComparison.Ordinal)
+           && string.Equals(pendingVersion, serverVersion, StringComparison.Ordinal);
+
+    /// <summary>
     /// 服务端 review 队列是否复用了同一条待审记录（响应 pendingId 与已知 id 相同）。
     /// 命中即表示这次上传没带来新内容：不刷新基线时间、不发通知。
     /// 但本地指纹必须写回（<c>RemoteStateStore.SaveReusedPending</c>），否则基线永远追不上本机状态，
     /// 节流窗口一过就再 POST、再被复用（审查 P2-3）。
+    /// 响应里的 version/head 不写回：那是服务端当前值，本机并未应用（审查 P2-1）。
     /// 上传前的 AlreadyPending 只比内容指纹，挡不住「本地状态变了但云端归并成同一条候选」。
     /// </summary>
     public static bool ReusedPendingRecord(string? knownPendingId, string? responsePendingId)
