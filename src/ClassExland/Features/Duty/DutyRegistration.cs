@@ -26,6 +26,10 @@ public static class DutyRegistration
             _ => DutyRulesetState.Current?.HasPeople == true);
 
         services.AddSingleton<DutyService>();
+        // 「无人整行隐藏」的状态由单例监控维护，不放在组件实例里：组件可能没被放进布局，
+        // 也可能换布局后留下仍被事件持有的旧实例，谁最后写全局状态就变成随机行为。
+        services.AddSingleton<DutyRulesetMonitor>();
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DutyRulesetMonitor>());
         services.AddSingleton<IDutyQuery>(sp => sp.GetRequiredService<DutyService>());
         services.AddSingleton<ActivityService>();
         services.AddSingleton<MigrationService>();

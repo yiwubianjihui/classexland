@@ -21,6 +21,12 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     private object? _exactTimeService;
     private EventInfo? _mainTimerEvent;
     private Delegate? _mainTimerDelegate;
+
+    /// <summary>
+    /// 宿主主计时器是否<b>真正挂上</b>。不能用 <c>_mainTimerEvent is not null</c> 代替：
+    /// 事件对象拿到后 AddEventHandler 仍可能抛异常（审查 P2-1），那时既没有 tick 也没有兜底循环。
+    /// </summary>
+    private bool _tickAttached;
     private MethodInfo? _exactTimeMethod;
 
     private readonly object _gate = new();
@@ -210,13 +216,27 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             _timeline.MomentReached += OnMomentReached;
             _timeline.VirtualStateChanged += OnVirtualStateChanged;
             SubscribeHostTimer();
-            _log.Info($"LayoutModule 已订阅 IBellTimeline，Enabled={config.Enabled}，时间规则 tick={_mainTimerEvent is not null}");
+            _log.Info($"LayoutModule 已订阅 IBellTimeline，Enabled={config.Enabled}，主计时器已挂接={_tickAttached}");
 
             _stopCts?.Cancel();
             _stopCts?.Dispose();
             _stopCts = new CancellationTokenSource();
             if (!cancellationToken.IsCancellationRequested)
-                _ = ReconcileUntilStoppedAsync(_stopCts.Token);
+            {
+                // 宿主主计时器确实挂上时，tick 已经每秒驱动一次对账；再开一条 1 秒循环等于
+                // 同一件事每秒做两遍（读配置 + 回读宿主状态），现场表现为周期性卡顿。
+                // 只有「没挂上」（宿主版本变化、事件不可用、挂接抛异常）才用循环兜底，
+                // 正常路径只做一次启动即对账。判据必须是 _tickAttached 而不是事件对象存在。
+                if (!_tickAttached)
+                {
+                    _log.Info("布局对账使用 1 秒兜底循环（宿主主计时器不可用）");
+                    _ = ReconcileUntilStoppedAsync(_stopCts.Token);
+                }
+                else
+                {
+                    _ = ReconcileOnceAsync(_stopCts.Token);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -231,12 +251,13 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         {
             _timeline.MomentReached -= OnMomentReached;
             _timeline.VirtualStateChanged -= OnVirtualStateChanged;
-            if (_hostLessonsService is not null && _mainTimerEvent is not null && _mainTimerDelegate is not null)
+            if (_tickAttached && _hostLessonsService is not null && _mainTimerEvent is not null && _mainTimerDelegate is not null)
                 _mainTimerEvent.RemoveEventHandler(_hostLessonsService, _mainTimerDelegate);
             _hostLessonsService = null;
             _exactTimeService = null;
             _mainTimerEvent = null;
             _mainTimerDelegate = null;
+            _tickAttached = false;
             _exactTimeMethod = null;
             _stopCts?.Cancel();
             _stopCts?.Dispose();
@@ -261,19 +282,48 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         var lessons = HostServiceResolver.TryGet(lessonsType);
         if (lessons is null) return;
         _hostLessonsService = lessons;
-        _mainTimerEvent = lessonsType.GetEvent("PostMainTimerTicked");
-        if (_mainTimerEvent?.EventHandlerType is not { } handlerType)
+        var mainTimerEvent = lessonsType.GetEvent("PostMainTimerTicked");
+        if (mainTimerEvent?.EventHandlerType is not { } handlerType)
         {
             _mainTimerEvent = null;
+            _mainTimerDelegate = null;
+            _tickAttached = false;
             return;
         }
-        _mainTimerDelegate = Delegate.CreateDelegate(handlerType, this, nameof(OnMainTimerTicked));
-        if (_mainTimerDelegate is not null) _mainTimerEvent.AddEventHandler(lessons, _mainTimerDelegate);
+        if (!TryAttachMainTimer(lessons, mainTimerEvent, handlerType)) return;
 
         var exactType = Type.GetType("ClassIsland.Core.Abstractions.Services.IExactTimeService, ClassIsland.Core");
         if (exactType is null) return;
         _exactTimeService = HostServiceResolver.TryGet(exactType);
         _exactTimeMethod = exactType.GetMethod("GetCurrentLocalDateTime");
+    }
+
+    /// <summary>
+    /// 创建处理器并真正挂到宿主主计时器事件上。原实现在这里让异常冒泡到 StartAsync 的 catch，
+    /// 而兜底分支只看事件对象是否为 null —— 事件对象已赋值，于是既没有 1 秒循环、也没有启动对账，
+    /// 布局只在铃声/虚拟状态变化时切换，失去每秒纠偏（审查 P2-1）。
+    /// 现在挂接失败在本方法内吞掉并把状态清干净，StartAsync 据 <see cref="_tickAttached"/> 走兜底循环。
+    /// </summary>
+    private bool TryAttachMainTimer(object service, EventInfo mainTimerEvent, Type handlerType)
+    {
+        try
+        {
+            var handler = Delegate.CreateDelegate(handlerType, this, nameof(OnMainTimerTicked));
+            mainTimerEvent.AddEventHandler(service, handler);
+            _mainTimerEvent = mainTimerEvent;
+            _mainTimerDelegate = handler;
+            _tickAttached = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _mainTimerEvent = null;
+            _mainTimerDelegate = null;
+            _tickAttached = false;
+            _log.Warn($"宿主主计时器挂接失败，布局对账改用 1 秒兜底循环：" +
+                      $"{ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
     }
 
     private void OnMainTimerTicked(object? sender, EventArgs e)
@@ -371,6 +421,20 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             // 宿主精确时间不可用时退回系统时间。
         }
         return DateTimeOffset.Now;
+    }
+
+    /// <summary>启动瞬间对账一次（课表可能已经处于上课中），之后交给宿主 tick。</summary>
+    private async Task ReconcileOnceAsync(CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            await ReconcileAsync(GetNow()).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"启动布局对账失败：{ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private async Task ReconcileUntilStoppedAsync(CancellationToken ct)

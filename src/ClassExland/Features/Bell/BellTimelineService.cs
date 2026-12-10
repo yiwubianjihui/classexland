@@ -55,7 +55,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     private readonly HashSet<string> _fired = new();
     private DateTime _scheduleDate = DateTime.MinValue;
     private string? _scheduleSignature;
-    private TimeSpan _lastClassStart = TimeSpan.MinValue;
+    private string _lastClassSlotId = "";
     private bool _initialized;
     private bool _subscribed;
     private bool _reconcileRequested;
@@ -248,8 +248,8 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         if (_scheduleDate == now.Date && signature == _scheduleSignature)
             return;
 
-        _scheduleDate = now.Date;
-        _scheduleSignature = signature;
+        // 日期与签名要等时间轴构建成功后才提交（CommitSchedule）：提前提交时，Build 抛异常
+        // 会让后续每一拍都被「签名没变」挡掉，时间轴卡在坏状态，只能改课表或重启宿主才恢复。
         _reconcileRequested = true;
         _fired.Clear();
         Current = null;
@@ -259,7 +259,8 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
             _moments = Array.Empty<BellMoment>();
             _segments = Array.Empty<TimelineSegment>();
             CurrentSegment = null;
-            _lastClassStart = TimeSpan.MinValue;
+            _lastClassSlotId = "";
+            CommitSchedule(now, signature);
             return;
         }
 
@@ -313,10 +314,10 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         }
 
         _segments = segments;
-        _lastClassStart = slots.Where(s => s.Kind == BellSlotKind.Class)
-            .Select(s => s.Start)
-            .DefaultIfEmpty(TimeSpan.MinValue)
-            .Max();
+        // 存最后一节课的完整槽位键（{档案}|{开始}|{结束}）。旧实现只记开始时刻、再拿
+        // "|{开始}" 去 EndsWith，而键的末段是结束时刻，于是永远判不出「最后一节」，
+        // 放学后状态一直停在课间。
+        _lastClassSlotId = BellTimelineCalculator.LastClassSlotId(slots);
 
         // 连堂/晚辅导按「星期 + 第几节」配置，与时间表解耦；同一份作息在不同星期可以有不同结构。
         var flow = _flowStore.Load();
@@ -328,8 +329,16 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
         };
 
         _moments = BellTimelineCalculator.Build(slots, options, now);
+        CommitSchedule(now, signature);
 
         _logger.LogInformation("已重建今日预备铃时间轴，共 {Count} 个事件。", _moments.Count);
+    }
+
+    /// <summary>时间轴构建成功后才提交日期与签名；构建抛异常时下一拍仍会重试。</summary>
+    private void CommitSchedule(DateTimeOffset now, string signature)
+    {
+        _scheduleDate = now.Date;
+        _scheduleSignature = signature;
     }
 
     private string BuildSignature(ClassPlan? plan)
@@ -518,11 +527,7 @@ public sealed class BellTimelineService : IBellTimeline, IBellStateController, I
     }
 
     private bool IsLastClass(string slotKey)
-    {
-        // _lastClassStart 对应的槽位键末尾含开始时间；用最后一次课的时刻比较即可。
-        var suffix = $"|{_lastClassStart:hh\\:mm\\:ss}";
-        return _lastClassStart != TimeSpan.MinValue && slotKey.EndsWith(suffix, StringComparison.Ordinal);
-    }
+        => BellTimelineCalculator.IsLastClassSlot(_lastClassSlotId, slotKey);
 
     private void UpdateCurrentSegment(DateTimeOffset now) =>
         CurrentSegment = _segments.FirstOrDefault(s => s.Start <= now && now < s.End);

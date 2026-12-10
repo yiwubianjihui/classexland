@@ -94,7 +94,8 @@ public sealed class SafeConfigWriter
             dest = Path.Combine(_paths.BackupDirectory, $"snap-{stamp}");
             Directory.CreateDirectory(dest);
 
-            foreach (var path in RemoteLocalSnapshot.AllLocalPaths(_paths))
+            // 备份范围恒为全量（含核心配置）：这是覆盖前的本地安全网，与指纹作用域无关。
+            foreach (var path in RemoteLocalSnapshot.AllLocalPaths(_paths, true))
             {
                 var name = Path.GetFileName(path);
                 if (copied.Count >= MaxSnapshotFiles)

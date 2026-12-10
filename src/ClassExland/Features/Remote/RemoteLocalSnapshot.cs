@@ -12,6 +12,11 @@ namespace ClassExland.Features.Remote;
 /// 指纹 key 分区：插件配置用单层文件名；核心配置用 <c>core:</c> 前缀
 /// （core:Settings.json / core:profiles/YBH.json / core:layouts/Default.json），
 /// 避免与插件配置同名文件互相污染（如 Default.json）。
+///
+/// 指纹作用域：<see cref="HashAll"/> 必须与上传范围一致。上传侧在
+/// <c>EnableCoreConfigSync=false</c> 时根本不收集核心配置（见 RemoteSyncModule.Upload.cs 的 coreFiles），
+/// 指纹侧若仍把 core:* 算进去，宿主每次写 Settings.json 都会把本机判成「本地变脏」，
+/// 于是轮询每分钟上传一份内容没变的候选（1.0.0.44 现场：19 班待审队列 32 分钟堆了 8 条）。
 /// </summary>
 public static class RemoteLocalSnapshot
 {
@@ -22,25 +27,60 @@ public static class RemoteLocalSnapshot
         "bell-options.json", "activity-options.json", ConfigFiles.Lucky
     };
 
-    public const string CoreSettingsKey = "core:Settings.json";
-    public const string CoreProfilesPrefix = "core:profiles/";
-    public const string CoreLayoutsPrefix = "core:layouts/";
+    /// <summary>核心配置指纹的命名空间前缀，也是作用域裁剪的判据。</summary>
+    public const string CoreKeyPrefix = "core:";
+
+    public const string CoreSettingsKey = CoreKeyPrefix + "Settings.json";
+    public const string CoreProfilesPrefix = CoreKeyPrefix + "profiles/";
+    public const string CoreLayoutsPrefix = CoreKeyPrefix + "layouts/";
 
     public static readonly string[] CoreProfileFileNames = { "YBH.json" };
     public static readonly string[] CoreLayoutFileNames = { "Default.json", "offclass.json" };
 
-    /// <summary>核心配置原文与本地哈希（哈希 = 文件字节的 SHA-256，与 baseHash 语义一致）。</summary>
+    /// <summary>该指纹键是否属于核心配置命名空间。</summary>
+    public static bool IsCoreKey(string key) => key.StartsWith(CoreKeyPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 核心配置原文与本地哈希（哈希 = 文件字节的 SHA-256，与 baseHash 语义一致）。
+    /// </summary>
     public sealed record CoreFileData(string Text, string Hash);
 
-    /// <summary>插件配置 + 核心配置的全部指纹；核心目录找不到时只算插件配置。</summary>
-    public static Dictionary<string, string> HashAll(IPluginPaths paths)
+    /// <summary>
+    /// 按核心开关生成当前指纹。includeCore 必须与上传侧收集 core 的条件同源
+    /// （<c>cfg.EnableCoreConfigSync</c>），否则指纹集合与上传集合不一致会造成长期假脏。
+    /// 不给默认值：调用点必须显式说明本次作用域。
+    /// </summary>
+    public static Dictionary<string, string> HashAll(IPluginPaths paths, bool includeCore)
     {
         var result = HashDirectory(paths.ConfigDirectory);
+        if (!includeCore) return result;
         var dataDirectory = new CorePaths(paths).DataDirectory;
         if (!string.IsNullOrEmpty(dataDirectory))
             foreach (var pair in HashCore(dataDirectory)) result[pair.Key] = pair.Value;
         return result;
     }
+
+    /// <summary>
+    /// 把一份历史指纹裁剪到当前作用域：includeCore=false 时剔除全部 core:* 键。
+    /// 读到的基线（remote-state.json 的 LocalHashes）先过这里再比较，
+    /// 旧版本残留的核心键就不会被 <see cref="HasChanges"/> 当成「4 个文件被删除」，
+    /// 升级后的首次轮询也就不会为此上传一份内容没变的候选。
+    /// </summary>
+    public static Dictionary<string, string> Restrict(IReadOnlyDictionary<string, string> hashes,
+        bool includeCore)
+    {
+        if (includeCore) return new Dictionary<string, string>(hashes, StringComparer.Ordinal);
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in hashes)
+            if (!IsCoreKey(pair.Key)) result[pair.Key] = pair.Value;
+        return result;
+    }
+
+    /// <summary>当前作用域下的指纹与基线是否有差异（基线先按作用域裁剪）。</summary>
+    public static bool IsDirtyInScope(IReadOnlyDictionary<string, string> baseline,
+                                      IReadOnlyDictionary<string, string> current,
+                                      bool includeCore)
+        => HasChanges(Restrict(baseline, includeCore), current);
 
     public static Dictionary<string, string> HashDirectory(string configDirectory)
     {
@@ -85,10 +125,14 @@ public static class RemoteLocalSnapshot
         return result;
     }
 
-    /// <summary>快照涉及的所有本地路径，用于本地脏时的即时备份。</summary>
-    public static IReadOnlyList<string> AllLocalPaths(IPluginPaths paths)
+    /// <summary>
+    /// 快照涉及的本地路径，用于本地脏时的即时备份。备份是本地安全网，范围与指纹作用域无关，
+    /// 调用方传 includeCore=true 保持全量；指纹计算走 <see cref="FingerprintStamp"/>。
+    /// </summary>
+    public static IReadOnlyList<string> AllLocalPaths(IPluginPaths paths, bool includeCore)
     {
         var list = FileNames.Select(paths.Get).ToList();
+        if (!includeCore) return list;
         var dataDirectory = new CorePaths(paths).DataDirectory;
         if (!string.IsNullOrEmpty(dataDirectory))
         {
@@ -98,6 +142,34 @@ public static class RemoteLocalSnapshot
                 Path.Combine(dataDirectory, "Config", "ComponentLayouts", n)));
         }
         return list;
+    }
+
+    /// <summary>
+    /// 指纹输入文件的 (mtime, 长度) 摘要：比逐个读文件算 SHA-256 便宜得多。
+    /// 状态组件每 5 秒要在 UI 线程算一次内容指纹（11 个文件），用它判断能否复用上一次结果，
+    /// 既不重复读盘，也不会把改过的文件当成没改（mtime 或长度变化即失效）。
+    /// </summary>
+    public static string FingerprintStamp(IPluginPaths paths, bool includeCore)
+    {
+        var sb = new StringBuilder();
+        foreach (var path in AllLocalPaths(paths, includeCore))
+        {
+            sb.Append(path).Append('=');
+            try
+            {
+                if (File.Exists(path))
+                {
+                    var info = new FileInfo(path);
+                    sb.Append(info.LastWriteTimeUtc.Ticks).Append(':').Append(info.Length);
+                }
+            }
+            catch
+            {
+                sb.Append("unreadable");   // 属性读不到就当作变化，宁可多算一次哈希。
+            }
+            sb.Append(';');
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 
     /// <summary>上传用的原文，保持文件里的大小写与空白原样（PHP 端只做透传）。</summary>

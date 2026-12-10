@@ -501,17 +501,33 @@ public sealed class PluginUpdateService : IPluginUpdateService, IHostedService, 
 
     private void Persist(PluginUpdateState state)
     {
-        lock (_statusGate) PersistLocked();
+        // 落盘传入的对象。旧实现签名带参数却写死 _state，调用方一旦传快照或换过引用就会存错对象。
+        // 锁内只取快照，文件 IO 挪到锁外，避免 UI 线程读状态时被磁盘写入卡住。
+        PluginUpdateState snapshot;
+        lock (_statusGate) snapshot = state.Clone();
+        SaveSnapshot(snapshot);
+    }
+
+    private void SaveSnapshot(PluginUpdateState snapshot)
+    {
+        try
+        {
+            new PluginUpdateStateStore(_environment.GetStatePath()).Save(snapshot);
+        }
+        catch (Exception ex)
+        {
+            lock (_statusGate)
+            {
+                _state.Stage = PluginUpdateStage.Failed;
+                _state.LastError = "更新状态持久化失败：" + ex.Message;
+            }
+        }
     }
 
     private void PersistLocked()
     {
-        try { new PluginUpdateStateStore(_environment.GetStatePath()).Save(_state); }
-        catch (Exception ex)
-        {
-            _state.Stage = PluginUpdateStage.Failed;
-            _state.LastError = "更新状态持久化失败：" + ex.Message;
-        }
+        // 调用方已持有 _statusGate；快照后写盘，Monitor 可重入，语义与旧版一致。
+        SaveSnapshot(_state.Clone());
     }
 
     private async Task NotifyOnceAsync(string version, CancellationToken ct)

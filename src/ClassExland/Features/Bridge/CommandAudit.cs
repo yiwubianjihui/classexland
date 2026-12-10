@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClassExland.Contracts;
+using ClassExland.Infra;
 
 namespace ClassExland.Features.Bridge;
 
@@ -33,6 +34,8 @@ public sealed class CommandAudit
         {
             var dir = Path.GetDirectoryName(_paths.AuditLogPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            // 与 RemoteAuditLogger 写同一个文件，同样要先做容量轮转（审查建议 7）。
+            AuditLogCapacity.TrimIfNeeded(_paths.AuditLogPath);
             await File.AppendAllTextAsync(_paths.AuditLogPath, line + Environment.NewLine);
         }
         catch

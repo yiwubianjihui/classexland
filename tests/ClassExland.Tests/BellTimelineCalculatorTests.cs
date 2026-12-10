@@ -291,4 +291,57 @@ public class BellTimelineCalculatorTests
         var moments = BellTimelineCalculator.Build(new[] { Class("A", "08:00", "08:40") }, Default, Day);
         Assert.Null(BellTimelineCalculator.NextAfter(moments, Day.AddHours(12)));
     }
+
+    // ---- 1.0.0.45：最后一节课判定（IsLastClass）与「只含课间」的作息 ----
+
+    /// <summary>宿主槽位键的真实形状：{档案ID}|{开始}|{结束}，末段是结束时刻。</summary>
+    private static string Key(string start, string end) => $"layout-1|{start}|{end}";
+
+    [Fact]
+    public void 最后一节课_取开始时刻最晚的上课段()
+    {
+        var slots = new[]
+        {
+            Class(Key("08:00:00", "08:45:00"), "08:00", "08:45"),
+            Break(Key("08:45:00", "09:00:00"), "08:45", "09:00"),
+            Class(Key("15:00:00", "15:45:00"), "15:00", "15:45"),
+            Class(Key("09:00:00", "09:45:00"), "09:00", "09:45")   // 手工录入的乱序作息
+        };
+
+        Assert.Equal(Key("15:00:00", "15:45:00"), BellTimelineCalculator.LastClassSlotId(slots));
+    }
+
+    [Fact]
+    public void 最后一节课_整键相等才算_中间课节不误判为放学()
+    {
+        var last = Key("15:00:00", "15:45:00");
+        Assert.True(BellTimelineCalculator.IsLastClassSlot(last, last));
+        Assert.False(BellTimelineCalculator.IsLastClassSlot(last, Key("09:00:00", "15:45:00")));
+        Assert.False(BellTimelineCalculator.IsLastClassSlot(last, Key("15:00:00", "15:45:00 ")));
+        Assert.False(BellTimelineCalculator.IsLastClassSlot("", last));
+        Assert.False(BellTimelineCalculator.IsLastClassSlot(last, null));
+    }
+
+    [Fact]
+    public void 旧实现的开始时刻后缀匹配永远为假()
+    {
+        // 记录这条是为了说明 bug：键的末段是结束时刻，用 "|{开始}" 做 EndsWith 永远不命中，
+        // 于是放学后状态一直停在课间（CountdownComponent 也就看不到「已放学」）。
+        var lastKey = Key("15:00:00", "15:45:00");
+        Assert.False(lastKey.EndsWith("|15:00:00", StringComparison.Ordinal));
+        Assert.True(BellTimelineCalculator.IsLastClassSlot(lastKey, lastKey));
+    }
+
+    [Fact]
+    public void 只含课间的作息_没有最后一节课且不抛异常()
+    {
+        var slots = new[] { Break(Key("08:00:00", "08:40:00"), "08:00", "08:40") };
+        Assert.Equal("", BellTimelineCalculator.LastClassSlotId(slots));
+        Assert.False(BellTimelineCalculator.IsLastClassSlot(BellTimelineCalculator.LastClassSlotId(slots),
+            Key("08:00:00", "08:40:00")));
+
+        // Max() 在没有上课段时会抛 InvalidOperationException，1.0.0.45 起返回空时间轴而不是炸掉整个 tick。
+        var moments = BellTimelineCalculator.Build(slots, Default, Day);
+        Assert.Empty(moments);
+    }
 }

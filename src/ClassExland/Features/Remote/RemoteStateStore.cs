@@ -13,9 +13,44 @@ public sealed class RemoteStateStore
     private readonly string _path;
     private readonly object _gate = new();
 
+    /// <summary>
+    /// 上一次成功解析的快照。读失败时沿用它，而不是回退成「什么都没有」：
+    /// 空文档会让版本为空的 state 显示成「已同步」，待审抑制也会一起失效。
+    /// </summary>
+    private StateDoc? _lastGood;
+    private bool _cacheValid;
+    private DateTime _cachedStamp;
+    private long _cachedLength;
+    private bool _readFailed;
+
     public RemoteStateStore(IPluginPaths paths)
     {
         _path = paths.Get("remote-state.json");
+    }
+
+    /// <summary>本次读取是否失败（失败时各 Load* 返回的是上一次成功的值）。</summary>
+    public bool LastReadFailed
+    {
+        get { lock (_gate) return _readFailed; }
+    }
+
+    /// <summary>
+    /// 一次读取拿齐状态展示需要的全部字段。旧实现是 BuildStatus 里连着 8 次 Load*，
+    /// 每次都重新解析同一个 JSON 文件，而它跑在 UI 线程上、每 5 秒一次。
+    /// </summary>
+    public RemoteStateSnapshot Snapshot()
+    {
+        lock (_gate)
+        {
+            var doc = Read();
+            return new RemoteStateSnapshot(
+                doc.Version, doc.ETag, doc.HeadHash, doc.ServerVersion, doc.ServerETag,
+                new Dictionary<string, string>(doc.LocalHashes, StringComparer.Ordinal),
+                doc.PendingUploadHash, doc.PendingServerVersion, doc.PendingUploadId,
+                doc.LastConflict, doc.ConflictCommit,
+                doc.LastUploadAt, doc.LastSuccessfulUploadAt, doc.LastSuccessfulSyncAt,
+                ReadFailed: _readFailed);
+        }
     }
 
     public (string Version, string ETag) Load()
@@ -108,6 +143,49 @@ public sealed class RemoteStateStore
                 doc.ServerVersion = doc.LastUploadedVersion;
                 doc.ServerHead = head;
                 doc.LastConflict = "";
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>
+    /// 服务端把本次上传合进了同一条待审记录（pendingId 未变）时使用的收敛写入：
+    /// 只把「刚上传的指纹」记成本地基线与待审指纹，<b>不</b>刷新 LastUploadAt / LastSuccessfulUploadAt，
+    /// 也不推进 LastUploadedVersion、不发通知。
+    /// 少了这一步，指纹集合与上传集合不一致（空白或仅 BOM 的配置文件、两次读取之间的写入）时
+    /// 本机永远判脏 → 5 分钟节流一过再 POST、再被复用，形成静默重试环（审查 P2-3）。
+    ///
+    /// <b>故意不接受、也不写入响应里的 version/head</b>（审查 P2-1）：
+    /// <list type="bullet">
+    /// <item><description><c>HeadHash</c> 是「本机真正应用过的那份远端树」的键——合并基线按它取原文
+    /// （<c>RemoteSyncModule.cs:661</c> 的 <c>_mergeBase.Load(_state.LoadHead())</c>），上传时又作为
+    /// <c>@base</c> 发给服务端（<c>RemoteSyncModule.Upload.cs:303</c>）。而 202 响应里的 head 是服务端
+    /// 当时的值，本机从没应用过它，<c>_mergeBase</c> 里也没有这份原文（只有 <c>SaveApplied</c> 才会
+    /// <c>_mergeBase.Save</c>）。写进来等于把基线换成一份不存在的树，并把一个未应用的 head 当作 base
+    /// 上报——服务端在 base 命中时按 fast-forward 直接发布本机快照，别人已发布的改动就被回退了。</description></item>
+    /// <item><description><c>ServerVersion</c> 只能由「轮询到」或「应用成功」推进。复用响应把它改掉，会让
+    /// <c>pendingVersion == LoadServerVersion()</c> 这条待审保护恒成立，本机从此拒绝应用云端快照。</description></item>
+    /// <item><description><c>PendingServerVersion</c> 保持「登记这条待审时服务端所处的版本」，
+    /// 才是待审保护要比较的那个值。</description></item>
+    /// </list>
+    /// 抑制本身不依赖这三个字段：上传侧 <c>RemoteUploadDedup.Decide</c> 只比
+    /// <c>PendingUploadHash == contentHash</c>，判脏只比 <c>LocalHashes</c>，所以不写它们不影响收敛。
+    /// </summary>
+    public bool SaveReusedPending(string pendingId,
+        IReadOnlyDictionary<string, string> localHashes, string contentHash)
+    {
+        if (string.IsNullOrWhiteSpace(contentHash)) return false;
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.LocalHashes = new Dictionary<string, string>(localHashes, StringComparer.Ordinal);
+                // LastUploadedHash 命中 → 时间窗内不再 POST；PendingUploadHash 命中 → 永久抑制到内容真的变化。
+                doc.LastUploadedHash = contentHash;
+                doc.PendingUploadHash = contentHash;
+                doc.PendingUploadId = pendingId ?? "";
                 return Write(doc);
             }
             catch { return false; }
@@ -226,7 +304,10 @@ public sealed class RemoteStateStore
         return (doc.PendingUploadHash, doc.PendingServerVersion);
     }
 
-    public bool MarkPendingUpload(string hash, string serverVersion)
+    /// <summary>服务端 review 队列的记录 id，用于识别「同一条待审被复用」。</summary>
+    public string LoadPendingUploadId() => Read().PendingUploadId;
+
+    public bool MarkPendingUpload(string hash, string serverVersion, string? pendingId = null)
     {
         if (string.IsNullOrWhiteSpace(hash)) return false;
         lock (_gate)
@@ -236,6 +317,7 @@ public sealed class RemoteStateStore
                 var doc = ReadUnsafe() ?? new StateDoc();
                 doc.PendingUploadHash = hash;
                 doc.PendingServerVersion = serverVersion ?? "";
+                if (pendingId is not null) doc.PendingUploadId = pendingId;
                 return Write(doc);
             }
             catch { return false; }
@@ -249,9 +331,56 @@ public sealed class RemoteStateStore
             try
             {
                 var doc = ReadUnsafe() ?? new StateDoc();
-                if (doc.PendingUploadHash.Length == 0) return true;
+                if (doc.PendingUploadHash.Length == 0 && doc.PendingUploadId.Length == 0) return true;
                 doc.PendingUploadHash = "";
                 doc.PendingServerVersion = "";
+                doc.PendingUploadId = "";
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>
+    /// 指纹作用域迁移（1.0.0.45 升级用）。旧版本的 LocalHashes 恒含 core:* 键，
+    /// 三个组合哈希（待审抑制 / 上传节流 / 失败重试）也是按那份 11 键集合算出来的。
+    /// 这里把键集收敛到当前作用域，并且<strong>只在组合哈希确实等于这份键集的
+    /// CombineHash 时</strong>才改写它——这正是「上传后本地没再动过」的充要条件，
+    /// 于是升级瞬间 review 抑制语义原样保留；若本地早已改动，旧抑制本来就不成立，
+    /// 保持原值（永不匹配）才是正确结果。幂等：无需迁移时不落盘。
+    /// </summary>
+    /// <returns>是否改写了 state 文件。</returns>
+    public bool MigrateFingerprintScope(bool includeCore)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe();
+                if (doc is null) return false;
+
+                var legacyCombined = RemoteLocalSnapshot.CombineHash(doc.LocalHashes);
+                var scoped = RemoteLocalSnapshot.Restrict(doc.LocalHashes, includeCore);
+                var scopedCombined = RemoteLocalSnapshot.CombineHash(scoped);
+
+                var changed = scoped.Count != doc.LocalHashes.Count;
+                if (changed) doc.LocalHashes = scoped;
+                if (doc.PendingUploadHash == legacyCombined && doc.PendingUploadHash != scopedCombined)
+                {
+                    doc.PendingUploadHash = scopedCombined;
+                    changed = true;
+                }
+                if (doc.LastUploadedHash == legacyCombined && doc.LastUploadedHash != scopedCombined)
+                {
+                    doc.LastUploadedHash = scopedCombined;
+                    changed = true;
+                }
+                if (doc.LastUploadAttemptHash == legacyCombined && doc.LastUploadAttemptHash != scopedCombined)
+                {
+                    doc.LastUploadAttemptHash = scopedCombined;
+                    changed = true;
+                }
+                if (!changed) return false;
                 return Write(doc);
             }
             catch { return false; }
@@ -301,16 +430,60 @@ public sealed class RemoteStateStore
         }
     }
 
-    private StateDoc Read() => ReadUnsafe() ?? new StateDoc();
+    private StateDoc Read()
+    {
+        lock (_gate) return ReadUnsafe() ?? new StateDoc();
+    }
 
+    /// <summary>
+    /// 读磁盘快照。按 (mtime, 长度) 做缓存，命中时返回副本，调用方可以就地改完再写回。
+    /// 读失败（文件被占用、JSON 损坏、磁盘异常）时返回上一次成功的快照并置 _readFailed，
+    /// 绝不退化成空文档——那会让「版本为空」显示成已同步，并让待审抑制静默失效。
+    /// </summary>
     private StateDoc? ReadUnsafe()
     {
         try
         {
-            if (!File.Exists(_path)) return null;
-            return JsonSerializer.Deserialize<StateDoc>(File.ReadAllText(_path), JsonOptions) ?? new StateDoc();
+            if (!File.Exists(_path))
+            {
+                _lastGood = null;
+                _cacheValid = false;
+                _readFailed = false;
+                return null;
+            }
+            var stamp = File.GetLastWriteTimeUtc(_path);
+            var length = new FileInfo(_path).Length;
+            if (_cacheValid && stamp == _cachedStamp && length == _cachedLength) return _lastGood?.Clone();
+
+            var doc = JsonSerializer.Deserialize<StateDoc>(File.ReadAllText(_path), JsonOptions);
+            if (doc is null) throw new InvalidDataException("remote-state.json 解析结果为空。");
+            // 合法 JSON 但集合字段写成 null 是真实存在的输入（手工修过文件、旧版本漏写字段）。
+            // 必须在这里归一化：否则 Clone() 的 new Dictionary<>(null) 先抛，catch 里再抛一次，
+            // 异常直接逃出 ReadUnsafe，整个远程同步停摆（审查 P2-2）。
+            doc.NormalizeCollections();
+            _lastGood = doc;
+            _cachedStamp = stamp;
+            _cachedLength = length;
+            _cacheValid = true;
+            _readFailed = false;
+            return doc.Clone();
         }
-        catch { return null; }
+        catch
+        {
+            _readFailed = true;
+            _cacheValid = false;
+            try
+            {
+                return _lastGood?.Clone();
+            }
+            catch
+            {
+                // 连上一次成功的快照都拷不出来（极端损坏）：丢掉它，让下一轮重新解析磁盘，
+                // 但绝不把异常抛给调用方——那会让轮询与状态组件一起失效（审查 P2-2）。
+                _lastGood = null;
+                return null;
+            }
+        }
     }
 
     private bool Write(StateDoc doc)
@@ -322,6 +495,9 @@ public sealed class RemoteStateStore
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(doc, JsonOptions));
             File.Move(tmp, _path, overwrite: true);
+            _lastGood = doc.Clone();
+            _cacheValid = false;
+            _readFailed = false;
             return true;
         }
         catch { return false; }
@@ -361,5 +537,58 @@ public sealed class RemoteStateStore
         public string PendingUploadHash { get; set; } = "";
         /// <summary>上传待审时服务端的版本号，用于判断是否已经发布。</summary>
         public string PendingServerVersion { get; set; } = "";
+        /// <summary>待审记录 id（服务端 review 队列）。同 id 再次返回表示服务端复用了同一条候选。</summary>
+        public string PendingUploadId { get; set; } = "";
+
+        /// <summary>
+        /// 浅拷贝 + 集合换皮：缓存命中时把可写副本交给调用方，避免共享实例被就地修改。
+        /// 三个集合都要容忍 null——磁盘上的合法 JSON 可能把集合字段写成 null（审查 P2-2）。
+        /// </summary>
+        public StateDoc Clone()
+        {
+            var copy = (StateDoc)MemberwiseClone();
+            copy.LocalHashes = CloneHashes();
+            copy.AppliedCommandIds = AppliedCommandIds is null
+                ? new List<string>()
+                : new List<string>(AppliedCommandIds);
+            copy.ConflictFiles = ConflictFiles is null
+                ? new List<string>()
+                : new List<string>(ConflictFiles);
+            return copy;
+        }
+
+        /// <summary>把反序列化出来的 null 集合归一化成空集合（就地，调用后实例可安全使用）。</summary>
+        public void NormalizeCollections()
+        {
+            LocalHashes ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            AppliedCommandIds ??= new List<string>();
+            ConflictFiles ??= new List<string>();
+        }
+
+        private Dictionary<string, string> CloneHashes()
+            => LocalHashes is null
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(LocalHashes, StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// 一次磁盘读取的状态快照，供 RemoteSyncModule.BuildStatus 与 CLI 复用。
+    /// ReadFailed=true 表示这一份是「上一次成功的值」，展示方应说明而不是当作实时值。
+    /// </summary>
+    public sealed record RemoteStateSnapshot(
+        string Version,
+        string ETag,
+        string Head,
+        string ServerVersion,
+        string ServerETag,
+        IReadOnlyDictionary<string, string> LocalHashes,
+        string PendingUploadHash,
+        string PendingServerVersion,
+        string PendingUploadId,
+        string LastConflict,
+        string ConflictCommit,
+        DateTimeOffset? LastUploadAt,
+        DateTimeOffset? LastSuccessfulUploadAt,
+        DateTimeOffset? LastSuccessfulSyncAt,
+        bool ReadFailed);
 }

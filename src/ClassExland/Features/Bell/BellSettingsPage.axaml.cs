@@ -202,30 +202,41 @@ public partial class BellSettingsPage : SettingsPageBase
 
     private void SaveFromUi()
     {
-        _settings.EnableBell = EnableBellCheck.IsChecked == true;
-        _settings.EnableHostStateOverride = HostOverrideCheck.IsChecked == true;
-        _settings.DefaultPrepSeconds = Math.Clamp(ParseInt(PrepSecondsBox.Text, 120), 0, 3600);
-        _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 120), 0, 300);
-        _settings.PreNoticeLeadSeconds = Math.Clamp(ParseInt(PreNoticeLeadBox.Text, 60), 0, 600);
-        _settings.EnablePreNoticeFor10MinuteBreaks = TenMinutePreNoticeCheck.IsChecked == true;
-        _settings.MakeupWindowSeconds = Math.Clamp(ParseInt(MakeupWindowBox.Text, 1800), 0, 86400);
-        _settings.PreNoticeOverflow = (PreNoticeOverflowPolicy)Math.Clamp(OverflowCombo.SelectedIndex, 0, 2);
-        _settings.EnableBellSound = EnableSoundCheck.IsChecked == true;
-        _settings.BellSoundPath = ResolveSoundPath(SoundBuiltInCombo, SoundPathBox.Text);
-        _settings.BellVolume = Math.Clamp(ParseFloat(VolumeBox.Text, 0.8f), 0f, 1f);
-        _settings.RandomBellSoundEnabled = RandomSoundCheck.IsChecked == true;
-        _settings.RandomBellSoundPool = SplitList(RandomSoundPoolBox.Text);
-        _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
-        _settings.PreNoticeSoundPath = ResolveSoundPath(PreNoticeBuiltInCombo, PreNoticeSoundPathBox.Text);
-        _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);
-        _settings.SetBreakPrepRules(ParseBreakRules(BreakRulesBox.Text));
-        _settings.LunchBreakMinutes = Math.Clamp(ParseInt(LunchBreakBox.Text, 60), 1, 600);
-        _settings.LongBreakToleranceMinutes = Math.Clamp(ParseInt(LongBreakToleranceBox.Text, 5), 0, 120);
-        _settings.NoPrepBreakNames = SplitList(NoPrepNamesBox.Text);
-        _settings.NoPrepBreakWindows = SplitList(NoPrepWindowsBox.Text);
-        _settings.EnableClassPrepare = ClassPrepareCheck.IsChecked == true;
-        _settings.ClassPrepareLeadSeconds = Math.Clamp(ParseInt(ClassPrepareLeadBox.Text, 60), 0, 600);
-        _settings.Save();
+        // 一次性赋值 + 单次落盘：以前每个属性都写一遍磁盘，UI 线程上连写十几遍，
+        // 点保存会明显卡一下，中途还可能被远程同步读到写了一半的配置。
+        var batch = _settings.BeginBatch();
+        try
+        {
+            _settings.EnableBell = EnableBellCheck.IsChecked == true;
+            _settings.EnableHostStateOverride = HostOverrideCheck.IsChecked == true;
+            _settings.DefaultPrepSeconds = Math.Clamp(ParseInt(PrepSecondsBox.Text, 120), 0, 3600);
+            _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 120), 0, 300);
+            _settings.PreNoticeLeadSeconds = Math.Clamp(ParseInt(PreNoticeLeadBox.Text, 60), 0, 600);
+            _settings.EnablePreNoticeFor10MinuteBreaks = TenMinutePreNoticeCheck.IsChecked == true;
+            _settings.MakeupWindowSeconds = Math.Clamp(ParseInt(MakeupWindowBox.Text, 1800), 0, 86400);
+            _settings.PreNoticeOverflow = (PreNoticeOverflowPolicy)Math.Clamp(OverflowCombo.SelectedIndex, 0, 2);
+            _settings.EnableBellSound = EnableSoundCheck.IsChecked == true;
+            _settings.BellSoundPath = ResolveSoundPath(SoundBuiltInCombo, SoundPathBox.Text);
+            _settings.BellVolume = Math.Clamp(ParseFloat(VolumeBox.Text, 0.8f), 0f, 1f);
+            _settings.RandomBellSoundEnabled = RandomSoundCheck.IsChecked == true;
+            _settings.RandomBellSoundPool = SplitList(RandomSoundPoolBox.Text);
+            _settings.PreNoticeSoundEnabled = PreNoticeSoundCheck.IsChecked == true;
+            _settings.PreNoticeSoundPath = ResolveSoundPath(PreNoticeBuiltInCombo, PreNoticeSoundPathBox.Text);
+            _settings.PreNoticeVolume = Math.Clamp(ParseFloat(PreNoticeVolumeBox.Text, 0.8f), 0f, 1f);
+            _settings.SetBreakPrepRules(ParseBreakRules(BreakRulesBox.Text));
+            _settings.LunchBreakMinutes = Math.Clamp(ParseInt(LunchBreakBox.Text, 60), 1, 600);
+            _settings.LongBreakToleranceMinutes = Math.Clamp(ParseInt(LongBreakToleranceBox.Text, 5), 0, 120);
+            _settings.NoPrepBreakNames = SplitList(NoPrepNamesBox.Text);
+            _settings.NoPrepBreakWindows = SplitList(NoPrepWindowsBox.Text);
+            _settings.EnableClassPrepare = ClassPrepareCheck.IsChecked == true;
+            _settings.ClassPrepareLeadSeconds = Math.Clamp(ParseInt(ClassPrepareLeadBox.Text, 60), 0, 600);
+        }
+        finally
+        {
+            // 先落盘再重建时间轴：Dispose 里只写一次文件，且必须在 InvalidateSchedule 之前完成，
+            // 否则重载可能读到上一版配置。异常也要退出作用域，不然批量计数会一直挂着。
+            batch.Dispose();
+        }
 
         // 配置变更后立即重算时间轴，并按新开关应用/撤销 Harmony patch。
         _timeline.InvalidateSchedule();

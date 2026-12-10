@@ -15,6 +15,7 @@
 - **ActivityService**：月度/周度/自定义起始轮换、周确认、名单解析、试写作业预设。
 - **提醒**：`Reminders/DutyReminderProvider.cs` 订阅 IBellTimeline.MomentReached + ILessonsService.PostMainTimerTicked；ClassEnd 延迟 D 秒（上课则取消）；活动提前 N 分钟并附值日名单；每条显式 Duration、显示完 Cancel()、弹新前关旧；TTS 通过 NotificationContent.IsSpeechEnabled。
 - **组件**：单行 `[时段] 项目：姓名`，超长省略，空数据「暂无安排」占位，编辑模式强制可见，不写死 FontSize。
+  > 2026-12-11 校正：该条描述的是 11-19 当时的实现。1.0.0.43 起「时段存在但人员全空」也判为无人，1.0.0.44 起组件层**无人整块隐藏**并配合下课布局的 `yibianhui.duty.hasPerson` 反向规则整行收起，「暂无安排」只留在提醒兜底文案；1.0.0.45 起该状态由单例 `DutyRulesetMonitor` 维护。现状见 `docs/ACCEPTANCE.md` 值日一节。
 - **设置页**：5 个 Tab（值日表 DataGrid 内联编辑/增删行/撤销/校验/自动保存、时段与显示、特殊活动、导入导出、诊断）。
 - **迁移**：DutyList / DutyRoster 文本 / 试写作业 Settings.json / lrs2187 Config.json 导入；追加不覆盖；同名冲突列出差异供选 Keep/Replace/Skip；提供 CLI 反射入口 `IDutyMigrationService.MigrateAsync(from, plan)`。
 

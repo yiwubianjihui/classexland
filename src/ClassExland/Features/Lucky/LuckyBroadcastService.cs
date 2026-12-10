@@ -33,7 +33,11 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
 
     private readonly object _gate = new();
     private readonly HashSet<string> _known = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _pushedIds = new(StringComparer.Ordinal);
+    private readonly LuckyPushedIds _pushedIds = new();
+    /// <summary>关闭状态下复查配置的间隔（秒）：开关关掉时不每秒碰磁盘，改回来最多等这么久生效。</summary>
+    private const int DisabledRecheckSeconds = 2;
+    private LuckyConfig? _cachedCfg;
+    private DateTime _nextDisabledCheckUtc = DateTime.MinValue;
     /// <summary>推送后这段时间内，轮询不再把同一条当新记录（吸收 history.json 写入时间差）。</summary>
     private const int SuppressSeconds = 8;
     private DateTime _suppressUntil = DateTime.MinValue;
@@ -118,9 +122,12 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
 
             lock (_gate)
             {
-                if (!string.IsNullOrWhiteSpace(id) && !_pushedIds.Add(id))
-                    return "该抽选已广播过（id 重复）";
-                if (_pushedIds.Count > 200) _pushedIds.Clear();
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    // 有界 FIFO 去重。旧写法是 Add 之后 if (Count > 200) Clear()，
+                    // 第 201 条会把刚登记的自己一起清掉，去重集合瞬间归零，之后同一次抽选就能播第二遍。
+                    if (!_pushedIds.Register(id)) return "该抽选已广播过（id 重复）";
+                }
 
                 // 压制窗口：刚推来的这条，轮询在 8 秒内不再判为新记录。
                 // 光靠 _known 不行——推送时还拿不到 history.json 里那条记录的 time，
@@ -156,9 +163,25 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
         }
     }
 
+    /// <summary>
+    /// tick 用的配置：开启时每秒取一次（存储层已按 mtime+长度缓存，不重复读盘），
+    /// 关闭时最多每 <see cref="DisabledRecheckSeconds"/> 秒才碰一次磁盘——
+    /// 两班默认不开联动，这条路径原本每秒都要读一次 lucky.json 再判 Enabled。
+    /// </summary>
+    private LuckyConfig LoadCfgForTick()
+    {
+        var nowUtc = DateTime.UtcNow;
+        if (_cachedCfg is { Enabled: false } && nowUtc < _nextDisabledCheckUtc) return _cachedCfg;
+
+        var cfg = _store.Load();
+        _cachedCfg = cfg;
+        _nextDisabledCheckUtc = cfg.Enabled ? DateTime.MinValue : nowUtc.AddSeconds(DisabledRecheckSeconds);
+        return cfg;
+    }
+
     private void Poll()
     {
-        var cfg = _store.Load();
+        var cfg = LoadCfgForTick();
         if (!cfg.Enabled) return;
 
         var now = DateTime.Now;

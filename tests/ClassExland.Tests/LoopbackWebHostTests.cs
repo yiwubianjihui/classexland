@@ -224,6 +224,27 @@ public sealed class LoopbackWebHostTests : IDisposable
     }
 
     [Fact]
+    public async Task BellSet_对已存在但被关闭的槽位一并置为启用()
+    {
+        // 1.0.0.45 起 bell.set 同时写 enabled=true：只改 prepSeconds 会让之前关掉的节继续不响铃。
+        var slotKey = "11111111-2222-3333-4444-555555555555|08:00:00|08:40:00";
+        var path = Path.Combine(_root, ConfigFiles.Bell);
+        File.WriteAllText(path, "[{\"id\":\"" + slotKey + "\",\"prepSeconds\":90,\"enabled\":false}]");
+
+        var preview = await PostCommandAsync("bell.set", new { slot = slotKey, prep = 150 }, apply: false, dryRun: true);
+        Assert.True(preview.Json!.Value.GetProperty("ok").GetBoolean(), preview.Body);
+        Assert.True(GetPayload(preview.Json.Value).GetProperty("enabled").GetBoolean(), preview.Body);
+
+        var applied = await PostCommandAsync("bell.set", new { slot = slotKey, prep = 150 }, apply: true);
+        Assert.True(applied.Json!.Value.GetProperty("ok").GetBoolean(), applied.Body);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var item = Assert.Single(doc.RootElement.EnumerateArray());
+        Assert.Equal(150, item.GetProperty("prepSeconds").GetInt32());
+        Assert.True(item.GetProperty("enabled").GetBoolean());
+    }
+
+    [Fact]
     public async Task Remote历史接口_可见时支持diff且回滚仍需确认()
     {
         var versions = await GetDataAsync("/api/versions");

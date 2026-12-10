@@ -111,7 +111,9 @@ public class RemoteStatusDedupTests
             File.WriteAllText(paths.Get(ConfigFiles.Bell), "{}");
 
             var state = new RemoteStateStore(paths);
-            var hash = RemoteLocalSnapshot.CombineHash(RemoteLocalSnapshot.HashAll(paths));
+            // 与模块一致：remote.json 没开核心同步，指纹只算七个插件配置。
+            var hash = RemoteLocalSnapshot.CombineHash(
+                RemoteLocalSnapshot.HashAll(paths, includeCore: false));
             Assert.True(state.MarkPendingUpload(hash, "v1"));
 
             var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()

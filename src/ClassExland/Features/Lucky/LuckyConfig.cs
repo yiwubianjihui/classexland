@@ -51,6 +51,22 @@ public sealed class LuckyConfig
     /// <summary>启动时忽略已有的历史，只广播之后新产生的记录。</summary>
     public bool SkipExistingOnStart { get; set; } = true;
 
+    /// <summary>副本：缓存对象不能直接交给调用方改（设置页会先改再校验）。</summary>
+    public LuckyConfig Clone() => new()
+    {
+        Enabled = Enabled,
+        HistoryPath = HistoryPath,
+        PollIntervalSeconds = PollIntervalSeconds,
+        MaskDurationSeconds = MaskDurationSeconds,
+        OverlayDurationSeconds = OverlayDurationSeconds,
+        OverlayTemplate = OverlayTemplate,
+        EnableMask = EnableMask,
+        MaskLeftIcon = MaskLeftIcon,
+        MaskRightIcon = MaskRightIcon,
+        EnableSpeech = EnableSpeech,
+        SkipExistingOnStart = SkipExistingOnStart
+    };
+
     public static LuckyConfig Sanitize(LuckyConfig? raw)
     {
         var c = raw ?? new LuckyConfig();
@@ -92,6 +108,10 @@ public sealed class LuckyConfigStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _path;
+    private readonly object _cacheGate = new();
+    private LuckyConfig? _cached;
+    private DateTime _cachedWriteUtc;
+    private long _cachedLength = -1;
 
     public LuckyConfigStore(IPluginPaths paths)
     {
@@ -110,12 +130,31 @@ public sealed class LuckyConfigStore
                 Save(defaults);
                 return defaults;
             }
-            return LuckyConfig.Sanitize(
+
+            var info = new FileInfo(_path);
+            lock (_cacheGate)
+            {
+                // 广播服务每秒 tick 都要读开关与时长，不能每秒读盘+反序列化（照 ClassFlowSettingsStore）。
+                if (_cached is not null
+                    && info.LastWriteTimeUtc == _cachedWriteUtc
+                    && info.Length == _cachedLength)
+                    return _cached.Clone();
+            }
+
+            var loaded = LuckyConfig.Sanitize(
                 JsonSerializer.Deserialize<LuckyConfig>(File.ReadAllText(_path), JsonOptions));
+            lock (_cacheGate)
+            {
+                _cached = loaded;
+                _cachedWriteUtc = info.LastWriteTimeUtc;
+                _cachedLength = info.Length;
+            }
+            return loaded.Clone();
         }
         catch
         {
             // 配置坏了也不能让插件崩，退回默认（关闭状态）。
+            lock (_cacheGate) _cached = null;
             return LuckyConfig.Sanitize(new LuckyConfig());
         }
     }
@@ -127,10 +166,16 @@ public sealed class LuckyConfigStore
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(LuckyConfig.Sanitize(config), JsonOptions));
             File.Move(tmp, _path, overwrite: true);
+            lock (_cacheGate)
+            {
+                _cached = null;      // 交给下次 Load 重新解析，避免同 mtime 下同长度读到旧值
+                _cachedLength = -1;
+            }
             return true;
         }
         catch
         {
+            lock (_cacheGate) _cached = null;
             return false;
         }
     }

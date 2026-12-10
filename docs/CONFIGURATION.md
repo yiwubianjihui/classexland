@@ -93,7 +93,7 @@
   "ClassEndDelaySeconds": 120,        // 下课延迟 D（秒），0–300
   "PreNoticeLeadSeconds": 60,         // 预告提醒：预备铃前 N 秒（原"上课前 60 秒提醒"平移到此处）
   "PreNoticeOverflow": 0,             // 0=裁剪到课间中点 | 1=跳过预告 | 2=保持原时间
-  "MakeupWindowSeconds": 1800,        // 启动补发窗口（秒）
+  "MakeupWindowSeconds": 1800,        // 已停用：启动补发窗口（秒）。补发逻辑 FireMakeup/FindMakeup 自 1.0.0.22 起移除，字段仅为兼容旧配置保留
   "EnableHostStateOverride": true,    // Harmony 全局覆盖：预备铃时进入 PrepareOnClass，正式上课进入 OnClass
   "EnableBellSound": true,
   "BellSoundPath": "sounds/prep-bell.wav", // 相对路径按插件配置目录；空表示不播放
@@ -120,6 +120,10 @@
 
 > 说明：`PreNoticeSound*` 是「预备铃前 60 秒」的独立提示音，不等于预备铃本身；
 > `BellSoundPath` 才是 10/15 分钟规则下的预备铃。两者可分别开关。
+
+> **已停用字段（保留但不再生效，勿删）**：
+> - `MakeupWindowSeconds`——1.0.0.22 起启动补发逻辑（`FireMakeup` / `FindMakeup`）已移除，代码里再无调用点；设置页该项已置灰并标注「已停用」。删除字段会让旧配置读出默认值，故仅保留。
+> - 倒计时组件设置里的 `ShowAfterSchool`——1.0.0.40 起 `CountdownComponentPolicy.ShouldShow` 恒为 `true`（`Features/Layout/Controls/CountdownComponent.cs:152-156`），渲染分支不再读该值；组件设置页同样置灰标注。位置 `Features/Layout/Controls/CountdownComponentSettings.cs:21-34`。
 
 ### 逐节课调整的三条路径（效果一致）
 
@@ -209,7 +213,7 @@
 }
 ```
 
-主界面组件严格单行（`[时段徽标] 项目：张三、李四 · 项目：王五`），超长省略，字体继承宿主 `MainWindowBodyFontSize`，编辑模式强制可见；空数据显示"暂无安排"占位而不是整块消失。所有数据仅保存在本地。
+主界面组件严格单行（`[时段徽标] 项目：张三、李四 · 项目：王五`），超长省略，字体继承宿主 `MainWindowBodyFontSize`，编辑模式强制可见。**没有值日人员时整块隐藏**（1.0.0.43 起：时段存在但所有人员为空/空白也算无人；1.0.0.44 起下课布局还用 `yibianhui.duty.hasPerson` 反向规则把整行收起），组件层不再输出「暂无安排」占位；「暂无安排」只保留在下课弹窗/提醒的兜底文案里。实现位置 `Features/Duty/Controls/DutyComponent.cs:155-176`、`Features/Duty/Models/DutySettings.cs:246-248`；全局规则集状态由 `Features/Duty/Services/DutyRulesetMonitor.cs`（单例宿主服务）维护，不再依赖组件实例存活。所有数据仅保存在本地。
 
 下课后值日使用独立弹窗：物理下课 + `ClassEndDelaySeconds` 到达后只弹一次，热重载不会重放；弹窗显示人名优先、项目次要、提醒模板正文，支持自动关闭、点击窗外关闭、拖动移动。进入上课或出现特殊活动提醒时关闭旧值日弹窗。不再提供大扫除/整屏模式。
 

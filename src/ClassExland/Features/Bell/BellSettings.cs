@@ -217,7 +217,11 @@ public sealed partial class BellSettings : ObservableRecipient
         set => SetAndSave(ref _preNoticeOverflow, value);
     }
 
-    /// <summary>启动错过时点的补发窗口（秒），默认 30 分钟。</summary>
+    /// <summary>
+    /// 启动错过时点的补发窗口（秒），默认 30 分钟。
+    /// 已停用（字段保留以兼容旧配置）：1.0.0.22 起启动/唤醒走 <c>ReconcileState</c> 只按当前时刻推导状态，
+    /// 生产代码里已无 FireMakeup 调用，<c>BellTimelineCalculator.FindMakeup</c> 仅由单测覆盖。
+    /// </summary>
     public int MakeupWindowSeconds
     {
         get => _makeupWindowSeconds;
@@ -329,7 +333,7 @@ public sealed partial class BellSettings : ObservableRecipient
         if (same) return;
         _breakPrepRules = list;
         OnPropertyChanged(nameof(BreakPrepRules));
-        Save();
+        SaveUnlessBatched();
     }
 
     /// <summary>名称包含这些词的课间之后不设预备铃（默认午休、间操）。</summary>
@@ -342,7 +346,7 @@ public sealed partial class BellSettings : ObservableRecipient
             if (list.SequenceEqual(_noPrepBreakNames, StringComparer.Ordinal)) return;
             _noPrepBreakNames = list;
             OnPropertyChanged();
-            Save();
+            SaveUnlessBatched();
         }
     }
 
@@ -356,7 +360,7 @@ public sealed partial class BellSettings : ObservableRecipient
             if (list.SequenceEqual(_noPrepBreakWindows, StringComparer.Ordinal)) return;
             _noPrepBreakWindows = list;
             OnPropertyChanged();
-            Save();
+            SaveUnlessBatched();
         }
     }
 
@@ -529,11 +533,58 @@ public sealed partial class BellSettings : ObservableRecipient
         ClassPrepareLeadSeconds = _classPrepareLeadSeconds
     };
 
+    private int _batchDepth;
+    private bool _batchDirty;
+
+    /// <summary>
+    /// 批量赋值作用域：设置页一次「保存」要改 20 多个字段，逐字段落盘会在 UI 线程上写十几遍文件，
+    /// 教室机上表现为点保存后界面卡一下，中途还可能被远程同步读到半成品配置。
+    /// 作用域内只记脏，退出时统一落盘一次。
+    /// </summary>
+    public IDisposable BeginBatch() => new BatchScope(this);
+
+    private sealed class BatchScope : IDisposable
+    {
+        private BellSettings? _owner;
+        public BatchScope(BellSettings owner)
+        {
+            _owner = owner;
+            owner._batchDepth++;
+        }
+
+        public void Dispose()
+        {
+            var owner = _owner;
+            if (owner is null) return;
+            _owner = null;
+            owner._batchDepth--;
+            if (owner._batchDepth != 0 || !owner._batchDirty) return;
+            owner._batchDirty = false;
+            owner.Save();
+        }
+    }
+
     private void SetAndSave<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {
         if (Equals(field, value)) return;
         field = value;
         OnPropertyChanged(name);
+        if (_batchDepth > 0)
+        {
+            _batchDirty = true;
+            return;
+        }
+        Save();
+    }
+
+    /// <summary>批量作用域内改为「记脏」，作用域结束统一落盘；不在作用域内时等同于直接 Save。</summary>
+    private void SaveUnlessBatched()
+    {
+        if (_batchDepth > 0)
+        {
+            _batchDirty = true;
+            return;
+        }
         Save();
     }
 

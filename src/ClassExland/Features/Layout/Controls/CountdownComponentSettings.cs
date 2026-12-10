@@ -18,6 +18,10 @@ public sealed class CountdownComponentSettings : ObservableRecipient
         }
     }
 
+    /// <summary>
+    /// 已停用（保留字段以兼容旧配置，不做删除）：1.0.0.40 起倒计时组件按真实课段全时段显示，
+    /// <c>CountdownComponentPolicy.ShouldShow</c> 恒为 true，渲染分支里没有任何「放学后」特判再读这个值。
+    /// </summary>
     public bool ShowAfterSchool
     {
         get => _showAfterSchool;

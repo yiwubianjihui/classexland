@@ -22,7 +22,7 @@ dotnet build ClassExland.sln -c Release
 dotnet test ClassExland.sln -c Release        # 纯逻辑单测
 ```
 
-插件构建产物为 `src/ClassExland/cipx/ClassExland.cipx`（路径由 `ClassIsland.PluginSdk.targets` 的 `CipxPackageOutputDirectory` 决定，每次构建会先清空该目录；CI 收集为 `cipx/ClassExland.cipx`）。同目录的 `checksums.md` 是 SDK 生成的 MD5 摘要，仅供本地参考。CLI（`src/ClassExland.Cli/`）是独立可执行项目，**不打包进 cipx**。
+插件构建产物为 `src/ClassExland/cipx/ClassExland.cipx`（路径由 `ClassIsland.PluginSdk.targets` 的 `CipxPackageOutputDirectory` 决定，每次构建会先清空该目录；CI 收集为 `cipx/ClassExland.cipx`）。同目录的 `checksums.md` 是 SDK 生成的 MD5 摘要，仅供本地参考。**本地包哈希不作为验收或发版依据**：zip 条目内嵌文件时间戳，同一份源码重建就会得到不同 MD5（实测见 `docs/ACCEPTANCE.md` 的「打包非确定性」块）。发布链路里的哈希只能来自 CI 产物：CI 用 `md5sum ClassExland.cipx > MD5SUMS`，并把同一个值写进 Release 正文的 `CLASSISLAND_PKG_MD5` 块，再由 `tools/verify_release_assets.py` 三方核对。CLI（`src/ClassExland.Cli/`）是独立可执行项目，**不打包进 cipx**。
 
 ## 代码约定
 

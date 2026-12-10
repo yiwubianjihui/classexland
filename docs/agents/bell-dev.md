@@ -25,8 +25,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `BellConstants.cs` | 固定 GUID：我方附加设置 `A7E3C1B4-6D52-4F08-9C31-8B0E5A2D7F64`（代码注释已写明）、宿主内置提醒 `08f0d9c3-c770-4093-a3d0-02f3d90c24bc`、提醒提供方与 Harmony id、设置页 id |
-| `BellSettings.cs` | bell.json 配置（默认 N=120、下课延迟 60、预告 60、补发窗口 1800、EnableHostStateOverride 默认 true、铃声/音量、每节课 PrepOverrides 兜底副本）+ 预览/回滚记录类型 |
-| `BellTimelineCalculator.cs` | 纯逻辑时间轴计算器（不依赖宿主类型）：四类事件、预告溢出策略（裁剪到中点/跳过/保持）、连续两节课「下一节预备铃优先」、补发窗口查找 |
+| `BellSettings.cs` | bell.json 配置（默认 N=120、下课延迟 60、预告 60、EnableHostStateOverride 默认 true、铃声/音量、每节课 PrepOverrides 兜底副本；`MakeupWindowSeconds` 自 1.0.0.22 起已停用，仅为兼容保留）+ 预览/回滚记录类型；1.0.0.45 起提供 `BeginBatch()` 批量作用域，设置页一次保存只落盘一次 |
+| `BellTimelineCalculator.cs` | 纯逻辑时间轴计算器（不依赖宿主类型）：四类事件、预告溢出策略（裁剪到中点/跳过/保持）、连续两节课「下一节预备铃优先」；1.0.0.45 起额外暴露 `LastClassSlotId` / `IsLastClassSlot`（最后一节课按完整槽键判定）与「只含课间不抛异常」的空集合处理，不再有补发窗口查找 |
 | `BellProfileWriter.cs` | 档案写入：BuildPreview（不落盘）→ Apply（写我方 GUID + 宿主两个布尔字段 + bell.json 兜底）→ Rollback（精确恢复对象引用），SaveProfile 持久化 |
 | `BellSoundService.cs` | 经 `IAppHost.TryGetService<IAudioService>()` 播放铃声/试听，缺失时静音降级，无自带解码 |
 | `BellTimelineService.cs` | `IBellTimeline` + `IHostedService`；订阅 `PostMainTimerTicked`；按当天 ClassPlan 重建时间轴；虚拟状态机；逐处理器 try/catch 的事件广播；临时调课签名（含 ClassPlan.AttachedObjects 键与 IsChangedClass）；`GetHostOverride()` 供 Harmony |
