@@ -8,6 +8,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ClassExland.Cli", "src\Clas
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ClassExland.Tests", "tests\ClassExland.Tests\ClassExland.Tests.csproj", "{A1000000-0000-0000-0000-000000000003}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ClassExland.Updater", "src\ClassExland.Updater\ClassExland.Updater.csproj", "{A1000000-0000-0000-0000-000000000004}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU

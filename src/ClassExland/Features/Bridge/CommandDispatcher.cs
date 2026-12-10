@@ -62,6 +62,30 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
         return result;
     }
 
+    /// <summary>Loopback 专用入口：先执行 Web 白名单，再复用同一命令实现与审计。</summary>
+    public async Task<CommandResult> ExecuteWebAsync(CommandRequest request, CancellationToken ct = default)
+    {
+        if (!LoopbackCommandCatalog.IsAllowed(request.Command))
+        {
+            var denied = Fail(ExitCodes.Security, $"Web 白名单不允许命令：{request.Command}");
+            try { await _audit.WriteAsync(request, denied, null).ConfigureAwait(false); } catch { /* 审计失败不改变拒绝结果 */ }
+            return denied;
+        }
+
+        var command = (request.Command ?? "").Trim().ToLowerInvariant();
+        if (command is CommandNames.Config.Get or CommandNames.Config.Set)
+        {
+            var file = GetArg(request, "file") ?? GetArg(request, "key");
+            if (!string.IsNullOrWhiteSpace(file) && !SafeVersionFiles().Contains(file, StringComparer.OrdinalIgnoreCase))
+            {
+                var denied = Fail(ExitCodes.Security, "Web 配置节点只允许 bell/duty/activity/layout/core-snapshot 文件");
+                try { await _audit.WriteAsync(request, denied, null).ConfigureAwait(false); } catch { /* 审计失败不改变拒绝结果 */ }
+                return denied;
+            }
+        }
+        return await ExecuteAsync(request, ct).ConfigureAwait(false);
+    }
+
     private async Task<CommandResult> ExecuteCoreAsync(CommandRequest r, CancellationToken ct)
     {
         var command = (r.Command ?? "").Trim().ToLowerInvariant();
@@ -92,8 +116,16 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
             CommandNames.Config.Get => QueryConfigGetAsync(r, ct),
             CommandNames.Config.Diff => QueryConfigDiffAsync(r, ct),
             CommandNames.Config.Doctor => QueryConfigDoctorAsync(r, ct),
+            CommandNames.Config.Versions => QueryConfigVersionsAsync(r, ct),
+            CommandNames.Config.VersionDiff => QueryConfigVersionDiffAsync(r, ct),
+            CommandNames.Remote.Versions => QueryRemoteVersionsAsync(r, ct),
+            CommandNames.Remote.VersionDiff => QueryRemoteVersionDiffAsync(r, ct),
+            CommandNames.Plugin.Status => QueryPluginStatusAsync(r, ct),
+            CommandNames.Plugin.Check => CheckPluginAsync(r, ct),
+            CommandNames.Plugin.Update => WritePluginUpdateAsync(r, ct),
             CommandNames.Backup.List => QueryBackupListAsync(r, ct),
             CommandNames.Audit.List => QueryAuditListAsync(r, ct),
+            CommandNames.Web.Commands => QueryWebCommandsAsync(r, ct),
             CommandNames.Remote.Status => QueryRemoteStatusAsync(r, ct),
             CommandNames.Profile.List => QueryProfileListAsync(r, ct),
             CommandNames.Profile.Current => QueryProfileCurrentAsync(r, ct),
@@ -111,12 +143,17 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
             CommandNames.Activity.Test => WriteActivityTestAsync(r, ct),
             CommandNames.Layout.Switch => WriteLayoutSwitchAsync(r, ct),
             CommandNames.Config.Set => WriteConfigSetAsync(r, ct),
+            CommandNames.Config.Rollback => WriteConfigRollbackAsync(r, ct),
+            CommandNames.Config.Snapshot => WriteConfigSnapshotAsync(r, ct),
             CommandNames.Remote.Sync => WriteRemoteSyncAsync(r, ct),
             CommandNames.Remote.Poll => WriteRemotePollAsync(r, ct),
             CommandNames.Remote.Upload => WriteRemoteUploadAsync(r, ct),
             CommandNames.Remote.Enable => WriteRemoteToggleAsync(r, ct, true),
             CommandNames.Remote.Disable => WriteRemoteToggleAsync(r, ct, false),
             CommandNames.Remote.Server => WriteRemoteServerAsync(r, ct),
+            CommandNames.Remote.Rollback => WriteRemoteRollbackAsync(r, ct),
+            CommandNames.Remote.Reload => WriteRemoteReloadAsync(r, ct),
+            CommandNames.App.Restart => WriteAppRestartAsync(r, ct),
             CommandNames.Backup.Create => WriteBackupCreateAsync(r, ct),
             CommandNames.Backup.Restore => WriteBackupRestoreAsync(r, ct),
             CommandNames.Audit.Export => WriteAuditExportAsync(r, ct),

@@ -38,6 +38,7 @@ internal static class CommandCatalog
         "layout.switch", "layout.current",
         "config.get", "config.set", "config.diff", "config.doctor",
         "remote.status", "remote.sync", "remote.poll", "remote.upload", "remote.enable", "remote.disable", "remote.server",
+        "plugin.status", "plugin.check", "plugin.update",
         "backup.list", "backup.create", "backup.restore",
         "audit.list", "audit.export",
         "web.start", "web.stop", "web.status",
@@ -82,7 +83,12 @@ internal static class CommandLine
                     case "--profile": opts.Profile = TakeValue(args, ref i, inline); break;
                     case "--config-dir": opts.ConfigDir = TakeValue(args, ref i, inline); break;
                     case "--batch": opts.BatchFile = TakeValue(args, ref i, inline); break;
-                    case "--confirm": cmdArgs["confirm"] = inline ?? "yes"; break;
+                    case "--confirm":
+                        var confirm = inline;
+                        if (confirm is null && i + 1 < args.Length &&
+                            args[i + 1].Equals("yes", StringComparison.OrdinalIgnoreCase)) confirm = args[++i];
+                        cmdArgs["confirm"] = confirm ?? "yes";
+                        break;
                     default:
                         var value = inline ?? TakeValue(args, ref i, null);
                         cmdArgs[key.TrimStart('-')] = value ?? "true";
@@ -214,6 +220,10 @@ internal static class CommandLine
           layout switch|current
           config get|set|diff|doctor
           remote status|sync|poll|upload|enable|disable|server
+          plugin status                 插件版本、远端版本、更新阶段与待重启状态
+          plugin check                  只读检查远端插件版本，不下载
+          plugin update --restart auto  下载并暂存，不应用也不重启（需 --yes --confirm yes）
+          plugin update --restart now   应用暂存更新并请求重启（需 --yes --confirm yes）
           backup list|create|restore
           audit list|export
           migrate                      旧插件配置迁移
@@ -226,7 +236,7 @@ internal static class CommandLine
 
         安全约定:
           - 写操作默认只预览差异，加 --yes 才落盘；离线写会先备份并做 schema 校验
-          - 高危操作（class set / config set / backup restore / migrate / remote server / web start / profile switch）需额外 --confirm
+          - 高危操作（plugin update / class set / config set / backup restore / migrate / remote server / web start / profile switch）需额外 --confirm yes
           - 检测到 ClassIsland 正在运行时，离线写命令被拒绝（退出码 2）
           - 退出码: 0成功 1校验失败 2配置占用 3IPC不可达 4安全策略拒绝
         """;

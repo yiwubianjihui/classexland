@@ -7,20 +7,23 @@ using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Popups;
 using ClassExland.Features.Duty.Reminders;
 using ClassExland.Features.Duty.Services;
-using ClassExland.Features.Duty.Views.SettingsPages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Duty;
 
 /// <summary>
-/// 值日模块注册入口。Plugin.cs 通过 services.AddDuty(dutySettings.Enabled) 调用。
+/// 值日模块注册入口。Plugin.cs 通过 services.AddDuty() 调用；设置页统一挂载到 Class-Exland。
 /// </summary>
 public static class DutyRegistration
 {
-    public static IServiceCollection AddDuty(this IServiceCollection services, bool registerSettingsPage = true)
+    public static IServiceCollection AddDuty(this IServiceCollection services)
     {
         services.AddSingleton(sp => ActivityService.Load(sp.GetRequiredService<IPluginPaths>()));
+
+        services.AddSingleton<DutyRulesetState>();
+        services.AddRule(DutyRulesetState.RuleId, "值日有人", "\uE823",
+            _ => DutyRulesetState.Current?.HasPeople == true);
 
         services.AddSingleton<DutyService>();
         services.AddSingleton<IDutyQuery>(sp => sp.GetRequiredService<DutyService>());
@@ -33,10 +36,6 @@ public static class DutyRegistration
         services.AddSingleton<DutyPopupCoordinator>();
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DutyPopupCoordinator>());
 
-        if (registerSettingsPage)
-        {
-            services.AddSettingsPage<DutySettingsPage>();
-        }
         services.AddComponent<DutyComponent, DutyComponentSettings>();
         services.AddNotificationProvider<DutyReminderProvider>();
 

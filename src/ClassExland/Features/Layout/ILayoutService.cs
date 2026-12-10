@@ -13,6 +13,6 @@ public interface ILayoutService
     /// <summary>当前布局目标（"class" / "break" / 命名目标，未切换前为空字符串）。</summary>
     string CurrentLayout { get; }
 
-    /// <summary>切换到指定布局。未知 target 返回但不生效。</summary>
-    Task SwitchToAsync(string target);
+    /// <summary>切换到指定布局；未知目标或应用失败返回 false。</summary>
+    Task<bool> SwitchToAsync(string target);
 }

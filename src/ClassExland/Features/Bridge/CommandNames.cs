@@ -49,6 +49,10 @@ public static class CommandNames
         public const string Set = "config.set";
         public const string Diff = "config.diff";
         public const string Doctor = "config.doctor";
+        public const string Versions = "config.versions";
+        public const string VersionDiff = "config.version.diff";
+        public const string Rollback = "config.rollback";
+        public const string Snapshot = "config.snapshot";
     }
 
     public static class Remote
@@ -60,6 +64,22 @@ public static class CommandNames
         public const string Enable = "remote.enable";
         public const string Disable = "remote.disable";
         public const string Server = "remote.server";
+        public const string Versions = "remote.versions";
+        public const string VersionDiff = "remote.version.diff";
+        public const string Rollback = "remote.rollback";
+        public const string Reload = "remote.reload";
+    }
+
+    public static class App
+    {
+        public const string Restart = "app.restart";
+    }
+
+    public static class Plugin
+    {
+        public const string Status = "plugin.status";
+        public const string Check = "plugin.check";
+        public const string Update = "plugin.update";
     }
 
     public static class Backup
@@ -79,6 +99,7 @@ public static class CommandNames
     {
         public const string Start = "web.start";
         public const string Stop = "web.stop";
+        public const string Commands = "web.commands";
     }
 
     public static class ClassState
@@ -107,26 +128,31 @@ public static class CommandNames
         Duty.Edit, Duty.Import, Duty.Rotate, Duty.Complete,
         Activity.Add, Activity.Edit, Activity.Test,
         Layout.Switch,
-        Config.Set,
-        Remote.Sync, Remote.Enable, Remote.Disable, Remote.Server,
+        Config.Set, Config.Rollback, Config.Snapshot,
+        Remote.Sync, Remote.Poll, Remote.Upload, Remote.Enable, Remote.Disable, Remote.Server, Remote.Rollback,
+        Remote.Reload,
+        Plugin.Update,
         Backup.Create, Backup.Restore,
         Migrate,
         Web.Start, Web.Stop,
         ClassState.Set,
         Profile.Switch,
-        Lucky.Announce, Lucky.Push
+        Lucky.Announce, Lucky.Push,
+        App.Restart
     };
 
     /// <summary>高危命令，除 --yes 外还需 --confirm yes 二次确认。</summary>
     public static readonly HashSet<string> DangerousCommands = new(StringComparer.OrdinalIgnoreCase)
     {
         Backup.Restore,
+        Plugin.Update,
         Migrate,
-        Remote.Server,
-        Config.Set,
+        Remote.Server, Remote.Upload, Remote.Rollback,
+        Config.Set, Config.Rollback,
         ClassState.Set,
-        Web.Start,
-        Profile.Switch
+        Web.Start, Web.Stop,
+        Profile.Switch,
+        App.Restart
     };
 
     public static bool IsWrite(string command) => WriteCommands.Contains(command);

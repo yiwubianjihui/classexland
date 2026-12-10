@@ -22,9 +22,10 @@ public static class LayoutRegistration
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<LayoutModule>());
         services.AddSingleton<ILayoutService>(sp => sp.GetRequiredService<LayoutModule>());
 
-        // 面向普通用户的设置页：上课/下课布局、缩放、不透明度、延迟与命名/时间规则。
-        services.AddSettingsPage<LayoutSettingsPage>();
+        // 设置入口统一由 Plugin 注册到 ClassExlandSettingsPage 的“界面切换”标签。
         services.AddComponent<CountdownComponent, CountdownComponentSettings>();
+        // 远程状态是只读的轻量组件；默认放在上课课表最右侧，不弹 Toast。
+        services.AddComponent<RemoteStatusComponent, RemoteStatusComponentSettings>();
         return services;
     }
 }

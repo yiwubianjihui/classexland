@@ -51,6 +51,7 @@ if (empty($_SESSION['csrf'])) {
     $_SESSION['csrf'] = bin2hex(random_bytes(16));
 }
 $csrf = $_SESSION['csrf'];
+$batchPreview = null;
 
 function cx_redirect(string $message): void
 {
@@ -113,6 +114,97 @@ function cx_select(array &$state, string $name): void
         $state['selected'] = $name;
         cx_save_state($state);
     }
+}
+
+/** 把指令返回的 data 渲染成可折叠的 JSON；没有数据时返回空串。 */
+function cx_result_data_html($data): string
+{
+    if ($data === null || $data === '') return '';
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    if ($json === false) return '';
+    return '<details style="margin-top:4px"><summary>返回数据</summary>'
+        . '<pre style="max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);'
+        . 'padding:8px;border-radius:6px;font-size:11.5px">' . cx_h($json) . '</pre></details>';
+}
+
+/** 解析「保留差异键」文本：每行 file:path，或全局 path。 */
+function cx_preserve_paths(string $raw): array
+{
+    $out = [];
+    foreach (preg_split('/\R/u', $raw) ?: [] as $line) {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, '#')) continue;
+        $out[] = $line;
+    }
+    return array_values(array_unique($out));
+}
+
+/** 取某个文件适用的保留路径（file:path 精确匹配文件，裸 path 对所有文件生效）。 */
+function cx_preserve_for_file(array $preserve, string $file): array
+{
+    $out = [];
+    foreach ($preserve as $item) {
+        $pos = strpos($item, ':');
+        if ($pos === false) {
+            $out[] = $item;
+        } elseif (substr($item, 0, $pos) === $file) {
+            $out[] = substr($item, $pos + 1);
+        }
+    }
+    return $out;
+}
+
+/** 深度合并 source 到 target，preserve 中的路径保留 target 原值。 */
+function cx_json_merge_keep(array $source, array $target, array $preserve, string $prefix = ''): array
+{
+    foreach ($source as $key => $value) {
+        $path = $prefix === '' ? (string)$key : $prefix . '.' . $key;
+        if (in_array($path, $preserve, true) && array_key_exists($key, $target)) continue;
+
+        if (is_array($value) && !array_is_list($value)
+            && isset($target[$key]) && is_array($target[$key]) && !array_is_list($target[$key])) {
+            $target[$key] = cx_json_merge_keep($value, $target[$key], $preserve, $path);
+        } else {
+            $target[$key] = $value;
+        }
+    }
+    return $target;
+}
+
+/** 语义等价的 JSON 用同一串比较，避免仅缩进不同被当成变更。 */
+function cx_json_canonical(string $raw): string
+{
+    $decoded = json_decode($raw, true);
+    return $decoded === null && trim($raw) !== 'null'
+        ? $raw
+        : (string)json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+/** 把一个设备的 flat 快照按「source 覆盖 target、preserve 保留差异」合并。 */
+function cx_batch_merge_flat(array $source, array $target, array $preserve): array
+{
+    $out = $target;
+    foreach ($source as $file => $raw) {
+        $paths = cx_preserve_for_file($preserve, (string)$file);
+        $src = json_decode($raw, true);
+        if (!is_array($src) || array_is_list($src)) {
+            if (in_array('', $paths, true) && isset($target[$file])) continue;
+            $out[$file] = $raw;
+            continue;
+        }
+
+        $dst = [];
+        if (isset($target[$file])) {
+            $decoded = json_decode((string)$target[$file], true);
+            if (is_array($decoded) && !array_is_list($decoded)) $dst = $decoded;
+        }
+        $merged = cx_json_merge_keep($src, $dst, $paths);
+        $encoded = (string)json_encode($merged, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        $out[$file] = (isset($target[$file]) && cx_json_canonical($encoded) === cx_json_canonical((string)$target[$file]))
+            ? $target[$file]
+            : $encoded;
+    }
+    return $out;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -313,6 +405,79 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         cx_redirect('已为「' . $name . '」发布版本 ' . $version . '，该设备下次同步即生效。');
     }
 
+    if ($action === 'batch_publish') {
+        $source = cx_device_name((string)($_POST['source'] ?? ''));
+        if (!isset($state['devices'][$source])) {
+            cx_redirect('模板设备不存在，未发布。');
+        }
+        $rawTargets = $_POST['targets'] ?? [];
+        if (!is_array($rawTargets)) $rawTargets = [];
+        $targets = [];
+        foreach ($rawTargets as $t) {
+            $t = cx_device_name((string)$t);
+            if ($t !== '' && $t !== $source && isset($state['devices'][$t])) $targets[] = $t;
+        }
+        $targets = array_values(array_unique($targets));
+        if ($targets === []) {
+            cx_redirect('至少选一台目标设备，且不能只选模板自己。');
+        }
+
+        $preserveRaw = trim((string)($_POST['preserve'] ?? ''));
+        $preserve = cx_preserve_paths($preserveRaw);
+        $message = mb_substr(trim((string)($_POST['message'] ?? '')), 0, 120);
+        if ($message === '') $message = '批量发布：来自「' . $source . '」';
+        $preview = !empty($_POST['preview']);
+
+        $sourceFlat = cx_flat_snapshot($state['devices'][$source]);
+        if ($sourceFlat === []) {
+            cx_redirect('模板设备「' . $source . '」还没有任何配置，先发布一次再批量。');
+        }
+
+        $results = [];
+        foreach ($targets as $target) {
+            $before = cx_flat_snapshot($state['devices'][$target]);
+            $merged = cx_batch_merge_flat($sourceFlat, $before, $preserve);
+            $changed = [];
+            foreach ($merged as $file => $raw) {
+                if (!array_key_exists($file, $before)
+                    || cx_json_canonical((string)$raw) !== cx_json_canonical((string)$before[$file])) {
+                    $changed[] = (string)$file;
+                }
+            }
+
+            $version = '';
+            if (!$preview && $changed !== []) {
+                $head = cx_tree_hash($merged);
+                $version = cx_publish_files($state, $target, $merged, $head);
+                $parent = (string)($history['devices'][$target]['head'] ?? '');
+                cx_commit_snapshot($history, $target, $merged, $message, '批量发布', $parent);
+            }
+            $results[] = [
+                'device'  => $target,
+                'changed' => $changed,
+                'version' => $version,
+            ];
+        }
+
+        if ($preview) {
+            $batchPreview = [
+                'source' => $source,
+                'targets' => $targets,
+                'preserve' => $preserveRaw,
+                'message' => $message,
+                'results' => $results,
+            ];
+        } else {
+            $state['selected'] = $source;
+            if (!cx_save_state($state) || !cx_save_history($history)) {
+                cx_redirect('批量发布写入失败，请检查 data 目录权限。');
+            }
+            $changedCount = array_sum(array_map(static fn($r) => count($r['changed']), $results));
+            cx_log_request('batch_publish', 200, $source . ' -> ' . implode(',', $targets) . ' files=' . $changedCount);
+            cx_redirect('已从「' . $source . '」批量发布到 ' . count($targets) . ' 台设备，共更新 ' . $changedCount . ' 个文件。');
+        }
+    }
+
     if ($action === 'command_add') {
         $name = (string)($_POST['device'] ?? '');
         $allDevices = $name === '*';
@@ -339,6 +504,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        // 计划执行：not_before 留空立即执行；expires_minutes=0 表示永久有效。
+        $notBeforeRaw = trim((string)($_POST['not_before'] ?? ''));
+        $notBefore = '';
+        if ($notBeforeRaw !== '') {
+            $ts = strtotime(str_replace('T', ' ', $notBeforeRaw));
+            if ($ts === false) cx_redirect('执行时间格式不正确。');
+            $notBefore = date('Y-m-d H:i:s', $ts);
+        }
+        $expiresMinutes = (int)($_POST['expires_minutes'] ?? 1440);
+        if ($expiresMinutes < 0) $expiresMinutes = 0;
+        if ($expiresMinutes > 10080) $expiresMinutes = 10080;
+        $expiresBase = $notBefore !== '' ? max(time(), (int)strtotime($notBefore)) : time();
+        $expiresAt = $expiresMinutes > 0
+            ? date('Y-m-d H:i:s', $expiresBase + $expiresMinutes * 60)
+            : '';
+
         $targets = $allDevices ? array_keys($state['devices']) : [cx_device_name($name)];
         foreach ($targets as $target) {
             if (!isset($state['devices'][$target])) continue;
@@ -348,6 +529,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'args'    => $args,
                 'apply'   => !empty($_POST['apply']),
                 'dryRun'  => false,
+                'not_before' => $notBefore,
+                'expires_at' => $expiresAt,
             ];
             $state['devices'][$target]['updated_at'] = date('Y-m-d H:i:s');
             // 同时前进版本号：老客户端没有 command.php 轮询，仍能从清单里拿到指令。
@@ -413,11 +596,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'policy_save') {
         $policy = (string)($_POST['upload_policy'] ?? 'review');
         $config['upload_policy'] = $policy === 'auto' ? 'auto' : 'review';
+        // 发布模式：review=上传一律待审；auto=上传即发版。缺省按 review（安全默认）。
+        $publishMode = (string)($_POST['publishMode'] ?? 'review');
+        $config['publishMode'] = $publishMode === 'auto' ? 'auto' : 'review';
         if (!cx_save_config($config)) cx_redirect('写入配置失败，请检查 data 目录权限。');
-        cx_log_request('policy', 200, $config['upload_policy']);
-        cx_redirect($config['upload_policy'] === 'auto'
-            ? '上传冲突策略已改为「自动接受」：旧版本仍会留在历史里。'
-            : '上传冲突策略已改为「人工审核」：冲突上传进待审队列，不会覆盖当前快照。');
+        cx_log_request('policy', 200, 'upload=' . $config['upload_policy'] . ' publish=' . $config['publishMode']);
+        if ($config['publishMode'] === 'auto') {
+            cx_redirect('已保存：发布模式「自动」——上传会立即生成新版本（base 不一致时仍按冲突策略处理）。');
+        }
+        cx_redirect('已保存：发布模式「人工发布」——所有上传先进入待审队列，在管理页点「采用」才会发版。');
     }
 
     if ($action === 'pending_accept') {
@@ -436,18 +623,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $baseHashes = is_array($target['baseHashes'] ?? null) ? $target['baseHashes'] : [];
         $parent = (string)($history['devices'][$name]['head'] ?? '');
         $head = cx_tree_hash($flat);
+        $newVersion = cx_new_version();
+        $historyBefore = $history;
+        $stateBefore = $state;
+
+        // 发布三件套：新 commit → head 指向它 → state 写新快照并 bump version / updated_at。
         $commit = cx_commit_snapshot(
             $history, $name, $flat,
-            '采用待审上传：' . (string)($target['message'] ?? ''), '管理员', $parent, $baseHashes
+            '采用待审上传：' . (string)($target['message'] ?? ''), '管理员', $parent, $baseHashes, $newVersion
         );
-        cx_publish_files($state, $name, $flat, $head, $baseHashes);
+        cx_publish_files($state, $name, $flat, $head, $baseHashes, $newVersion);
         $history['devices'][$name]['pending'] = array_values(array_filter(
             $history['devices'][$name]['pending'],
             static fn($p) => (string)($p['id'] ?? '') !== $id
         ));
-        if (!cx_save_history($history) || !cx_save_state($state)) cx_redirect('写入失败，请检查 data 目录权限。');
-        cx_log_request('pending-accept', 200, $name . ' commit=' . substr($commit['id'], 0, 10));
-        cx_redirect('已采用这次上传，并生成新版本（旧版本仍可回滚）。');
+        if (!cx_save_history($history)) {
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('发布历史写入失败，当前快照未变更，待审条目仍保留。');
+        }
+        if (!cx_save_state($state)) {
+            cx_save_history($historyBefore);
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('发布快照写入失败，已补偿恢复历史，当前快照未变更。');
+        }
+        cx_log_request('pending-accept', 200,
+            $name . ' pending=' . substr($id, 0, 10) . ' commit=' . substr($commit['id'], 0, 10) . ' version=' . $newVersion);
+        cx_redirect('已采用这次上传并发布新版本 ' . $newVersion . '（所有客户端下次轮询会同步；旧版本仍可回滚）。');
     }
 
     if ($action === 'pending_reject') {
@@ -471,15 +674,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($target === null) cx_redirect('找不到这个版本。');
 
+        if (!cx_commit_tree_complete($history, $target)) cx_redirect('目标版本内容不完整，已拒绝回滚。');
         $flat = cx_commit_files($history, $target);
         $baseHashes = is_array($target['baseHashes'] ?? null) ? $target['baseHashes'] : [];
         $parent = (string)($history['devices'][$name]['head'] ?? '');
         $head = cx_tree_hash($flat);
+        $newVersion = cx_new_version();
+        $historyBefore = $history;
+        $stateBefore = $state;
         $commit = cx_commit_snapshot(
-            $history, $name, $flat, '回滚到 ' . substr($id, 0, 10), '管理员', $parent, $baseHashes
+            $history, $name, $flat, '回滚到 ' . substr($id, 0, 10), '管理员', $parent, $baseHashes, $newVersion
         );
-        cx_publish_files($state, $name, $flat, $head, $baseHashes);
-        if (!cx_save_history($history) || !cx_save_state($state)) cx_redirect('写入失败，请检查 data 目录权限。');
+        cx_publish_files($state, $name, $flat, $head, $baseHashes, $newVersion);
+        if (!cx_save_history($history)) {
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('回滚历史写入失败，当前快照未变更。');
+        }
+        if (!cx_save_state($state)) {
+            cx_save_history($historyBefore);
+            $history = $historyBefore;
+            $state = $stateBefore;
+            cx_redirect('回滚快照写入失败，已补偿恢复历史。');
+        }
         cx_log_request('rollback', 200, $name . ' -> ' . substr($id, 0, 10));
         cx_redirect('已回滚到该版本；这次回滚本身也是一条新提交，可以再滚回来。');
     }
@@ -489,6 +706,9 @@ $flash = (string)($_SESSION['flash'] ?? '');
 unset($_SESSION['flash']);
 
 $names    = cx_device_names($state);
+$offlineNames = array_values(array_filter($names, static function (string $n) use ($state): bool {
+    return !cx_device_online($state['devices'][$n]);
+}));
 $requested = cx_device_name((string)($_GET['device'] ?? ''));
 $selected  = $requested !== '' && isset($state['devices'][$requested])
     ? $requested
@@ -501,6 +721,7 @@ $devHistory = $history['devices'][$selected] ?? ['head' => '', 'commits' => [], 
 $commits = array_reverse($devHistory['commits'] ?? []);
 $pendingList = $devHistory['pending'] ?? [];
 $policy = (string)($config['upload_policy'] ?? 'review');
+$publishMode = cx_publish_mode($config);
 
 $base = cx_current_url();
 $manifestPath = rtrim(dirname($_SERVER['PHP_SELF']), '/\\') . '/manifest.php';
@@ -564,6 +785,13 @@ $hmac  = (string)$config['hmac_secret'];
 
   <?php if ($flash !== ''): ?><div class="flash"><?= cx_h($flash) ?></div><?php endif; ?>
 
+  <?php if ($loggedIn && $offlineNames !== []): ?>
+    <div class="flash" style="background:color-mix(in srgb,var(--danger) 12%,transparent);border-color:color-mix(in srgb,var(--danger) 45%,var(--line))">
+      <strong>离线告警：</strong><?= cx_h(implode('、', $offlineNames)) ?> 超过 10 分钟没有心跳。
+      请检查教室电脑是否开机、ClassIsland 是否在运行、网络与远程控制是否启用。
+    </div>
+  <?php endif; ?>
+
   <?php if ($needsSetup): ?>
     <section class="card">
       <h2>首次初始化</h2>
@@ -601,16 +829,25 @@ $hmac  = (string)$config['hmac_secret'];
       <p class="muted">还没有任何设备，先在下面新增一台。</p>
     <?php else: ?>
       <table>
-        <tr><th>设备</th><th>备注</th><th>版本</th><th>文件 / 指令</th><th>最近拉取</th><th></th></tr>
+        <tr><th>设备</th><th>备注</th><th>状态</th><th>版本</th><th>文件 / 指令</th><th>最近拉取</th><th></th></tr>
         <?php foreach ($names as $name): $d = $state['devices'][$name]; ?>
           <tr class="<?= $name === $selected ? 'self' : '' ?>">
             <td><strong><?= cx_h($name) ?></strong></td>
             <td class="muted"><?= cx_h((string)($d['note'] ?? '')) ?: '—' ?></td>
+            <?php $online = cx_device_online($d); ?>
+            <td>
+              <?php if ($online): ?>
+                <span class="pill" style="color:var(--ok);border-color:currentColor">在线</span>
+              <?php else: ?>
+                <span class="pill" style="color:var(--danger);border-color:currentColor">离线</span>
+              <?php endif; ?>
+            </td>
             <td><code><?= cx_h(($d['version'] ?? '') !== '' ? (string)$d['version'] : '未发布') ?></code></td>
             <td><?= count($d['files'] ?? []) ?> / <?= count($d['commands'] ?? []) ?></td>
             <td class="muted">
               <?= cx_h(($d['last_seen'] ?? '') !== '' ? (string)$d['last_seen'] : '从未') ?>
               <?php if (($d['last_ip'] ?? '') !== ''): ?><br><span class="pill"><?= cx_h((string)$d['last_ip']) ?></span><?php endif; ?>
+              <?php if (($d['last_version'] ?? '') !== ''): ?><br><span class="pill">插件 <?= cx_h((string)$d['last_version']) ?></span><?php endif; ?>
             </td>
             <td>
               <?php if ($name !== $selected): ?>
@@ -720,6 +957,66 @@ $hmac  = (string)$config['hmac_secret'];
   </section>
 
   <section class="card">
+    <h2>批量发布到多个班级</h2>
+    <p class="muted">
+      以「<?= cx_h($selected) ?>」为模板，把配置合并到选中的设备：对象逐键合并，数组整体替换。
+      「保留差异键」按 <code>文件:路径</code> 保留目标设备原值，例如
+      <code>bell.json:className</code>、<code>core.profiles.YBH.json:name</code>；每行一个，<code>#</code> 开头忽略。
+      不填则源设备的同名键会覆盖目标。默认先预览差异，确认后再发布。
+    </p>
+    <form method="post">
+      <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">
+      <input type="hidden" name="action" value="batch_publish">
+      <input type="hidden" name="source" value="<?= cx_h($selected) ?>">
+      <div class="grid">
+        <?php foreach ($names as $n): if ($n === $selected) continue; ?>
+          <label style="margin:0;color:var(--fg)">
+            <input type="checkbox" name="targets[]" value="<?= cx_h($n) ?>"> <?= cx_h($n) ?>
+          </label>
+        <?php endforeach; ?>
+      </div>
+      <label>保留差异键（每行 file:path）</label>
+      <textarea name="preserve" style="min-height:80px" placeholder="bell.json:className&#10;core.profiles.YBH.json:name"><?= cx_h($batchPreview['preserve'] ?? '') ?></textarea>
+      <label>提交说明（可选）</label>
+      <input type="text" name="message" maxlength="120" value="<?= cx_h($batchPreview['message'] ?? '') ?>" placeholder="例如：10 月作息同步">
+      <div class="row">
+        <button type="submit" name="preview" value="1">预览差异</button>
+        <button class="primary" type="submit">直接发布</button>
+      </div>
+    </form>
+
+    <?php if (is_array($batchPreview)): ?>
+      <h3>预览：<?= cx_h($batchPreview['source']) ?> → <?= count($batchPreview['targets']) ?> 台设备</h3>
+      <table>
+        <tr><th>目标设备</th><th>将更新的文件</th></tr>
+        <?php foreach ($batchPreview['results'] as $r): ?>
+          <tr>
+            <td><strong><?= cx_h($r['device']) ?></strong></td>
+            <td>
+              <?php if ($r['changed'] === []): ?>
+                <span class="muted">没有差异</span>
+              <?php else: ?>
+                <?php foreach ($r['changed'] as $f): ?><span class="pill"><?= cx_h($f) ?></span> <?php endforeach; ?>
+              <?php endif; ?>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+      </table>
+      <form method="post" style="margin-top:10px">
+        <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">
+        <input type="hidden" name="action" value="batch_publish">
+        <input type="hidden" name="source" value="<?= cx_h($batchPreview['source']) ?>">
+        <input type="hidden" name="preserve" value="<?= cx_h($batchPreview['preserve']) ?>">
+        <input type="hidden" name="message" value="<?= cx_h($batchPreview['message']) ?>">
+        <?php foreach ($batchPreview['targets'] as $t): ?>
+          <input type="hidden" name="targets[]" value="<?= cx_h($t) ?>">
+        <?php endforeach; ?>
+        <button class="primary" type="submit">确认发布到 <?= count($batchPreview['targets']) ?> 台设备</button>
+      </form>
+    <?php endif; ?>
+  </section>
+
+  <section class="card">
     <h2>给设备下指令</h2>
     <p class="muted">指令与 CLI 共用命令层，命令名和参数原样下发。客户端有独立的命令轮询（默认 10 秒），不必等配置快照；按指令 id 去重，不会重复执行。选「所有设备」可一次群发。</p>
     <form method="post">
@@ -738,6 +1035,7 @@ $hmac  = (string)$config['hmac_secret'];
         <option value="layout.switch"><option value="layout.current">
         <option value="bell.set"><option value="duty.rotate"><option value="duty.complete">
         <option value="activity.test"><option value="remote.sync"><option value="remote.status">
+        <option value="remote.reload"><option value="app.restart">
         <option value="profile.switch"><option value="class.set"><option value="config.doctor">
       </datalist>
       <div class="row">
@@ -745,9 +1043,21 @@ $hmac  = (string)$config['hmac_secret'];
         <button type="button" onclick="document.getElementById('cxCommand').value='layout.switch';document.getElementById('cxArgs').value='{"to":"break"}'">切下课布局</button>
         <button type="button" onclick="document.getElementById('cxCommand').value='duty.rotate';document.getElementById('cxArgs').value='{}'">轮换值日</button>
         <button type="button" onclick="document.getElementById('cxCommand').value='remote.sync';document.getElementById('cxArgs').value='{}'">立即同步</button>
+        <button type="button" onclick="document.getElementById('cxCommand').value='remote.reload';document.getElementById('cxArgs').value='{}'">重载配置</button>
+        <button type="button" onclick="document.getElementById('cxCommand').value='app.restart';document.getElementById('cxArgs').value='{"delay":"5","confirm":"yes"}'">重启 ClassIsland</button>
       </div>
       <label>参数（JSON 对象，值用字符串）</label>
       <input type="text" id="cxArgs" name="args" placeholder='{"to":"class"} 或 {"index":"3","prep":"90"}'>
+      <div class="grid">
+        <div>
+          <label>执行时间（留空立即；服务器时间）</label>
+          <input type="datetime-local" name="not_before">
+        </div>
+        <div>
+          <label>有效期（分钟，0=永久；默认 1440）</label>
+          <input type="number" name="expires_minutes" value="1440" min="0" max="10080">
+        </div>
+      </div>
       <div class="row">
         <label style="margin:0"><input type="checkbox" name="apply" checked> 真正执行（不勾选只预览）</label>
         <button class="primary" type="submit">立即下发</button>
@@ -756,13 +1066,28 @@ $hmac  = (string)$config['hmac_secret'];
 
     <?php if (!empty($device['commands'])): ?>
       <table style="margin-top:14px">
-        <tr><th>id</th><th>指令</th><th>参数</th><th>执行</th></tr>
-        <?php foreach ($device['commands'] as $cmd): ?>
+        <tr><th>id</th><th>指令</th><th>参数</th><th>计划</th><th>执行</th><th>最近结果</th></tr>
+        <?php foreach ($device['commands'] as $cmd): $last = is_array($cmd['last_result'] ?? null) ? $cmd['last_result'] : null; ?>
           <tr>
             <td><code><?= cx_h(substr((string)($cmd['id'] ?? ''), 0, 10)) ?></code></td>
             <td><code><?= cx_h((string)($cmd['command'] ?? '')) ?></code></td>
             <td><code><?= cx_h(json_encode($cmd['args'] ?? [], JSON_UNESCAPED_UNICODE)) ?></code></td>
+            <td class="muted">
+              <?= cx_h(($cmd['not_before'] ?? '') !== '' ? (string)$cmd['not_before'] : '立即') ?>
+              <?= ($cmd['expires_at'] ?? '') !== '' ? '<br>至 ' . cx_h((string)$cmd['expires_at']) : '' ?>
+            </td>
             <td><?= !empty($cmd['apply']) ? '是' : '预览' ?></td>
+            <td class="muted">
+              <?php if ($last !== null): ?>
+                <span style="color:<?= !empty($last['ok']) ? 'var(--ok)' : 'var(--danger)' ?>"><?= !empty($last['ok']) ? '成功' : '失败' ?></span>
+                <?= cx_h((string)($last['message'] ?? '')) ?>
+                <br><span class="pill"><?= cx_h((string)($last['at'] ?? '')) ?></span>
+                <?= cx_result_data_html($last['data'] ?? null) ?>
+              <?php else: ?>
+                等待执行
+              <?php endif; ?>
+              <?php if ((int)($cmd['attempts'] ?? 0) > 1): ?> · 第 <?= (int)$cmd['attempts'] ?> 次<?php endif; ?>
+            </td>
           </tr>
         <?php endforeach; ?>
       </table>
@@ -773,6 +1098,21 @@ $hmac  = (string)$config['hmac_secret'];
         <button class="danger" type="submit">清空队列</button>
       </form>
     <?php endif; ?>
+
+      <?php if (!empty($device['command_results'])): ?>
+        <h3>最近执行结果</h3>
+        <table>
+          <tr><th>时间</th><th>指令</th><th>结果</th><th>说明</th></tr>
+          <?php foreach (array_slice($device['command_results'], 0, 10) as $r): ?>
+            <tr>
+              <td class="muted"><?= cx_h((string)($r['at'] ?? '')) ?></td>
+              <td><code><?= cx_h((string)($r['command'] ?? '')) ?></code></td>
+              <td style="color:<?= !empty($r['ok']) ? 'var(--ok)' : 'var(--danger)' ?>"><?= !empty($r['ok']) ? '成功' : '失败' ?></td>
+              <td class="muted"><?= cx_h((string)($r['message'] ?? '')) ?><?= cx_result_data_html($r['data'] ?? null) ?></td>
+            </tr>
+          <?php endforeach; ?>
+        </table>
+      <?php endif; ?>
   </section>
 
   <section class="card">
@@ -823,6 +1163,12 @@ $hmac  = (string)$config['hmac_secret'];
     <form method="post" class="inline">
       <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">
       <input type="hidden" name="action" value="policy_save">
+      <label style="margin:0">发布模式
+        <select name="publishMode" style="width:auto;display:inline-block">
+          <option value="review" <?= $publishMode === 'review' ? 'selected' : '' ?>>人工发布（上传先待审）</option>
+          <option value="auto" <?= $publishMode === 'auto' ? 'selected' : '' ?>>自动发布（上传即发版）</option>
+        </select>
+      </label>
       <label style="margin:0">冲突策略
         <select name="upload_policy" style="width:auto;display:inline-block">
           <option value="review" <?= $policy === 'review' ? 'selected' : '' ?>>人工审核（默认）</option>
@@ -831,19 +1177,21 @@ $hmac  = (string)$config['hmac_secret'];
       </label>
       <button type="submit">保存策略</button>
     </form>
-    <p class="muted">客户端每次轮询会比对本地配置哈希：有变化就带着上次看到的 head 上传。head 对不上说明两边都改过——人工审核时进下面的待审队列，服务器当前快照保持不变。</p>
+    <p class="muted">客户端每次轮询会比对本地配置哈希：有变化就带着上次看到的 head 上传。<strong>人工发布</strong>模式下，任何上传都只进下面的待审队列，服务器当前快照与版本号保持不变，管理员点「采用」后才生成新版本；<strong>自动发布</strong>模式保持旧行为——head 对得上立即发版，对不上按冲突策略处理。</p>
 
     <?php if (empty($pendingList)): ?>
-      <p class="muted">没有待审冲突。</p>
+      <p class="muted">没有待审上传。</p>
     <?php else: ?>
       <?php foreach ($pendingList as $p): ?>
+        <?php $changed = is_array($p['diff'] ?? null) ? count($p['diff']) : 0; ?>
         <details open style="border:1px solid var(--warn);border-radius:10px;padding:10px;margin-top:10px">
-          <summary>待审上传 <?= cx_h(substr((string)($p['id'] ?? ''), 0, 10)) ?> · <?= cx_h((string)($p['at'] ?? '')) ?> · base <?= cx_h(substr((string)($p['base'] ?? ''), 0, 8)) ?></summary>
-          <p class="muted"><?= cx_h((string)($p['message'] ?? '')) ?></p>
+          <summary>待审上传 <?= cx_h(substr((string)($p['id'] ?? ''), 0, 10)) ?> · 设备 <?= cx_h($selected) ?> · <?= cx_h((string)($p['at'] ?? '')) ?> · <?= $changed ?> 个文件变更 · base <?= cx_h(substr((string)($p['base'] ?? ''), 0, 8) ?: '（无）') ?></summary>
+          <p class="muted">提交说明：<?= cx_h((string)($p['message'] ?? '')) ?> · 设备 <?= cx_h($selected) ?> · 时间 <?= cx_h((string)($p['at'] ?? '')) ?> · 变更文件 <?= $changed ?> 个</p>
           <?php foreach (($p['diff'] ?? []) as $fileName => $diffText): ?>
             <h3><?= cx_h((string)$fileName) ?></h3>
             <pre style="background:var(--bg);border:1px solid var(--line);padding:10px;border-radius:8px;overflow:auto;font-size:12px"><?= cx_h((string)$diffText) ?></pre>
           <?php endforeach; ?>
+          <p class="muted" style="margin:8px 0 0">发布后将生成新版本（当前 <?= cx_h((string)($device['version'] ?? '') ?: '未发布') ?>），所有客户端下次轮询会同步；「丢弃」不会影响当前快照。</p>
           <div class="row">
             <form method="post" class="inline">
               <input type="hidden" name="csrf" value="<?= cx_h($csrf) ?>">

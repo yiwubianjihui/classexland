@@ -16,6 +16,11 @@ declare(strict_types=1);
  * base 与服务端 head 一致 → 直接生成一个新提交（fast-forward）；
  * 不一致 → 由服务端裁决：默认进「待审冲突」队列，不覆盖当前快照，管理页可查看 diff 后采用或丢弃。
  * 配置里把 upload_policy 改成 auto 则一律自动接受（仍保留完整历史，不会丢旧版本）。
+ *
+ * 发布模式 publishMode（站点配置）：
+ *   review（默认）：无论 base 是否等于 head，上传都只进 pending 队列，返回 202，
+ *                   head / version / manifest 保持不变，须管理页「采用」才发版；
+ *   auto          ：保持上面的旧行为（fast-forward 立即发版）。
  * core 为可选：老客户端不传，走原有四/六个插件文件的旧逻辑。
  */
 
@@ -124,8 +129,9 @@ if (array_key_exists('core', $payload) && $payload['core'] !== null) {
     $core = cx_parse_core($payload['core'], $errors);
     $baseHashes = cx_core_base_hashes(['core' => $core]);
 } else {
-    $core = is_array($state['devices'][$deviceName]['core'] ?? null)
-        ? $state['devices'][$deviceName]['core'] : cx_empty_core();
+    $existingCore = $state['devices'][$deviceName]['core'] ?? null;
+    // 自动登记的新设备 core 可能是空数组，直接 array_keys() 会 TypeError，先用默认结构补齐。
+    $core = is_array($existingCore) ? array_merge(cx_empty_core(), $existingCore) : cx_empty_core();
     $baseHashes = cx_core_base_hashes($state['devices'][$deviceName]);
 }
 foreach (cx_flat_snapshot(['core' => $core]) as $name => $raw) {
@@ -153,6 +159,29 @@ $head = cx_head_id($history, $deviceName, $currentFlat);
 $base = (string)($payload['base'] ?? '');
 $message = (string)($payload['message'] ?? '客户端上传');
 $hasCommits = !empty($history['devices'][$deviceName]['commits']);
+$publishedVersion = (string)($state['devices'][$deviceName]['version'] ?? '');
+
+// review 模式：一律入待审队列，state 一个字节都不改（head/version/manifest 只反映已发布内容）。
+// 同一设备重复上传相同内容时复用已有 pending，返回同一个 pendingId。
+if (cx_publish_mode($config) === 'review') {
+    $queued = cx_pending_enqueue($history, $deviceName, $flat, $currentFlat, $base, $message, $baseHashes);
+    if (!cx_save_history($history)) {
+        cx_json_out(500, ['error' => 'history_write_failed']);
+    }
+    cx_log_request('upload-review', 202,
+        $deviceName . ' pending=' . substr($queued['id'], 0, 10) . ($queued['reused'] ? '（复用）' : '（新增）'));
+    cx_json_out(202, [
+        'pending'   => true,
+        'pendingId' => $queued['id'],
+        'head'      => $head,
+        'version'   => $publishedVersion,
+        'device'    => $deviceName,
+        'files'     => $pluginKeys,
+        'diff'      => $queued['diff'] === [] ? new stdClass() : $queued['diff'],
+        'core'      => $coreResult,
+        'message'   => '已进入待审队列，等待管理页发布',
+    ]);
+}
 
 $fastForward = ($base !== '' && $base === $head)
     || ($base === '' && !$hasCommits && empty($currentFlat));
@@ -163,40 +192,17 @@ if (!$fastForward && (string)($config['upload_policy'] ?? 'review') === 'auto') 
 }
 
 if (!$fastForward) {
-    // 冲突：服务端Decision = 保留当前版本，把上传内容收进待审队列。
-    $pendingTree = [];
-    foreach ($flat as $name => $raw) {
-        $hash = cx_blob_hash($raw);
-        $pendingTree[$name] = $hash;
-        $history['blobs'][$hash] = $raw;
+    // 冲突（auto 模式下 upload_policy=review 才会走到这里）：保留当前版本，把上传内容收进待审队列。
+    // 与 review 模式共用同一套入队/去重逻辑，返回码仍保持 409。
+    $queued = cx_pending_enqueue($history, $deviceName, $flat, $currentFlat, $base, $message, $baseHashes);
+    if (!cx_save_history($history)) {
+        cx_json_out(500, ['error' => 'history_write_failed']);
     }
-    ksort($pendingTree, SORT_STRING);
-    $pendingId = hash('sha256', $deviceName . $base . json_encode($pendingTree) . microtime(true));
-    $commits = $history['devices'][$deviceName]['commits'] ?? [];
-    $lastCommit = $commits ? $commits[count($commits) - 1] : [];
-    $lastTree = is_array($lastCommit['tree'] ?? null) ? $lastCommit['tree'] : [];
-    $headFiles = cx_commit_files($history, ['tree' => $lastTree]);
-    $diff = [];
-    foreach ($pendingTree as $name => $hash) {
-        $d = cx_text_diff((string)($headFiles[$name] ?? ''), (string)($history['blobs'][$hash] ?? ''), $name);
-        if ($d !== '') $diff[$name] = $d;
-    }
-    $history['devices'][$deviceName]['pending'][] = [
-        'id'         => $pendingId,
-        'base'       => $base,
-        'from'       => '客户端',
-        'at'         => date('Y-m-d H:i:s'),
-        'message'    => mb_substr($message, 0, 120),
-        'tree'       => $pendingTree,
-        'baseHashes' => $baseHashes,
-        'diff'       => $diff,
-    ];
-    cx_save_history($history);
     cx_log_request('upload-conflict', 409, $deviceName . ' base=' . mb_substr($base, 0, 8) . ' head=' . mb_substr($head, 0, 8));
     cx_json_out(409, [
         'error'   => 'conflict',
         'head'    => $head,
-        'pending' => $pendingId,
+        'pending' => $queued['id'],
         'core'    => $coreResult,
         'message' => '本地版本与服务器不一致，上传内容已存入服务器待审队列，当前快照保持不变。',
     ]);
@@ -206,11 +212,13 @@ if (!$fastForward) {
 // parent 必须是父「提交 id」，不是 tree hash（history 的 head 存的就是提交 id）。
 $parent = $hasCommits ? (string)($history['devices'][$deviceName]['head'] ?? '') : '';
 $newHead = cx_tree_hash($flat);
-$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes);
+$newVersion = cx_new_version();
+$mergeOf = is_array($payload['mergeOf'] ?? null) ? $payload['mergeOf'] : [];
+$commit = cx_commit_snapshot($history, $deviceName, $flat, $message, '客户端', $parent, $baseHashes, $newVersion, $mergeOf);
 if (!cx_save_history($history)) {
     cx_json_out(500, ['error' => 'history_write_failed']);
 }
-$version = cx_publish_files($state, $deviceName, $flat, $newHead, $baseHashes);
+$version = cx_publish_files($state, $deviceName, $flat, $newHead, $baseHashes, $newVersion);
 if (!cx_save_state($state)) {
     cx_json_out(500, ['error' => 'state_write_failed']);
 }
@@ -225,3 +233,80 @@ cx_json_out(200, [
     'files'   => $pluginKeys,
     'core'    => $coreResult,
 ]);
+
+/**
+ * review 模式：把一次上传收进待审队列。
+ *
+ * 只写 history（blob + pending），不碰 state，所以 head / version / etag / manifest 全都不会变；
+ * 真正发版只能由管理页的 pending_accept 触发。
+ * 同一设备内容 tree 完全一致时复用已有 pending（返回同一个 id），避免客户端重试把队列刷爆。
+ * 调用方必须已持有 cx_lock_store() 的锁。
+ *
+ * @param array $publishedFlat 当前已发布的摊平快照，用于生成给管理员看的 diff。
+ * @return array{id:string,diff:array,reused:bool}
+ */
+function cx_pending_enqueue(
+    array &$history,
+    string $device,
+    array $flat,
+    array $publishedFlat,
+    string $base,
+    string $message,
+    array $baseHashes
+): array {
+    if (!isset($history['devices'][$device])) {
+        $history['devices'][$device] = ['head' => '', 'commits' => [], 'pending' => []];
+    }
+
+    $tree = [];
+    foreach ($flat as $name => $raw) {
+        $name = (string)$name;
+        if (!cx_is_allowed_key($name) || !is_string($raw) || trim($raw) === '') continue;
+        $hash = cx_blob_hash($raw);
+        $tree[$name] = $hash;
+        $history['blobs'][$hash] = $raw; // 内容寻址：相同内容只存一份
+    }
+    ksort($tree, SORT_STRING);
+
+    // 去重：已有 pending 的 tree 与本次完全相同 → 复用，不追加。
+    foreach (($history['devices'][$device]['pending'] ?? []) as $p) {
+        $oldTree = is_array($p['tree'] ?? null) ? $p['tree'] : [];
+        ksort($oldTree, SORT_STRING);
+        if ($oldTree === $tree) {
+            return [
+                'id'     => (string)($p['id'] ?? ''),
+                'diff'   => is_array($p['diff'] ?? null) ? $p['diff'] : [],
+                'reused' => true,
+            ];
+        }
+    }
+
+    $diff = [];
+    foreach ($tree as $name => $hash) {
+        $d = cx_text_diff(
+            (string)($publishedFlat[$name] ?? ''),
+            (string)($history['blobs'][$hash] ?? ''),
+            (string)$name
+        );
+        if ($d !== '') $diff[$name] = $d;
+    }
+    // 发布是「整份快照替换」：本次没带的已发布文件会被删掉，也要让管理员看到。
+    foreach ($publishedFlat as $name => $raw) {
+        if (!isset($tree[$name]) && trim((string)$raw) !== '') {
+            $diff[(string)$name] = "--- {$name}\n+++ （已删除）\n";
+        }
+    }
+
+    $pendingId = hash('sha256', $device . $base . json_encode($tree) . microtime(true));
+    $history['devices'][$device]['pending'][] = [
+        'id'         => $pendingId,
+        'base'       => $base,
+        'from'       => '客户端',
+        'at'         => date('Y-m-d H:i:s'),
+        'message'    => mb_substr($message, 0, 120),
+        'tree'       => $tree,
+        'baseHashes' => $baseHashes,
+        'diff'       => $diff,
+    ];
+    return ['id' => $pendingId, 'diff' => $diff, 'reused' => false];
+}

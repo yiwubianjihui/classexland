@@ -13,6 +13,12 @@ public sealed class RemoteConfig
     /// <summary>一键停用总开关。</summary>
     public bool Enabled { get; set; } = false;
 
+    /// <summary>
+    /// 界面锁定（默认开）：设置页只读，不提供「立即同步 / 上传」等写操作，也不能关闭同步。
+    /// 防止学生随手点坏；所有开关只认 remote.json。
+    /// </summary>
+    public bool LockUi { get; set; } = true;
+
     /// <summary>服务器根地址，必须是 https；同时作为证书与 Host 的规范域名。</summary>
     public string ServerUrl { get; set; } = "";
 
@@ -40,6 +46,12 @@ public sealed class RemoteConfig
     /// <summary>本地配置有变化时自动上传（首次安装也会把现有配置整体传上去）。</summary>
     public bool AutoUpload { get; set; } = true;
 
+    /// <summary>
+    /// 云端优先：服务端有新版本时，即使本机有未上报改动也以云端为准。
+    /// 覆盖前会先把本机改动上传为待审候选并做快照，避免改动凭空消失。
+    /// </summary>
+    public bool CloudWins { get; set; } = true;
+
     /// <summary>上传端点路径；留空时按清单路径推导（manifest.php → upload.php）。</summary>
     public string UploadPath { get; set; } = "/remote/upload.php";
 
@@ -51,6 +63,17 @@ public sealed class RemoteConfig
 
     /// <summary>单次请求超时（秒）。</summary>
     public int FetchTimeoutSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// 出站代理策略：<c>off</c>（默认，直连）/ <c>system</c>（跟随系统代理）/ <c>url</c>（用 <see cref="ProxyUrl"/>）。
+    ///
+    /// 默认 off 的原因：教室机常年装本地代理（127.0.0.1:7892），代理软件退出后系统代理设置仍在，
+    /// 请求会全部变成「目标计算机积极拒绝」，同步看起来像卡死。
+    /// </summary>
+    public string ProxyMode { get; set; } = "off";
+
+    /// <summary>ProxyMode=url 时使用的代理地址，例如 http://127.0.0.1:7890。</summary>
+    public string ProxyUrl { get; set; } = "";
 
     /// <summary>是否应用完整配置快照。快照包含插件配置。</summary>
     public bool EnableSnapshotSync { get; set; } = true;
@@ -99,6 +122,17 @@ public sealed class RemoteConfig
         c.BearerToken ??= "";
         c.HmacSecret ??= "";
         c.FetchTimeoutSeconds = c.FetchTimeoutSeconds is < 1 or > 120 ? 15 : c.FetchTimeoutSeconds;
+        c.ProxyMode = (c.ProxyMode ?? "").Trim().ToLowerInvariant();
+        if (c.ProxyMode is not ("off" or "system" or "url")) c.ProxyMode = "off";
+        c.ProxyUrl = (c.ProxyUrl ?? "").Trim();
+        if (c.ProxyMode == "url"
+            && !(Uri.TryCreate(c.ProxyUrl, UriKind.Absolute, out var proxyUri)
+                 && (proxyUri.Scheme == Uri.UriSchemeHttp || proxyUri.Scheme == Uri.UriSchemeHttps)))
+        {
+            // 配了 url 但地址不合法：回落直连，绝不因为一个错字把同步全掐死。
+            c.ProxyMode = "off";
+            c.ProxyUrl = "";
+        }
         c.Loopback ??= new LoopbackWebConfig();
         c.Loopback = LoopbackWebConfig.Sanitize(c.Loopback);
         return c;

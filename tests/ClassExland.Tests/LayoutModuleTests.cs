@@ -80,7 +80,7 @@ public class LayoutModuleTests : IDisposable
         _timeline.RaiseStateChanged(VirtualTimeState.OnClass);
         _applier.Requests.Clear();
 
-        await ApplyTimeRulesAsync(_module, DateTimeOffset.Now.AddHours(1));
+        await ReconcileAsync(_module, DateTimeOffset.Now.AddHours(1));
 
         Assert.Equal("数学", _module.CurrentLayout);
         Assert.Empty(_applier.Requests);
@@ -257,13 +257,13 @@ public class LayoutModuleTests : IDisposable
     }
 
     [Fact]
-    public async Task 延迟启动应用_禁用自动切换时不应用布局()
+    public async Task 启动对账_禁用自动切换时不应用布局()
     {
         _store.TrySave(new LayoutConfig { Enabled = false });
-        var method = typeof(LayoutModule).GetMethod("ApplyInitialStateDeferredAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        var method = typeof(LayoutModule).GetMethod("ReconcileAsync", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
 
-        await (Task)method.Invoke(_module, null)!;
+        await (Task)method.Invoke(_module, new object[] { DateTimeOffset.Now })!;
 
         Assert.Equal("", _module.CurrentLayout);
         Assert.Empty(_applier.Requests);
@@ -361,6 +361,71 @@ public class LayoutModuleTests : IDisposable
     }
 
     [Fact]
+    public async Task 预备铃提前对账_使用下一节命名锚点切换上课布局()
+    {
+        var prepareAt = new DateTimeOffset(2026, 11, 30, 8, 58, 0, TimeSpan.FromHours(8));
+        _timeline.SetState(VirtualTimeState.Breaking, BreakId);
+        _timeline.NextPrepareBell = new BellMoment(prepareAt, BellMomentKind.PrepareBell, "B", null, 120)
+        {
+            StableId = ClassId
+        };
+
+        await ReconcileAsync(_module, prepareAt.AddSeconds(-61));
+        Assert.Equal("晚间食", _module.CurrentLayout);
+
+        await ReconcileAsync(_module, prepareAt.AddSeconds(-30));
+        Assert.Equal("数学", _module.CurrentLayout);
+
+        _timeline.SetState(VirtualTimeState.PrepareOnClass, ClassId);
+        _timeline.NextPrepareBell = null;
+        await ReconcileAsync(_module, prepareAt);
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Equal("Math", _applier.Requests[^1].ComponentConfig);
+    }
+
+    [Fact]
+    public async Task SwitchToAsync_应用失败时返回false()
+    {
+        _applier.Fail = true;
+
+        Assert.False(await _module.SwitchToAsync("class"));
+        Assert.Equal("", _module.CurrentLayout);
+    }
+
+    [Fact]
+    public async Task None对账无结果后_后续重试可应用已加载的课表状态()
+    {
+        _timeline.SetState(VirtualTimeState.None, null);
+
+        await ReconcileAsync(_module, DateTimeOffset.Now);
+        Assert.Equal("", _module.CurrentLayout);
+        Assert.Empty(_applier.Requests);
+
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        await ReconcileAsync(_module, DateTimeOffset.Now);
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Equal("Math", Assert.Single(_applier.Requests).ComponentConfig);
+    }
+
+    [Fact]
+    public async Task 预备铃提前窗口_不覆盖手动目标()
+    {
+        await _module.SwitchToAsync("break");
+        _applier.Requests.Clear();
+        var prepareAt = new DateTimeOffset(2026, 11, 30, 8, 58, 0, TimeSpan.FromHours(8));
+        _timeline.SetState(VirtualTimeState.Breaking, BreakId);
+        _timeline.NextPrepareBell = new BellMoment(prepareAt, BellMomentKind.PrepareBell, "B", null, 120)
+        {
+            StableId = ClassId
+        };
+
+        await ReconcileAsync(_module, prepareAt);
+
+        Assert.Equal("break", _module.CurrentLayout);
+        Assert.Empty(_applier.Requests);
+    }
+
+    [Fact]
     public async Task 时间规则_到点切换并在结束边界恢复自动()
     {
         _store.TrySave(new LayoutConfig
@@ -381,10 +446,10 @@ public class LayoutModuleTests : IDisposable
         _timeline.SetState(VirtualTimeState.Breaking, null);
         var monday = new DateTimeOffset(2026, 11, 30, 0, 0, 0, TimeSpan.FromHours(8));
 
-        await ApplyTimeRulesAsync(_module, monday.AddHours(17).AddMinutes(5));
+        await ReconcileAsync(_module, monday.AddHours(17).AddMinutes(5));
         Assert.Equal("数学", _module.CurrentLayout);
 
-        await ApplyTimeRulesAsync(_module, monday.AddHours(17).AddMinutes(45));
+        await ReconcileAsync(_module, monday.AddHours(17).AddMinutes(45));
         Assert.Equal("break", _module.CurrentLayout);
     }
 
@@ -406,15 +471,73 @@ public class LayoutModuleTests : IDisposable
         });
         await _module.SwitchToAsync("break");
 
-        await ApplyTimeRulesAsync(_module, new DateTimeOffset(2026, 11, 30, 17, 10, 0, TimeSpan.FromHours(8)));
+        await ReconcileAsync(_module, new DateTimeOffset(2026, 11, 30, 17, 10, 0, TimeSpan.FromHours(8)));
 
         Assert.Equal("break", _module.CurrentLayout);
         Assert.Equal("break", Assert.Single(_applier.Requests).Key);
     }
 
-    private static Task ApplyTimeRulesAsync(LayoutModule module, DateTimeOffset now)
+    [Fact]
+    public async Task 宿主布局被外部改动_回读发现后强制纠正()
     {
-        var method = typeof(LayoutModule).GetMethod("ApplyTimeRulesAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Single(_applier.Requests);
+
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(6));
+
+        Assert.Equal("数学", _module.CurrentLayout);
+        Assert.Equal(2, _applier.Requests.Count);
+        Assert.Equal("Math", _applier.Requests[^1].ComponentConfig);
+    }
+
+    [Fact]
+    public async Task 回读一致或未到回读间隔_不重复应用()
+    {
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Single(_applier.Requests);
+
+        // 回读与目标一致：只更新时间戳，不写日志也不重复应用。
+        _applier.Snapshot = new LayoutSnapshot("Math", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(6));
+        Assert.Single(_applier.Requests);
+
+        // 距上次回读仅 3 秒：即使宿主状态异常也不回读、不纠正。
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(9));
+        Assert.Single(_applier.Requests);
+
+        // 距上次回读已 6 秒：发现不一致后纠正。
+        await ReconcileAsync(_module, now.AddSeconds(12));
+        Assert.Equal(2, _applier.Requests.Count);
+        Assert.Equal("Math", _applier.Requests[^1].ComponentConfig);
+    }
+
+    [Fact]
+    public async Task VerifyHostState关闭_不回读也不纠正()
+    {
+        var config = _store.Load();
+        config.VerifyHostState = false;
+        _store.TrySave(config);
+        _timeline.SetState(VirtualTimeState.OnClass, ClassId);
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+        await ReconcileAsync(_module, now);
+        Assert.Single(_applier.Requests);
+
+        _applier.Snapshot = new LayoutSnapshot("Other", 1.0, 1.0);
+        await ReconcileAsync(_module, now.AddSeconds(60));
+
+        Assert.Single(_applier.Requests);
+    }
+
+    private static Task ReconcileAsync(LayoutModule module, DateTimeOffset now)
+    {
+        var method = typeof(LayoutModule).GetMethod("ReconcileAsync", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
         return (Task)method.Invoke(module, new object[] { now })!;
     }
@@ -429,12 +552,16 @@ public class LayoutModuleTests : IDisposable
     {
         public List<LayoutApplyRequest> Requests { get; } = new();
         public Func<LayoutApplyRequest, Task>? BeforeApply { get; set; }
+        public bool Fail { get; set; }
+        public LayoutSnapshot? Snapshot { get; set; }
+
+        public LayoutSnapshot? ReadCurrent() => Snapshot;
 
         public async Task<LayoutApplyResult> ApplyAsync(LayoutApplyRequest request, CancellationToken ct = default)
         {
             Requests.Add(request);
             if (BeforeApply is not null) await BeforeApply(request).ConfigureAwait(false);
-            return new(true, "ok");
+            return Fail ? new(false, "failed") : new(true, "ok");
         }
 
         public Task<LayoutApplyResult> ApplyAsync(LayoutTargetKind target, LayoutConfig config, CancellationToken ct = default)
@@ -448,6 +575,7 @@ public class LayoutModuleTests : IDisposable
         public VirtualTimeState VirtualState { get; private set; }
         public BellMoment? Current { get; private set; }
         public DateTimeOffset? NextBellAt => null;
+        public BellMoment? NextPrepareBell { get; set; }
         public IReadOnlyList<TimelineSegment> Segments => Array.Empty<TimelineSegment>();
         public TimelineSegment? CurrentSegment { get; private set; }
         public event EventHandler<BellMoment>? MomentReached;

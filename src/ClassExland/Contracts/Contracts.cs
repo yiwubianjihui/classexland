@@ -25,7 +25,13 @@ public enum BellMomentKind
     /// <summary>下课，延迟触发值日展示。</summary>
     ClassEnd,
     /// <summary>特殊活动开始前 10 分钟的提前提示。</summary>
-    ActivityAdvanceNotice
+    ActivityAdvanceNotice,
+    /// <summary>连堂衔接：只发一条短提示，不放学、不切界面、不弹值日。</summary>
+    ConsecutiveContinue,
+    /// <summary>晚辅导分段：做题段结束、讲课段开始，只发一条短提示。</summary>
+    TutoringSplit,
+    /// <summary>无预备铃的课，提前 60 秒静默切界面，不响铃、不发通知。</summary>
+    ClassPrepare
 }
 
 public sealed record BellMoment(
@@ -54,6 +60,8 @@ public interface IBellTimeline
     VirtualTimeState VirtualState { get; }
     BellMoment? Current { get; }
     DateTimeOffset? NextBellAt { get; }
+    /// <summary>下一条实际预备铃。旧实现或测试替身未提供时返回 null，布局仍按现有事件切换。</summary>
+    BellMoment? NextPrepareBell => null;
     IReadOnlyList<TimelineSegment> Segments { get; }
     TimelineSegment? CurrentSegment { get; }
     event EventHandler<BellMoment>? MomentReached;

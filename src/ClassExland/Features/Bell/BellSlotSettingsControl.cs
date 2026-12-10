@@ -6,6 +6,7 @@ using Avalonia.Media;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Enums;
+using ClassIsland.Shared;
 
 namespace ClassExland.Features.Bell;
 
@@ -28,6 +29,8 @@ public sealed class BellSlotSettingsControl : AttachedSettingsControlBase<BellSl
     private readonly ComboBox _modeBox;
     private readonly TextBlock _hint;
     private bool _syncing;
+    /// <summary>当前显示的模式（含跟随全局的回退），供提示文案使用。</summary>
+    private BellPrepMode _currentMode = BellPrepMode.Fixed;
 
     public BellSlotSettingsControl()
     {
@@ -137,7 +140,11 @@ public sealed class BellSlotSettingsControl : AttachedSettingsControlBase<BellSl
         _syncing = true;
         try
         {
-            var mode = settings?.PrepMode ?? BellPrepMode.Fixed;
+            // 档案里没写模式时显示全局默认（ByBreak），不能写死 Fixed——
+            // 否则实际按课间时长响铃，界面却显示「固定 120 秒」。
+            var global = IAppHost.TryGetService<BellSettings>();
+            var mode = settings?.PrepMode ?? global?.DefaultPrepMode ?? BellPrepMode.Fixed;
+            _currentMode = mode;
             _modeBox.SelectedIndex = mode switch
             {
                 BellPrepMode.ByBreak => 1,
@@ -251,8 +258,15 @@ public sealed class BellSlotSettingsControl : AttachedSettingsControlBase<BellSl
 
         if (timePointType == 0)
         {
-            _hint.Text = $"这节课开始前 {MinPrepSeconds}–{MaxPrepSeconds} 秒进入预备状态；0 表示不提前。"
-                         + "改完保存档案即可，不需要重启。";
+            _hint.Text = _currentMode switch
+            {
+                BellPrepMode.ByBreak =>
+                    "按课间时长自动计算：10 分钟课间提前 2 分钟、15 分钟提前 3 分钟；"
+                    + "间操、午休后第一节、晚间食、短课间不响预备铃。",
+                BellPrepMode.Off => "本节不响预备铃。",
+                _ => $"这节课开始前 {MinPrepSeconds}–{MaxPrepSeconds} 秒进入预备状态；0 表示不提前。"
+                     + "改完保存档案即可，不需要重启。"
+            };
             return;
         }
 

@@ -569,3 +569,127 @@ NullReferenceException at MainWindowLine.PreProcessNotificationContent line 660
 （"单节课四个时刻"改成"前面有课间才响铃"、`-1` 从"回落默认"改成"关闭"），
 新增"连排两节之间不插预备铃""新建节次默认不启用"等用例。
 实机：1.0.0.16 已部署（md5 `5DCEAFF1…`），宿主运行中，重启生效。
+
+## 2026-12-01 00:30 · 1.0.0.22（远程自动更新收敛为「只暂存、不自动重启」）
+
+上一轮四路并行（服务端端点 / 客户端更新器 / 远程命令与看板 / 插件市场 CI）代码已合到
+`feat/remote-plugin-update-20261201`，但集成阶段断在「后台检查没接线」和「插件市场清单字段」两处。
+本轮按用户决策收口：
+
+**① 自动更新档位定稿：检查 + 下载暂存，永不自动重启。**
+`PluginUpdateService` 原来的 `PeriodicTimer` 只做一件事——发现 `RestartPending` 就自动应用，
+这等于让插件自己重启宿主。现在换成 `RunAutoCheckLoopAsync`：启动 90 秒后首次检查，之后每 5 分钟醒一次、
+按 6 小时节流；`UpdateAsync(apply:true, restartNow:false)` 停在 `Staged` 就返回，
+只有显式 `restartNow:true` 才进 `ApplyStagedCore`。节流时间写进状态文件（`LastCheckedAt`），跨重启有效。
+远程未配置、缺 HMAC 或存在 `remote.disabled` 时安静跳过；要彻底关掉自动检查就放 `plugin-update.disabled`。
+
+**② 三个动作分开，避免「点一下就重启」。**
+设置页、本机看板、CLI 统一成「检查 / 下载暂存 / 应用并重启」：`plugin.update --restart auto` 只下载，
+`--restart now` 才应用。`plugin.status` 增加 `staged` 与 `lastCheckedAt`，看板把「重启状态」改成「暂存状态」。
+
+**③ 两个真实缺陷顺手修掉。**
+- 上次停在 `Applying`（宿主退出、更新器没来得及收尾）会让状态永远卡住、自动检查永久跳过。
+  启动时按「已加载版本是否等于目标版本」收敛：相等 → `Succeeded` 并补发一次性通知；否则 → `Failed` 并提示查备份。
+- `StartAsync` 里解析安装目录失败会直接抛出，拖垮插件加载。现在整体 try/catch，退化为 `Disabled` 并记录原因。
+
+**④ 插件市场清单按官方字段修正。**
+官方定义 `assetsRoot = <默认分支>/<插件项目相对路径>`，本项目应为 `main/src/ClassExland`（索引还要用它取 README/icon），
+原来写的 `main` 取不到；`tagPattern` 不是官方字段，删掉。同时补上市场强制要求的 Release 正文校验块
+`<!-- CLASSISLAND_PKG_MD5 {"ClassExland.cipx": "<md5>"} -->`，CI 从 CHANGELOG 对应版本段落生成
+`cipx/RELEASE_NOTES.md` 并用 `body_path` 发布（原来只有 `generate_release_notes`，市场认不出包）。
+
+验证：构建 0 错误；单测 **373/373**（新增自动检查节流、标记文件关闭、中断恢复、暂存不重启等 9 例）；
+`verify_release_assets.py` 源码校验通过；用真实 cipx 走了一遍「SHA256SUMS / MD5SUMS / update.json /
+RELEASE_NOTES.md」全量资产校验，`release verification passed`。本机无 PHP，`update.php` 的
+`php -l` 与 6 条端点集成测试留到部署时在服务器执行。
+
+对外动作（推 main、打 tag、发 Release、上传服务端、提交 PluginIndex PR）本轮全部未执行，清单见
+`docs/HANDOVER-20261201.md`。
+
+## 2026-12-01 01:45 · 1.0.0.22（两班提示区分 + 连堂/晚辅导 + 去遮罩 + 快捷方式）
+
+**① 两班上课提示恢复差异化。**
+之前 `ClassIsland-20` 是 19 分叉来的，`YBH.json` 里 32 处提示全被 19 覆盖，20 班老师自己那套
+（“我还是爱你们的”“草纸本拿出来”…）只剩在部署日志的备份里。新增
+`tools/apply_tips_backup.py`，按 `tips-backup-<room>-*.tips.json` 的 `Keys`（`S|科目`、`T|布局|槽位`）
+回填到对应班级源包。结果：19/20 各 9 条科目提示，其中 6 条不同；12 条指向已删「（旧）」布局的键跳过，
+20 班周六第 17 槽因布局缩到 16 槽无对应位置（用户确认忽略）。
+
+**② 时间点级默认文案全关。** 19 的 3 处、20 的 8 处 `IsAttachSettingsEnabled` 置 false，
+提示只由科目级出，避免两套同时弹。
+
+**③ 连堂 / 晚辅导。** 新增 `Features/ClassFlow/`：`class-flow.json` 按「星期 + 第几节」配置。
+连堂衔接（周二第 4 节，10:15–10:30）不放学、不切界面、不弹值日、不响铃，只发一条 8 秒短提示；
+晚辅导（平日第 12 节 19:00、周六第 8 节 16:20）分段只发短提示，不切界面。两者都从
+`BellTimelineCalculator` 的事件流里替换，不动作息时间本身。单测 +6（380/380）。
+
+**④ 去遮罩。** 预备铃、活动提醒、Lucky 广播三处 `MaskContent` 统一为 `NotificationContent.Empty`，
+只留顶部横幅；Lucky 的遮罩开关在设置页置灰标注停用。
+
+**⑤ 值日组件留白。** 无安排时不再显示「暂无安排」和孤立的 `·`，整段收起（20 班关值日后就是这个样子）。
+
+**⑥ 部署脚本。** 模板加 5.5 步调用 `ensure-shortcut.ps1`，在教室机桌面建
+`换课 · 上课提示.url` → `classisland://app/profile/subjects`（宿主自带 URI，不常驻服务）。
+已重新生成 `19.bat`/`20.bat`（`350209fd…` / `9b13cfde…`），生成器单测 18 项通过。
+
+**⑦ 源包更新。** 两班 `data/Plugins/yibianhui.classexland` 已换成 1.0.0.22（DLL MD5
+`AB974937…`，manifest 1.0.0.22，含 Updater 三件套）；旧目录备份在 `_dll-backups/20261201-flow/`。
+配置侧：删「（旧）」布局、清 10:15 课间名、活动提前 10 分钟、`class-flow.json` 下发。
+`verify_classroom_config.py` 两班 `ok=true`。
+
+## 2026-12-01 06:55 · 提示字段补齐 / 删停用科目 / 连堂设置页
+
+- 上课提示「整理不全」的根因：工作台与汇总只暴露了 `ClassOnPreparingText`（预备铃文案）、
+  `ClassOnMaskText`（上课遮罩）、`ClassOffMaskText`（下课），漏了 `ClassOnPreparingMaskText`
+  （预备铃遮罩）——20 班数学那句“把你的破要饭兜子收起来”就存在这个字段里。
+  已在 `tools/tips_workbench/` 补上 `prepMaskText` 与户外两条映射，表格加一列。
+- 按用户要求删除两班不再使用的科目「分享」「早自习」（30 → 28），删除前确认课表零引用，
+  并在 `Profiles/` 留 `.bak-prune-<时间>` 备份。
+- 新增第六个设置入口「连堂 / 晚辅导」：可增删规则（星期 + 第几节）、改分段时刻、改两条提示文案、
+  四个开关（总开关 / 连堂 / 晚辅导 / 期间不弹值日）。
+- SDK 调研结论：NuGet 上有 2.1.2；实测把 `ClassIslandPluginSdkVersion` 提到 2.1.0.1 可 0 错误编译，
+  但 `SettingsPageInfo.GroupId` 的 setter 在 SDK 里是 **internal**，插件无法把页面挂进自定义分组，
+  `AddSettingsPageGroup` 只服务于宿主内置页面。因此回退到 2.0.0.2，设置入口保持 6 个平铺条目。
+- 验证：构建 0 错误、379 单测通过、`verify_classroom_config.py` 两班 ok；源包 DLL 已换
+  `3249C34A…`。
+
+## 2026-12-01 07:05 · 连堂定位纠偏
+
+用户指出周二那两节数学是**第 5、6 节**（10:30–11:05 / 11:20–11:55），不是第 4 节；
+原来 `ClassIndex=4` 会把 09:40 与 10:30 连起来，连错课。已改 `ClassIndex=5`，
+`verify_classroom_config.py` 的断言同步改成 `(2, 5)`。
+
+连堂设置页改成可视化选节：新增 `ClassFlowPeriodCatalog` 直接读档案 JSON，按「星期 + 上课段」
+生成 `第 N 节　HH:mm–HH:mm` 选项，两个下拉替代手填数字；保存时还校验晚辅导分段时刻必须落在该节内。
+新增单测锁住「周二第 5 节 = 10:30–11:05」。构建 0 错误、380 测试通过、两班配置校验 ok，
+源包 DLL 更新为 `C0802E17…`。
+
+## 2026-12-02 06:45 · 1.0.0.25（同步 v2：备份去嵌套、互斥超时、云端优先、review 发布）
+
+用户现场证据：点「立即同步」一直不返回。查 `audit.log` 与 `remote-state.json` 定位到三个叠在一起的缺陷：
+
+1. `BackupConfigTree()` 把配置目录拷进 `Backups/full-*`，而 Backups 在配置目录内 ⇒ 备份套娃，
+   19 号机 84017 个文件、最深 1547 层、18.6 GB，同步第一步就卡死。
+2. `remote-state.json` 本地版本停在 11-20、`LocalHashes` 为空 ⇒ 每轮都判定「要应用新版本」，
+   每次又整份备份，越跑越慢（23:49:33 / 23:50:09 / 23:50:38 各一份）。
+3. 手动同步与轮询没有互斥，`_busy` 只是界面标志；且 `SyncNowAsync` 不传取消令牌。
+   另外 23:44–23:49 日志全是 `127.0.0.1:7892 积极拒绝`——宿主走了系统代理。
+
+本轮按用户四项决策落地：review 发布、云端优先、备份只留两份、通知 60 秒合并。
+备份改为白名单快照（11 文件 / 50 个 / 8 MB 上限），互斥用 `SemaphoreSlim`，超时 90/30/60 秒并报阶段，
+`ProxyMode` 默认直连，上传识别 202 待审，同内容 5 分钟节流，通知四类合并，设置页 `LockUi` 只读。
+另新增「预备铃前 60 秒提示音」，19 班启用、20 班关闭。
+
+验证：构建 0 错误、单测 387/387、两班配置校验 ok；19 号机备份清理后磁盘 1.24 → 18.61 GB。
+
+## 2026-12-02 · 1.0.0.26
+
+- 晚作息：两班平日时间表改为 11:57 / 17:10 / 22:17 结束（切换仍 +120 秒）。
+- 修复上午漏响：确认宿主机 07:15 自动睡眠；新增 `KeepAwake`（默认开，只防睡眠）。
+- 修复 12:13 云端旧快照覆盖：空基线先上传候选、待审期间不覆盖、`SaveApplied` 清待审。
+- 修复核心配置误上传导致每分钟失败：仅 `EnableCoreConfigSync=true` 时收集，失败节流 5 分钟。
+- 预备铃：一次推进全部到期事件；ByBreak 午休/间操/长课间例外；
+  无预备铃的课提前 60 秒静默切界面（`ClassPrepare`）。
+- 布局：每 5 秒回读宿主真实布局并纠正；`VerifyHostState` 可关。
+- Toast 改 `ToastText02` + PowerShell AUMID，通知恢复。
+- 426 单测通过；`verify_classroom_config.py` 两班全绿；tag `1.0.0.26` 已发布。

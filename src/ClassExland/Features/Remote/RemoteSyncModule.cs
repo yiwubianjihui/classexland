@@ -25,8 +25,29 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     private readonly ICommandDispatcher? _dispatcher;
     private readonly IServiceProvider _services;
     private readonly IPluginPaths _paths;
+    private readonly RemoteNotificationService _notifications;
+    private readonly RemoteMergeBaseStore _mergeBase;
 
     private CancellationTokenSource? _lifetime;
+    private bool _backgroundStarted;
+
+    /// <summary>
+    /// 同步互斥：手动「立即同步」、后台轮询、上传、指令执行必须串行。
+    /// 旧实现只有 <c>_busy</c> 标志（仅供界面显示），两条路径能同时进入，
+    /// 曾出现手动同步与轮询各做一次整份备份、备份目录反复套娃的情况。
+    /// </summary>
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
+
+    /// <summary>当前阶段，仅用于超时/错误消息定位（不做精确同步）。</summary>
+    private volatile string _stage = "空闲";
+
+    /// <summary>手动同步总时限：备份 + 下载 + 应用都必须在这之内，避免界面无限「同步中」。</summary>
+    private static readonly TimeSpan ManualSyncTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan ManualPollTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ManualUploadTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>同内容重复上传的最小间隔（review 模式下上传不推进版本，必须自己节流）。</summary>
+    private static readonly TimeSpan UploadThrottle = TimeSpan.FromMinutes(5);
 
     private readonly object _statusGate = new();
     private SyncReport? _lastReport;
@@ -40,7 +61,9 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         SafeConfigWriter writer,
         CoreConfigWriter coreWriter,
         IPluginPaths paths,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        RemoteNotificationService? notifications = null,
+        RemoteMergeBaseStore? mergeBase = null)
     {
         _configStore = configStore;
         _state = state;
@@ -51,145 +74,339 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         _services = serviceProvider;
         // 命令层可能稍后由 AddCommandBridge 注册，这里用 IServiceProvider 安全解析，缺失也不抛。
         _dispatcher = serviceProvider.GetService(typeof(ICommandDispatcher)) as ICommandDispatcher;
+        // 默认关闭 Toast：上课期间改用课表最右侧的轻量状态组件，审计日志照常保留。
+        _notifications = notifications ?? new RemoteNotificationService(
+            state, configStore, paths, audit, GetDashboardUrl, toastAllowed: () => false);
+        _mergeBase = mergeBase ?? new RemoteMergeBaseStore(paths);
     }
 
-    /// <summary>无冲突才覆盖的纯判定：轮询到新版本且本地相对基线干净时才下发。</summary>
-    public static bool ShouldApplySnapshot(bool needApply, bool localDirty) => needApply && !localDirty;
+    private string GetDashboardUrl()
+    {
+        var cfg = _configStore.Load();
+        if (!cfg.Loopback.Enabled) return "";
+        try
+        {
+            var path = _paths.Get(ConfigFiles.Bridge);
+            if (!File.Exists(path)) return "";
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            foreach (var name in new[] { "WebUrl", "webUrl" })
+                if (doc.RootElement.TryGetProperty(name, out var value)
+                    && value.ValueKind == JsonValueKind.String)
+                    return value.GetString() ?? "";
+        }
+        catch { /* 看板尚未启动或端点文件不可读 */ }
+        return "";
+    }
+
+    private bool IsOperational(RemoteConfig cfg) => cfg.CanSync() && !File.Exists(_paths.Get("remote.disabled"));
+
+    private static SyncReport DisabledReport()
+    {
+        var report = new SyncReport { Ok = false };
+        report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
+        return report;
+    }
+
+    /// <summary>
+    /// 是否下发服务端快照。
+    /// <paramref name="cloudWins"/> 为 true 时即使本地有未上报改动也下发（云端优先），
+    /// 调用方必须先备份并尝试把本地改动上传为候选，否则改动会凭空消失。
+    /// </summary>
+    public static bool ShouldApplySnapshot(bool needApply, bool localDirty, bool cloudWins = false)
+        => needApply && (!localDirty || cloudWins);
 
     // ---- IRemoteSyncService（反射契约：零参数）----
 
-    public object? Status
+    public RemotePublicStatus Status => BuildStatus();
+
+    /// <summary>
+    /// 不重启进程的远程热重载：重新读磁盘上的 bell / layout / 核心配置。
+    /// 由 Bridge 的 remote.reload 命令反射调用，返回可解析的 JSON 摘要。
+    /// </summary>
+    public async Task<string> ReloadRuntimeAsync()
     {
-        get
+        var notes = new List<string>();
+        try
         {
-            try
+            var settings = _services.GetService(typeof(Features.Bell.BellSettings)) as Features.Bell.BellSettings;
+            if (settings is null)
             {
-                lock (_statusGate)
-                {
-                    var (version, etag) = _state.Load();
-                    var cfg = _configStore.Load();
-                    // 属性名用 PascalCase，便于 Bridge 按 Enabled/CanSync/LastOk 等关键名字段读取。
-                    return new
-                    {
-                        Enabled = cfg.Enabled,
-                        CanSync = cfg.CanSync(),
-                        CoreSyncEnabled = cfg.EnableCoreConfigSync,
-                        LastVersion = version,
-                        LastETag = etag,
-                        LastRunAt = _lastRunAt,
-                        Busy = _busy,
-                        LastOk = _lastReport?.Ok,
-                        LastMessage = _lastReport?.Notes.Count > 0 ? _lastReport.Notes[^1] : "",
-                        AutoUpload = cfg.AutoUpload,
-                        PollIntervalSeconds = cfg.PollIntervalSeconds,
-                        HeadHash = _state.LoadHead(),
-                        LocalDirty = _lastReport?.LocalDirty ?? false,
-                        LastConflict = _state.LoadUploadInfo().LastConflict,
-                        LastUploadAt = _state.LoadUploadInfo().LastUploadAt
-                    };
-                }
+                notes.Add("预备铃设置服务未注册");
             }
-            catch (Exception ex)
+            else
             {
-                _audit.Log("status-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-                return new { Enabled = false, CanSync = false, CoreSyncEnabled = false, LastVersion = "", LastETag = "", LastRunAt = (DateTimeOffset?)null, Busy = false, LastOk = (bool?)null, LastMessage = ex.Message };
+                settings.Reload();
+                var writer = _services.GetService(typeof(Features.Bell.BellProfileWriter)) as Features.Bell.BellProfileWriter;
+                writer?.ApplySlotPreps();
+                var timeline = _services.GetService(typeof(Features.Bell.BellTimelineService)) as Features.Bell.BellTimelineService;
+                timeline?.InvalidateSchedule();
+                notes.Add("预备铃配置已重载");
             }
         }
+        catch (Exception ex)
+        {
+            notes.Add($"预备铃重载失败：{ex.GetType().Name}: {ex.Message}");
+            _audit.Log("remote-reload-bell-fail", ex.Message, ok: false);
+        }
+
+        await ReloadLayoutRuntimeAsync(CancellationToken.None).ConfigureAwait(false);
+        notes.Add("布局已重载并重应用");
+
+        await RefreshCoreRuntimeAsync(CancellationToken.None).ConfigureAwait(false);
+        notes.Add("宿主核心设置已请求重载");
+
+        var ok = !notes.Any(n => n.Contains("失败", StringComparison.Ordinal) ||
+                                 n.Contains("未注册", StringComparison.Ordinal));
+        _audit.Log("remote-reload", string.Join("；", notes), ok);
+        return JsonSerializer.Serialize(new
+        {
+            ok,
+            message = string.Join("；", notes),
+            actions = notes
+        }, RemoteJson.Options);
     }
 
-    public async Task<string> SyncNowAsync()
+    private RemotePublicStatus BuildStatus()
     {
         try
         {
+            lock (_statusGate)
+            {
+                var cfg = _configStore.Load();
+                var (version, etag) = _state.Load();
+                var (lastConflict, lastUploadAt) = _state.LoadUploadInfo();
+                var disabledByMarker = File.Exists(_paths.Get("remote.disabled"));
+                var enabled = cfg.Enabled && !disabledByMarker;
+                var canSync = enabled && cfg.CanSync();
+                var lastMessage = _lastReport?.Notes.Count > 0 ? _lastReport.Notes[^1] : "";
+                var state = !enabled ? SyncState.Disabled
+                    : _busy ? SyncState.Syncing
+                    : _lastReport is { Ok: false } ? SyncState.Failed
+                    : _lastReport is { Operation: "upload", Ok: true } ? SyncState.Uploaded
+                    : _lastReport is { NeedApply: true } ? SyncState.UpdateAvailable
+                    : version.Length > 0 ? SyncState.UpToDate
+                    : SyncState.Idle;
+
+                // 待审是本地状态，不依赖「上次报告」：云端版本更新后报告可能被覆盖，
+                // 但只要本机内容仍与已上传副本一致，课表组件就该显示「待审」而不是反复提示上传。
+                var (pendingHash, _) = _state.LoadPendingUpload();
+                if (!string.IsNullOrEmpty(pendingHash) &&
+                    state is not (SyncState.Disabled or SyncState.Syncing or SyncState.Failed))
+                {
+                    try
+                    {
+                        var currentHash = RemoteLocalSnapshot.CombineHash(RemoteLocalSnapshot.HashAll(_paths));
+                        if (string.Equals(pendingHash, currentHash, StringComparison.Ordinal))
+                            state = SyncState.Pending;
+                    }
+                    catch
+                    {
+                        // 指纹读取失败时沿用报告状态，不影响宿主。
+                    }
+                }
+                return new RemotePublicStatus
+                {
+                    Enabled = enabled,
+                    DisabledByMarker = disabledByMarker,
+                    CanSync = canSync,
+                    SyncState = state,
+                    StatusText = state switch
+                    {
+                        SyncState.Disabled => "已停用",
+                        SyncState.Syncing => "同步中",
+                        SyncState.Failed => "同步失败",
+                        SyncState.Uploaded => "上传成功",
+                        SyncState.UpdateAvailable => "发现新版本",
+                        SyncState.Pending => "待审",
+                        SyncState.UpToDate => "已同步",
+                        _ => canSync ? "待同步" : "配置不完整"
+                    },
+                    ConfigurationVersion = Safe(NullIfEmpty(version), cfg),
+                    ConfigurationETag = Safe(NullIfEmpty(etag), cfg),
+                    ConfigurationHead = Safe(NullIfEmpty(_state.LoadHead()), cfg),
+                    ServerVersion = Safe(NullIfEmpty(_state.LoadServerVersion()), cfg),
+                    ServerETag = Safe(NullIfEmpty(_state.LoadServerETag()), cfg),
+                    UpdateAvailable = _lastReport?.NeedApply ?? false,
+                    LocalDirty = _lastReport?.LocalDirty ?? false,
+                    LastRunAt = _lastRunAt,
+                    LastSuccessfulSyncAt = _state.LoadLastSuccessfulSyncAt(),
+                    LastSuccessfulUploadAt = _state.LoadLastSuccessfulUploadAt() ?? lastUploadAt,
+                    LastSuccessAt = _state.LoadLastSuccessfulSyncAt() ?? _state.LoadLastSuccessfulUploadAt(),
+                    LastOk = _lastReport?.Ok,
+                    LastMessage = RemotePublicData.Redact(lastMessage, cfg),
+                    LastConflict = RemotePublicData.Redact(lastConflict, cfg),
+                    Busy = _busy,
+                    CoreSyncEnabled = cfg.EnableCoreConfigSync,
+                    SnapshotSyncEnabled = cfg.EnableSnapshotSync,
+                    CommandQueueEnabled = cfg.EnableCommandQueue,
+                    AutoUpload = cfg.AutoUpload,
+                    CloudWins = cfg.CloudWins,
+                    LockUi = cfg.LockUi,
+                    ProxyMode = cfg.ProxyMode,
+                    PollIntervalSeconds = cfg.PollIntervalSeconds,
+                    CommandPollSeconds = cfg.CommandPollSeconds,
+                    FailedCommandCount = _lastReport?.FailedCommandCount ?? 0
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            _audit.Log("status-exception", RemotePublicData.Redact($"{ex.GetType().Name}: {ex.Message}"), ok: false);
+            return new RemotePublicStatus
+            {
+                SyncState = SyncState.Failed,
+                StatusText = "状态读取失败",
+                LastOk = false,
+                LastMessage = RemotePublicData.Redact(ex.Message)
+            };
+        }
+    }
+
+    private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
+    private static string? Safe(string? value, RemoteConfig cfg) => RemotePublicData.Redact(value, cfg);
+
+    public async Task<string> SyncNowAsync()
+    {
+        var entered = false;
+        // 总时限：备份已改为白名单快照（毫秒级），90 秒足够覆盖下载 15s × 多地址 + 应用 + 指令。
+        using var timeout = new CancellationTokenSource(ManualSyncTimeout);
+        try
+        {
+            if (!await _syncGate.WaitAsync(ManualSyncTimeout, timeout.Token).ConfigureAwait(false))
+                return Summarize(FailureReport($"上一次同步仍未结束（等待超过 {ManualSyncTimeout.TotalSeconds:0} 秒），本次已取消。"));
+            entered = true;
             lock (_statusGate) { _busy = true; }
-            var report = await SyncOnceAsync(_configStore.Load()).ConfigureAwait(false);
+            var cfg = _configStore.Load();
+            if (!IsOperational(cfg))
+            {
+                var disabled = DisabledReport();
+                SetLast(disabled);
+                return Summarize(disabled);
+            }
+            var report = await SyncOnceAsync(cfg, timeout.Token).ConfigureAwait(false);
+            SetLast(report);
+            return Summarize(report);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var message = $"同步超时（{ManualSyncTimeout.TotalSeconds:0} 秒），已中止在「{_stage}」阶段。";
+            _audit.Log("sync-timeout", message, ok: false);
+            _notifications.NotifySyncCompleted("failed", null, message);
+            var report = FailureReport(message);
             SetLast(report);
             return Summarize(report);
         }
         catch (Exception ex)
         {
             _audit.Log("sync-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-            var report = new SyncReport { Ok = false };
-            report.Add($"同步异常：{ex.Message}");
+            _notifications.NotifySyncCompleted("failed", null, $"同步异常：{ex.Message}");
+            var report = FailureReport($"同步异常：{ex.Message}");
             SetLast(report);
             return Summarize(report);
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
     }
 
     public async Task<string> PollOnceAsync()
     {
+        var entered = false;
+        using var timeout = new CancellationTokenSource(ManualPollTimeout);
         try
         {
+            if (!await _syncGate.WaitAsync(ManualPollTimeout, timeout.Token).ConfigureAwait(false))
+                return Summarize(FailureReport("上一次同步仍未结束，本次检查已取消。"));
+            entered = true;
             lock (_statusGate) { _busy = true; }
-            var report = await PollAsync(_configStore.Load()).ConfigureAwait(false);
+            var cfg = _configStore.Load();
+            if (!IsOperational(cfg))
+            {
+                var disabled = DisabledReport();
+                SetLast(disabled);
+                return Summarize(disabled);
+            }
+            var report = await PollAsync(cfg, timeout.Token).ConfigureAwait(false);
+            SetLast(report);
+            return Summarize(report);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var message = $"检查超时（{ManualPollTimeout.TotalSeconds:0} 秒），已中止在「{_stage}」阶段。";
+            _audit.Log("poll-timeout", message, ok: false);
+            var report = FailureReport(message);
             SetLast(report);
             return Summarize(report);
         }
         catch (Exception ex)
         {
             _audit.Log("poll-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-            var report = new SyncReport { Ok = false };
-            report.Add($"检查异常：{ex.Message}");
+            var report = FailureReport($"检查异常：{ex.Message}");
             SetLast(report);
             return Summarize(report);
         }
         finally
         {
+            if (entered) _syncGate.Release();
+            _stage = "空闲";
             lock (_statusGate) { _busy = false; }
         }
+    }
+
+    private static SyncReport FailureReport(string message)
+    {
+        var report = new SyncReport { Ok = false };
+        report.Add(message);
+        return report;
     }
 
     private void SetLast(SyncReport report)
     {
         lock (_statusGate)
         {
+            var cfg = _configStore.Load();
+            for (var i = 0; i < report.Notes.Count; i++)
+                report.Notes[i] = RemotePublicData.Redact(report.Notes[i], cfg);
             _lastReport = report;
             _lastRunAt = DateTimeOffset.Now;
         }
     }
 
     private static string Summarize(SyncReport report)
-        => JsonSerializer.Serialize(new
+        => RemotePublicData.SanitizeObject(new
         {
             ok = report.Ok,
+            state = report.Ok ? "succeeded" : "failed",
             version = report.Version,
             etag = report.ETag,
+            head = report.Head,
+            needApply = report.NeedApply,
+            localDirty = report.LocalDirty,
+            failedCommands = report.FailedCommandCount,
             message = report.Notes.Count > 0 ? report.Notes[^1] : ""
-        });
+        }).GetRawText();
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         try
         {
-            // 一键停用：存在 remote.disabled 文件时，无论配置如何都不发起请求。
-            if (File.Exists(_paths.Get("remote.disabled")))
-            {
-                _audit.Log("disabled", "检测到 remote.disabled，跳过本次同步");
-                return Task.CompletedTask;
-            }
-
+            if (_backgroundStarted) return Task.CompletedTask;
             var cfg = _configStore.Load();
-            if (!cfg.CanSync())
-            {
-                _audit.Log("skip", "未配置有效的 https 地址/令牌，或开关关闭；完全离线可用");
-                return Task.CompletedTask;
-            }
-
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var token = _lifetime.Token;
-            // 后台任务 + 超时：不在启动路径做阻塞网络请求。
-            _ = Task.Run(() => SyncOnceAsync(cfg, token), CancellationToken.None);
-            // 之后按配置周期轮询：先检查服务端新版本，再检查本地变更并上传。
+            _backgroundStarted = true;
+            // 循环即使处于停用状态也保持运行，启用开关后无需重启插件即可恢复。
+            if (IsOperational(cfg))
+                _ = Task.Run(() => SyncOnceAsync(cfg, token), CancellationToken.None);
             _ = Task.Run(() => RunPollLoopAsync(token), CancellationToken.None);
-            // 指令单独短周期拉取（默认 10 秒），让管理页点「立即下发」很快生效。
             _ = Task.Run(() => RunCommandLoopAsync(token), CancellationToken.None);
         }
         catch (Exception ex)
         {
+            _backgroundStarted = false;
             _audit.Log("start-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
         }
         return Task.CompletedTask;
@@ -202,6 +419,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _lifetime?.Cancel();
             _lifetime?.Dispose();
             _lifetime = null;
+            _backgroundStarted = false;
         }
         catch { /* 忽略 */ }
         return Task.CompletedTask;
@@ -210,29 +428,57 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// <summary>手动触发一次同步（Web 管理页 / CLI 可复用）。</summary>
     public async Task<SyncReport> SyncOnceAsync(RemoteConfig cfg, CancellationToken ct = default)
     {
-        var report = new SyncReport();
-        if (!cfg.CanSync())
+        var report = new SyncReport { Operation = "sync" };
+        if (!IsOperational(cfg))
         {
-            report.Add("配置无效或开关关闭");
+            report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
             return report;
         }
 
         // 无冲突才覆盖：手动/后台同步都先确认本地没有未上报改动。
-        // 空基线（首次安装）视为干净，否则新设备永远拿不到第一份快照。
         var localBaseline = _state.LoadLocalHashes();
         var localBefore = RemoteLocalSnapshot.HashAll(_paths);
-        if (RemoteLocalSnapshot.IsLocalDirty(localBaseline, localBefore))
+        var contentHash = RemoteLocalSnapshot.CombineHash(localBefore);
+
+        // review 模式：本机内容已在待审队列且服务端版本未变 → 绝不能拿旧快照覆盖本地，
+        // 否则等于把刚上传的内容又抹掉（2026-12-02 12:13 就是这样丢了提示音与 ByBreak）。
+        var (pendingHash, pendingVersion) = _state.LoadPendingUpload();
+        if (pendingHash.Length > 0
+            && string.Equals(pendingHash, contentHash, StringComparison.Ordinal)
+            && string.Equals(pendingVersion, _state.LoadServerVersion(), StringComparison.Ordinal))
         {
-            var skip = RemoteLocalSnapshot.DescribeChanges(localBaseline, localBefore);
-            report.Add($"本地配置有未上报改动（{skip}），未覆盖；请先上传本地配置");
-            _audit.Log("apply-skip-local-dirty", skip, ok: false);
+            report.Add("本机配置已在云端待审，等待管理页发布；本次不覆盖本地");
             report.Ok = true;
+            _audit.Log("apply-skip-pending", $"pending={pendingHash[..8]}", ok: true);
             return report;
+        }
+        if (pendingHash.Length > 0) _state.ClearPendingUpload();
+
+        // 空基线（首次安装）且本地已有配置：先上传候选再覆盖，绝不静默丢弃。
+        // 2026-12-02 12:13 的覆盖事故就是空基线被当成「干净」导致的。
+        if (localBaseline.Count == 0 && localBefore.Count > 0)
+        {
+            var saved = await UploadLocalAsync(cfg, "空基线：覆盖前保存本机配置", ct).ConfigureAwait(false);
+            report.Add(saved.Message);
+            _audit.Log("empty-baseline-backup", saved.Message, ok: saved.Ok);
+            if (!saved.Ok)
+            {
+                report.Add("本机配置保存失败，已中止本次覆盖");
+                report.Ok = false;
+                return report;
+            }
+            if (saved.Pending)
+            {
+                report.Add("本机配置已进入待审队列，本次不覆盖；发布后会自动对齐");
+                report.Ok = true;
+                return report;
+            }
         }
 
         var applied = new List<ApplyFileResult>();
         try
         {
+            _stage = "下载清单";
             // 1) 下载（https + Bearer + 超时）
             string raw;
             string? headerSignature = null;
@@ -266,10 +512,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             }
 
             var manifest = JsonSerializer.Deserialize<RemoteManifest>(raw) ?? new RemoteManifest();
+            if (!IsOperational(cfg)) throw new OperationCanceledException("同步期间远程同步被停用");
             report.Version = manifest.Version;
             report.ETag = manifest.ETag;
             report.Head = manifest.Head;
 
+            _stage = "校验签名与安全策略";
             // 2) 可选 HMAC-SHA256 签名校验。
             //    优先用响应头 X-ClassExland-Signature：它对响应原文直接签名，服务端用任何语言都好实现
             //    （PHP 的 hash_hmac 直接对上）；没有头时退回旧协议——对去掉 signature 字段后的清单计算。
@@ -294,6 +542,9 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
             // 3) 版本/etag 去重，避免重复应用
             var (lastVersion, lastETag) = _state.Load();
+            var configurationChanged = !string.IsNullOrEmpty(manifest.Version)
+                && (!string.Equals(manifest.Version, lastVersion, StringComparison.Ordinal)
+                    || !string.Equals(manifest.ETag, lastETag, StringComparison.Ordinal));
             if (!string.IsNullOrEmpty(manifest.Version) &&
                 manifest.Version == lastVersion && manifest.ETag == lastETag)
             {
@@ -303,79 +554,176 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 return report;
             }
 
-            // 4) 应用前整份备份
-            var fullBackup = _writer.BackupConfigTree();
-            report.Add($"整份备份：{(string.IsNullOrEmpty(fullBackup) ? "失败" : fullBackup)}");
-            _audit.Log("backup", $"full={fullBackup}", ok: !string.IsNullOrEmpty(fullBackup));
+            _stage = "快照备份";
+            // 4) 应用前快照备份（只备白名单文件；绝不递归配置目录，见 SafeConfigWriter 注释）
+            var snapshot = _writer.BackupSnapshotFiles();
+            report.Add($"同步前快照：{snapshot.Describe()}");
+            _audit.Log("backup", $"snapshot files={snapshot.Files} bytes={snapshot.Bytes} skipped={snapshot.Skipped.Count}",
+                ok: snapshot.Ok);
+            if (snapshot.Skipped.Count > 0)
+                _audit.Log("backup-skip", string.Join("；", snapshot.Skipped.Take(5)), ok: true);
 
-            // 5) 插件配置快照
+            _stage = "逐文件合并";
             var coreLayoutChanged = false;
+            var mergedFiles = 0;
+            var conflictFiles = new List<string>();
+            var remoteFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+
             if (cfg.EnableSnapshotSync && manifest.Snapshot is not null)
             {
                 foreach (var pair in manifest.Snapshot.PluginConfigs)
                 {
                     ct.ThrowIfCancellationRequested();
                     var fileName = pair.Key;
-                    if (!IsSafePluginConfigName(fileName))
+                    if (!IsSafePluginConfigName(fileName)
+                        || !RemoteLocalSnapshot.FileNames.Contains(fileName, StringComparer.Ordinal))
                     {
                         report.Add($"拒绝非法配置名：{fileName}");
                         _audit.Log("reject-file", fileName, ok: false);
                         continue;
                     }
-
-                    var content = pair.Value.GetRawText();
-                    var path = _paths.Get(fileName);
-                    // C4：覆盖前 diff 备份；失败必须中止，不能留一个没有回滚依据的写入。
-                    if (!ConfigDiffBackup.WriteBeforeOverwrite(
-                            _paths.BackupDirectory, _audit, manifest.Version, path, content))
-                    {
-                        report.Add($"插件配置 {fileName}: diff 备份失败，已中止覆盖");
-                        throw new InvalidOperationException($"插件配置 diff 备份失败：{fileName}");
-                    }
-                    var result = _writer.ApplyFile(path, content, validateJson: true);
-                    applied.Add(result);
-                    report.Add($"插件配置 {fileName}: {result.Message}");
-                    if (!result.Ok) throw new InvalidOperationException($"插件配置写入失败：{fileName} {result.Message}");
+                    remoteFiles[fileName] = pair.Value.GetRawText();
                 }
+            }
 
-                // 6) ClassIsland 核心配置（备份-校验-原子写-冲突保留本地）
-                if (cfg.EnableCoreConfigSync)
+            // base = 上次同步时远端树的原文；没有时退化为「哈希未变则采用远端」。
+            var baseFiles = _mergeBase.Load(_state.LoadHead());
+            var baseHashes = _state.LoadLocalHashes();
+            var localFiles = RemoteLocalSnapshot.ReadAll(_paths);
+            var allNames = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var n in baseFiles.Keys) allNames.Add(n);
+            foreach (var n in localFiles.Keys) allNames.Add(n);
+            foreach (var n in remoteFiles.Keys) allNames.Add(n);
+
+            foreach (var fileName in allNames)
+            {
+                ct.ThrowIfCancellationRequested();
+                baseFiles.TryGetValue(fileName, out var baseText);
+                localFiles.TryGetValue(fileName, out var localText);
+                remoteFiles.TryGetValue(fileName, out var remoteText);
+                var hasBaseHash = baseHashes.TryGetValue(fileName, out var baseHash);
+                var localUnchanged = baseText is null && hasBaseHash
+                    && localText is not null
+                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(localText), StringComparison.Ordinal);
+                var remoteUnchanged = baseText is null && hasBaseHash
+                    && remoteText is not null
+                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(remoteText), StringComparison.Ordinal);
+
+                var decision = ConfigMergePolicy.Decide(
+                    baseText, localText, remoteText, localUnchanged, remoteUnchanged);
+                var path = _paths.Get(fileName);
+
+                switch (decision.Decision)
                 {
-                    var core = _coreWriter.Apply(manifest.Snapshot.Core, manifest.Version, ct);
-                    report.Add(core.Message);
-                    foreach (var f in core.RolledBackFiles) report.RolledBack.Add(f);
-                    if (!core.Ok) throw new InvalidOperationException(core.Message);
+                    case ConfigMergeDecision.Noop:
+                    case ConfigMergeDecision.KeepLocal:
+                        break;
 
-                    // C7：核心配置落盘后通知宿主重载内存中的 Settings / Profile / 组件布局。
-                    // 服务热生效不产生 ApplyFileResult，必须单独看 HotApplied。
-                    if (core.HotApplied || core.Results.Any(r => r.Ok))
-                        await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
-                    coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
+                    case ConfigMergeDecision.Conflict:
+                        conflictFiles.Add(fileName);
+                        if (remoteText is not null) SaveConflictRemote(manifest.Version, fileName, remoteText);
+                        report.Add($"冲突 {fileName}: {decision.Description}（保留本地）");
+                        _audit.Log("merge-conflict", $"{fileName}: {decision.Description}", ok: false);
+                        break;
+
+                    case ConfigMergeDecision.DeleteLocal:
+                    {
+                        var del = _writer.DeleteFile(path);
+                        applied.Add(del);
+                        report.Add($"删除 {fileName}: {del.Message}");
+                        if (!del.Ok) throw new InvalidOperationException($"插件配置删除失败：{fileName} {del.Message}");
+                        break;
+                    }
+
+                    case ConfigMergeDecision.ApplyRemote:
+                    case ConfigMergeDecision.Merged:
+                    {
+                        var content = decision.MergedText ?? remoteText ?? "";
+                        if (!ConfigDiffBackup.WriteBeforeOverwrite(
+                                _paths.BackupDirectory, _audit, manifest.Version, path, content))
+                            throw new InvalidOperationException($"插件配置 diff 备份失败：{fileName}");
+                        var result = _writer.ApplyFile(path, content, validateJson: true);
+                        applied.Add(result);
+                        report.Add($"{(decision.Decision == ConfigMergeDecision.Merged ? "合并" : "应用")} {fileName}: {result.Message}");
+                        if (!result.Ok) throw new InvalidOperationException($"插件配置写入失败：{fileName} {result.Message}");
+                        if (decision.Decision == ConfigMergeDecision.Merged) mergedFiles++;
+                        break;
+                    }
                 }
+            }
 
-                // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效，
-                // 否则远程下发了每节课提前量也要等下次重启才看得到。
-                RefreshBellRuntime(applied);
+            // base 永远是「这次远端树」：即使某些文件保留本地，下一次仍以远端为祖先比较。
+            var remoteHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteLocalSnapshot.Hash(pair.Value);
+            _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes);
+            _mergeBase.Save(manifest.Head, remoteFiles);
+
+            // 核心配置仍走原有路径（默认关闭）。
+            if (cfg.EnableCoreConfigSync)
+            {
+                var core = _coreWriter.Apply(manifest.Snapshot?.Core, manifest.Version, ct);
+                report.Add(core.Message);
+                foreach (var f in core.RolledBackFiles) report.RolledBack.Add(f);
+                if (!core.Ok) throw new InvalidOperationException(core.Message);
+                if (core.HotApplied || core.Results.Any(r => r.Ok))
+                    await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
+                coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
+            }
+
+            // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效。
+            RefreshBellRuntime(applied);
             var layoutConfigChanged = applied.Any(a => a.Ok &&
                 a.Path.EndsWith(ConfigFiles.Layout, StringComparison.OrdinalIgnoreCase));
             if (coreLayoutChanged || layoutConfigChanged)
                 await ReloadLayoutRuntimeAsync(ct).ConfigureAwait(false);
+
+            report.MergedFiles = mergedFiles;
+            report.ConflictFiles = conflictFiles.Count;
+            _state.ClearConflicts();
+
+            if (conflictFiles.Count > 0)
+            {
+                report.Ok = false;
+                report.Add($"有 {conflictFiles.Count} 个文件存在冲突，已保留本地并归档远端原文，等待人工处理");
+                _state.MarkConflicts(manifest.Head, conflictFiles);
+                _audit.Log("merge-conflicts", string.Join("、", conflictFiles), ok: false);
+                _notifications.NotifySyncCompleted("merge-conflict", manifest.Version,
+                    $"冲突文件：{string.Join("、", conflictFiles.Take(3))}", manifest.Head);
+                return report;
+            }
+
+            report.Ok = true;
+
+            // 合并后本机仍有相对远端的差异 → 作为候选上传（base = 远端 head）。
+            var localAfter = RemoteLocalSnapshot.ReadAll(_paths);
+            var differs = remoteFiles.Any(p =>
+                              !localAfter.TryGetValue(p.Key, out var localTextAfter) ||
+                              !string.Equals(localTextAfter, p.Value, StringComparison.Ordinal))
+                          || localAfter.Keys.Any(k => !remoteFiles.ContainsKey(k));
+            if (differs)
+            {
+                _stage = "上传本机差异";
+                var saved = await UploadLocalAsync(cfg, "同步后上传本机差异", ct).ConfigureAwait(false);
+                report.Add(saved.Message);
+                if (!saved.Ok) report.Ok = false;
+                if (saved.Pending) report.Add("本机差异已进入云端待审");
             }
 
             // 核心布局刷新与配置热重载均早于命令队列，避免旧配置/异步刷新覆盖随后的手动目标。
+            _stage = "执行远程指令";
             // 7) 指令队列（经 ICommandDispatcher，与 CLI 共用命令层）
             if (cfg.EnableCommandQueue)
             {
                 await ExecuteCommandsAsync(manifest.Commands, cfg, report, ct).ConfigureAwait(false);
             }
 
-            // 8) 记录版本与本地指纹，完成。
-            //    这里记的是「应用完之后磁盘上的真实内容」：首次安装时服务端快照可能是空的，
-            //    本机已有的配置会因此被识别为新变更，在下一次轮询里整体上传。
-            var localHashes = RemoteLocalSnapshot.HashAll(_paths);
-            _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, localHashes);
-            report.Ok = true;
-            _audit.Log("applied", $"version={manifest.Version} etag={manifest.ETag}", ok: true);
+            _stage = "记录同步结果";
+            report.Ok = report.Ok && report.FailedCommandCount == 0;
+            _audit.Log("applied",
+                $"version={manifest.Version} etag={manifest.ETag} merged={mergedFiles} conflicts={conflictFiles.Count}",
+                ok: report.Ok);
+            if (report.Ok)
+                _notifications.NotifySyncCompleted("apply-ok", manifest.Version, null, manifest.Head);
             return report;
         }
         catch (Exception ex)
@@ -392,10 +740,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// <summary>只拉取清单并检查版本/etag，不应用任何配置（供 remote.poll 命令使用）。</summary>
     public async Task<SyncReport> PollAsync(RemoteConfig cfg, CancellationToken ct = default)
     {
-        var report = new SyncReport();
-        if (!cfg.CanSync())
+        var report = new SyncReport { Operation = "poll" };
+        if (!IsOperational(cfg))
         {
-            report.Add("配置无效或开关关闭");
+            report.Add("远程同步已停用（remote.disabled 或 enabled=false）");
             return report;
         }
 
@@ -449,6 +797,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                            && manifest.Version == lastVersion && manifest.ETag == lastETag;
             report.Ok = true;
             report.NeedApply = !upToDate;
+            _state.SavePolled(manifest.Version, manifest.ETag, manifest.Head);
             var localHashes = RemoteLocalSnapshot.HashAll(_paths);
             report.LocalDirty = RemoteLocalSnapshot.IsLocalDirty(_state.LoadLocalHashes(), localHashes);
             report.Add(upToDate
@@ -467,33 +816,41 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     }
 
     /// <summary>一键停用：写入 remote.disabled 并在内存中生效。</summary>
-    public void Disable()
+    public bool Disable()
     {
         try
         {
-            File.WriteAllText(_paths.Get("remote.disabled"),
-                DateTimeOffset.Now.ToString("o"));
-            _lifetime?.Cancel();
+            var cfg = _configStore.Load();
+            cfg.Enabled = false;
+            if (!_configStore.Save(cfg)) return false;
+            File.WriteAllText(_paths.Get("remote.disabled"), DateTimeOffset.Now.ToString("o"));
             _audit.Log("disable", "已通过开关停用远程同步");
+            return true;
         }
         catch (Exception ex)
         {
-            _audit.Log("disable-fail", ex.Message, ok: false);
+            _audit.Log("disable-fail", RemotePublicData.Redact(ex.Message), ok: false);
+            return false;
         }
     }
 
-    /// <summary>重新启用：删除停用标记。</summary>
-    public void Enable()
+    /// <summary>重新启用：同时删除停用标记并恢复配置开关。</summary>
+    public bool Enable()
     {
         try
         {
+            var cfg = _configStore.Load();
+            cfg.Enabled = true;
+            if (!_configStore.Save(cfg)) return false;
             var marker = _paths.Get("remote.disabled");
             if (File.Exists(marker)) File.Delete(marker);
-            _audit.Log("enable", "已重新启用远程同步（下次启动生效）");
+            _audit.Log("enable", "已重新启用远程同步");
+            return true;
         }
         catch (Exception ex)
         {
-            _audit.Log("enable-fail", ex.Message, ok: false);
+            _audit.Log("enable-fail", RemotePublicData.Redact(ex.Message), ok: false);
+            return false;
         }
     }
 
@@ -514,6 +871,27 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         {
             // 热重载失败不能使整批远程同步失败，更不能冒泡导致插件被禁用。
             _audit.Log("layout-reload-fail", $"{ex.GetType().Name}: {ex.Message}", ok: false);
+        }
+    }
+
+    /// <summary>冲突时把远端原文存到 Backups/conflicts，本地保持不动，等待人工处理。</summary>
+    private void SaveConflictRemote(string version, string fileName, string remoteText)
+    {
+        try
+        {
+            var dir = Path.Combine(_paths.BackupDirectory, "conflicts");
+            Directory.CreateDirectory(dir);
+            var stamp = string.IsNullOrWhiteSpace(version)
+                ? DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss")
+                : version;
+            var safe = string.Concat(fileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var path = Path.Combine(dir, $"{stamp}-{safe}.remote.json");
+            File.WriteAllText(path, remoteText, new UTF8Encoding(false));
+            _audit.Log("conflict-saved", $"{fileName} -> {path}", ok: true);
+        }
+        catch (Exception ex)
+        {
+            _audit.Log("conflict-save-fail", ex.Message, ok: false);
         }
     }
 
@@ -628,10 +1006,8 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     public async Task<(bool Ok, string Message, IReadOnlyList<RemoteDeviceInfo> Devices)> FetchDevicesAsync(
         RemoteConfig cfg, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(cfg.ServerUrl) || string.IsNullOrWhiteSpace(cfg.BearerToken))
-        {
-            return (false, "先填服务器地址与访问令牌。", Array.Empty<RemoteDeviceInfo>());
-        }
+        if (!IsOperational(cfg))
+            return (false, "远程同步已停用（remote.disabled 或 enabled=false）", Array.Empty<RemoteDeviceInfo>());
 
         try
         {

@@ -5,7 +5,7 @@
     <ScrollViewer>
         <StackPanel Margin="16" Spacing="10">
             <TextBlock Text="界面切换（上课 / 下课）" FontSize="18" FontWeight="SemiBold" />
-            <TextBlock Text="预备铃响时自动切到上课用的紧凑布局；实际下课延迟由铃声模块统一计算，ClassEnd 事件到达时立即按当前规则、锚点或兜底切回完整布局。只改宿主的界面设置，不覆盖自动化文件。"
+            <TextBlock Text="实际预备铃前可提前切到上课布局；提前窗口仍遵守时间规则和命名锚点优先级。实际下课延迟由铃声模块统一计算，ClassEnd 事件到达时立即按当前规则、锚点或兜底切回完整布局。只改宿主的界面设置，不覆盖自动化文件。"
                        Opacity="0.7" TextWrapping="Wrap" />
 
             <CheckBox x:Name="EnableCheck" Content="启用自动切换" />
@@ -25,6 +25,13 @@
                 <TextBlock Grid.Row="3" Text="不透明度" VerticalAlignment="Center" Margin="0,8,0,0" />
                 <TextBox x:Name="ClassOpacityBox" Grid.Row="3" Grid.Column="1" Width="100" HorizontalAlignment="Left"
                          Margin="0,8,0,0" />
+            </Grid>
+
+            <Separator />
+            <TextBlock Text="上课布局提前切换" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="260,120" RowDefinitions="Auto" Margin="0,2">
+                <TextBlock Text="实际预备铃前提前量（秒，0-600，0=关闭）" VerticalAlignment="Center" />
+                <TextBox x:Name="PrepareLayoutSwitchLeadBox" Grid.Column="1" Width="100" HorizontalAlignment="Left" />
             </Grid>
 
             <Separator />

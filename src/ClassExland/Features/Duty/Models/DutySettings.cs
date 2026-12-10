@@ -26,10 +26,8 @@ public sealed class DutySettings : ObservableRecipient
     private bool _showSlotBadge = true;
 
     // 创意功能
-    private bool _enableChecklist;
     private bool _enableHolidaySkip;
     private ObservableCollection<HolidayRange> _holidays = new();
-    private bool _enableLuckyPicker;
     private string _luckyPickerNamesFile = "";
     private ObservableCollection<string> _checks = new();
 
@@ -180,17 +178,6 @@ public sealed class DutySettings : ObservableRecipient
         }
     }
 
-    public bool EnableChecklist
-    {
-        get => _enableChecklist;
-        set
-        {
-            if (value == _enableChecklist) return;
-            _enableChecklist = value;
-            OnPropertyChanged();
-        }
-    }
-
     public bool EnableHolidaySkip
     {
         get => _enableHolidaySkip;
@@ -213,18 +200,7 @@ public sealed class DutySettings : ObservableRecipient
         }
     }
 
-    public bool EnableLuckyPicker
-    {
-        get => _enableLuckyPicker;
-        set
-        {
-            if (value == _enableLuckyPicker) return;
-            _enableLuckyPicker = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>本地名单文件路径；仅读取本地文件，绝不上传。</summary>
+    /// <summary>本地随机抽签名单文件路径；仅读取本地文件，绝不上传。</summary>
     public string LuckyPickerNamesFile
     {
         get => _luckyPickerNamesFile;
@@ -266,6 +242,10 @@ public static class DutyFeaturePolicy
         if (state == TimeState.AfterSchool && !component.ShowOnAfterSchool) return false;
         return true;
     }
+
+    /// <summary>没有值日人员时整块隐藏；编辑模式保留占位以便调整布局。</summary>
+    public static bool ShouldRenderComponent(bool hasContent, bool isManagementMode)
+        => hasContent || isManagementMode;
 
     public static bool CanShowDutyReminder(DutySettings settings) => settings.Enabled;
 

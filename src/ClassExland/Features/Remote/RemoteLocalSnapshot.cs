@@ -5,7 +5,7 @@ using ClassExland.Contracts;
 namespace ClassExland.Features.Remote;
 
 /// <summary>
-/// 本地配置快照的指纹与原文读取。只处理服务端白名单里的六个插件配置，
+/// 本地配置快照的指纹与原文读取。只处理服务端白名单里的七个插件配置，
 /// 以及纳入同步的核心配置（Settings.json / Profiles / ComponentLayouts）。
 /// 绝不碰 remote.json / remote-state.json / remote.disabled / bridge.json 等同步自身文件。
 ///
@@ -15,11 +15,11 @@ namespace ClassExland.Features.Remote;
 /// </summary>
 public static class RemoteLocalSnapshot
 {
-    /// <summary>插件配置白名单：六个单层文件名。</summary>
+    /// <summary>插件配置白名单：七个单层文件名。</summary>
     public static readonly string[] FileNames =
     {
         ConfigFiles.Bell, ConfigFiles.Duty, ConfigFiles.Activity, ConfigFiles.Layout,
-        "bell-options.json", ConfigFiles.Lucky
+        "bell-options.json", "activity-options.json", ConfigFiles.Lucky
     };
 
     public const string CoreSettingsKey = "core:Settings.json";
@@ -123,6 +123,19 @@ public static class RemoteLocalSnapshot
 
     public static string Hash(string text)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    /// <summary>
+    /// 把整份指纹合成一个短哈希。用于「同内容不重复上传」的节流：
+    /// review 模式下上传不会推进服务端版本，轮询每隔一分钟就会再次看到「本地脏」，
+    /// 没有这个节流就会反复 POST 同样的内容。
+    /// </summary>
+    public static string CombineHash(IReadOnlyDictionary<string, string> hashes)
+    {
+        var sb = new StringBuilder(hashes.Count * 80);
+        foreach (var key in hashes.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            sb.Append(key).Append('=').Append(hashes[key]).Append(';');
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
 
     private static void AddCoreFile(Dictionary<string, CoreFileData> result, string key, string path)
     {

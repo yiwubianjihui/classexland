@@ -1,0 +1,114 @@
+<ci:SettingsPageBase xmlns="https://github.com/avaloniaui"
+                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                     xmlns:local="clr-namespace:ClassExland.Features.Remote"
+                     x:Class="ClassExland.Features.Remote.RemoteSettingsPage">
+    <ScrollViewer>
+        <StackPanel Margin="16" Spacing="10" MaxWidth="960">
+            <TextBlock Text="远程同步" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock Text="仅显示脱敏状态与操作入口。服务器地址、令牌和签名密钥不在此显示或编辑，请通过 remote.json 配置。"
+                       Opacity="0.75" TextWrapping="Wrap" />
+
+            <Border CornerRadius="6" Padding="12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="5">
+                    <TextBlock x:Name="PluginVersionText" FontWeight="SemiBold" />
+                    <TextBlock x:Name="StatusText" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock x:Name="VersionText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SyncTimeText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="UploadTimeText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="OptionsText" TextWrapping="Wrap" Opacity="0.8" />
+                    <TextBlock x:Name="MessageText" TextWrapping="Wrap" Opacity="0.8" />
+                </StackPanel>
+            </Border>
+
+            <Border CornerRadius="6" Padding="12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="5">
+                    <TextBlock Text="插件更新" FontWeight="SemiBold" />
+                    <TextBlock x:Name="PluginCurrentVersionText" />
+                    <TextBlock x:Name="PluginRemoteVersionText" />
+                    <TextBlock x:Name="PluginStageText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="PluginErrorText" TextWrapping="Wrap" Opacity="0.8" />
+                    <TextBlock x:Name="PluginUpdateStatusText" TextWrapping="Wrap" Opacity="0.8" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="PluginCheckButton" Content="检查插件更新" Click="ButtonPluginCheck_OnClick" />
+                        <Button x:Name="PluginUpdateButton" Content="下载更新（暂存）" Click="ButtonPluginUpdate_OnClick" />
+                        <Button x:Name="PluginApplyButton" Content="应用并重启" Click="ButtonPluginApply_OnClick" />
+                    </StackPanel>
+                    <CheckBox x:Name="PluginAutoApplyCheckBox" Content="发现新版本后自动应用并重启（默认开）"
+                              Click="CheckBoxPluginAutoApply_OnClick" />
+                    <CheckBox x:Name="PluginAutoCheckCheckBox" Content="后台自动检查更新（每 6 小时）"
+                              Click="CheckBoxPluginAutoCheck_OnClick" />
+                    <TextBlock Text="自动应用只在下课或放学后、且距预备铃超过 60 秒时执行；上课与临近预备铃会等待下一轮。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="RefreshButton" Content="刷新状态" Click="ButtonRefresh_OnClick" />
+                <Button x:Name="PollButton" Content="检查更新" Click="ButtonPoll_OnClick" />
+                <Button x:Name="SyncButton" Content="立即同步" Click="ButtonSync_OnClick" />
+                <Button x:Name="UploadButton" Content="上传本机配置" Click="ButtonUpload_OnClick" />
+            </StackPanel>
+            <TextBlock x:Name="LockHintText" Opacity="0.7" TextWrapping="Wrap" />
+
+            <Separator />
+            <TextBlock Text="服务器配置入口" FontWeight="SemiBold" />
+            <TextBlock x:Name="ConfigPathText" Opacity="0.7" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="打开配置目录" Click="ButtonOpenFolder_OnClick" />
+                <Button Content="打开 remote.json" Click="ButtonOpenFile_OnClick" />
+            </StackPanel>
+
+            <Expander Header="版本管理" IsExpanded="True">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <TextBlock Text="查看服务端历史、比较差异或发布回滚版本。回滚只生成新版本，不会删除历史；本机需再次同步。"
+                               Opacity="0.75" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="LoadVersionsButton" Content="刷新版本历史" Click="ButtonLoadVersions_OnClick" />
+                        <Button x:Name="DiffButton" Content="查看所选差异" Click="ButtonDiff_OnClick" />
+                        <Button x:Name="RollbackButton" Content="回滚到目标版本" Click="ButtonRollback_OnClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="VersionSummaryText" Opacity="0.8" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="Auto,280,Auto,280" RowDefinitions="Auto,Auto">
+                        <TextBlock Grid.Row="0" Text="起始版本" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="FromVersionCombo" Grid.Column="1" HorizontalAlignment="Left"
+                                  ItemsSource="{Binding Versions}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="目标版本" VerticalAlignment="Center" Margin="12,0,8,0" />
+                        <ComboBox x:Name="ToVersionCombo" Grid.Column="3" HorizontalAlignment="Left"
+                                  ItemsSource="{Binding Versions}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid>
+                    <ListBox x:Name="VersionsList" ItemsSource="{Binding Versions}" MaxHeight="190">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Spacing="2" Margin="0,3">
+                                    <TextBlock Text="{Binding Display}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Detail}" Opacity="0.7" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBox x:Name="DiffText" IsReadOnly="True" AcceptsReturn="True" Height="180"
+                             TextWrapping="Wrap" FontFamily="Consolas,Menlo,monospace" FontSize="12"
+                             Watermark="选择两个版本后查看差异" />
+                    <TextBlock x:Name="VersionStatusText" TextWrapping="Wrap" Opacity="0.8" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="打开本机备份目录" Click="ButtonOpenBackups_OnClick" />
+                        <Button Content="打开审计日志" Click="ButtonOpenAudit_OnClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
+</ci:SettingsPageBase>

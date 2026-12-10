@@ -3,10 +3,12 @@ using ClassIsland.Core.Abstractions.Services.NotificationProviders;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using ClassExland.Contracts;
+using ClassExland.Features.ClassFlow;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Popups;
 using ClassExland.Features.Duty.Services;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.Duty.Reminders;
 
@@ -29,6 +31,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessons;
     private readonly IExactTimeService _time;
+    private readonly ClassFlowSettingsStore _flowStore;
     private readonly ILogger<DutyReminderProvider> _logger;
 
     private readonly HashSet<string> _firedActivityKeys = new();
@@ -46,6 +49,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         IBellTimeline bell,
         ILessonsService lessons,
         IExactTimeService time,
+        ClassFlowSettingsStore flowStore,
         ILogger<DutyReminderProvider> logger)
     {
         _duty = duty;
@@ -56,6 +60,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         _bell = bell;
         _lessons = lessons;
         _time = time;
+        _flowStore = flowStore;
         _logger = logger;
 
         try
@@ -94,6 +99,16 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                     // 期间又进入上课：关闭可能仍在显示的下课值日提醒。
                     CloseActive();
                     _popup.Close();
+                    break;
+
+                case BellMomentKind.ConsecutiveContinue:
+                case BellMomentKind.TutoringSplit:
+                    // 连堂衔接与晚辅导分段不放学，上一节课的值日提醒不该继续挂在屏幕上。
+                    if (_flowStore.Load().SuppressDutyReminder)
+                    {
+                        CloseActive();
+                        _popup.Close();
+                    }
                     break;
 
                 case BellMomentKind.ActivityAdvanceNotice:
@@ -186,17 +201,17 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 : new DutyView(current.SlotLabel, current.Date, items);
             var dutyText = _dutyService.GetDutyText(now.LocalDateTime);
             if (string.IsNullOrWhiteSpace(dutyText)) dutyText = "暂无安排";
-            var body = _duty.ReminderTemplate.Contains("{items}", StringComparison.Ordinal)
-                ? _duty.ReminderTemplate.Replace("{items}", dutyText)
-                : dutyText;
+            var body = DutyReminderText.BuildBody(_duty, dutyText);
             CloseActive();
             _popup.Close();
-            _popup.Show(view, body);
+            _popup.Show(view, body, DutyReminderText.ResolveTitle(_duty));
+            // 只补语音、不显示横幅：宿主在 Duration <= 0 时不播横幅，语音也不触发，
+            // 所以这条请求目前实际不会出声；修它要给横幅正时长（会与右下角弹窗重叠），留待定夺。
             if (_duty.EnableTtsSpeech)
             {
                 ShowNotification(new NotificationRequest
                 {
-                    MaskContent = NotificationContent.Empty,
+                    MaskContent = NotificationMaskFactory.OverlayOnly(),
                     OverlayContent = new NotificationContent("")
                     {
                         Duration = TimeSpan.Zero,
@@ -235,25 +250,12 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 body += "\n今日值日：" + (string.IsNullOrWhiteSpace(dutyText) ? "暂无安排" : dutyText);
             }
 
-            var title = _activity.EnableAdvanceNotice && _activity.AdvanceMinutes > 0
-                ? activity.Name + "（提前" + _activity.AdvanceMinutes + "分钟）"
-                : activity.Name;
-            var request = new NotificationRequest
-            {
-                MaskContent = NotificationContent.CreateTwoIconsMask(
-                    title,
-                    rightIcon: "\uE823",
-                    factory: c => c.Duration = TimeSpan.FromSeconds(_duty.MaskDurationSeconds)),
-                OverlayContent = NotificationContent.CreateSimpleTextContent(
-                    body,
-                    c =>
-                    {
-                        c.Duration = TimeSpan.FromSeconds(_duty.OverlayDurationSeconds);
-                        c.IsSpeechEnabled = _duty.EnableTtsSpeech;
-                        if (_duty.EnableTtsSpeech) c.SpeechContent = names;
-                    })
-            };
-            Show(request, TimeSpan.FromSeconds(_duty.OverlayDurationSeconds) + TimeSpan.FromSeconds(2));
+            var duration = TimeSpan.FromSeconds(_duty.OverlayDurationSeconds);
+            var request = NotificationRequestFactory.Banner(
+                body,
+                duration,
+                _duty.EnableTtsSpeech ? names : null);
+            Show(request, duration + TimeSpan.FromSeconds(2));
         }
         catch (Exception ex)
         {

@@ -27,8 +27,6 @@ namespace ClassExland.Features.Lucky;
     "把 LuckyPicker 抽到的名字在 ClassIsland 上广播出来。")]
 public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyService
 {
-    private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(2);
-
     private readonly LuckyConfigStore _store;
     private readonly ILessonsService _lessons;
     private readonly ILogger<LuckyBroadcastService> _logger;
@@ -235,19 +233,16 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
 
     private void Broadcast(LuckyConfig cfg, string namesText)
     {
-        // 遮罩上要显示的是「人名」，正文才是「抽到了……」这句话——
-        // 之前遮罩写的是固定标题（幸运摇人），信息密度太低。
-        var names = LuckyHistory.ExtractNames(namesText);
-        var display = names.Count > 0 ? LuckyHistory.FormatNames(names) : namesText.Trim();
-        var overlay = BuildOverlayText(cfg, display);
+        // 蓝色遮罩上直接显示「人名」，正文横幅再套一层可配置模板。
+        // 文案与时长在 Plan 里算好（纯逻辑、可单测），宿主对象只在 UI 线程构造。
+        var notice = LuckyNotificationBuilder.Plan(cfg, namesText);
 
-        // CreateTwoIconsMask 内部会 new LucideIconSource（Avalonia 控件对象），
-        // 只能在 UI 线程构造；本服务由 PostMainTimerTicked 驱动，所在线程不保证是 UI 线程
-        // （实测抛过 "Call from invalid thread"）。统一 Post 到 UI 线程再发。
+        // 宿主提醒通道要求在 UI 线程发起；本服务由 PostMainTimerTicked 驱动，所在线程不保证是
+        // UI 线程（实测抛过 "Call from invalid thread"）。统一 Post 到 UI 线程再发。
         try
         {
-            if (Dispatcher.UIThread.CheckAccess()) BroadcastCore(cfg, display, overlay);
-            else Dispatcher.UIThread.Post(() => BroadcastCore(cfg, display, overlay));
+            if (Dispatcher.UIThread.CheckAccess()) BroadcastCore(notice);
+            else Dispatcher.UIThread.Post(() => BroadcastCore(notice));
         }
         catch (Exception ex)
         {
@@ -255,58 +250,21 @@ public sealed class LuckyBroadcastService : NotificationProviderBase, ILuckyServ
         }
     }
 
-    /// <summary>正文文案：默认「抽到了：张三」，可用 {names} 自定义。</summary>
-    private static string BuildOverlayText(LuckyConfig cfg, string names)
-    {
-        var template = string.IsNullOrWhiteSpace(cfg.OverlayTemplate)
-            ? "抽到了：{names}"
-            : cfg.OverlayTemplate;
-        return template.Replace("{names}", names);
-    }
-
-    private void BroadcastCore(LuckyConfig cfg, string maskText, string overlayText)
+    private void BroadcastCore(LuckyNotice notice)
     {
         try
         {
-            var overlayDuration = TimeSpan.FromSeconds(cfg.OverlayDurationSeconds);
-            // 横幅只有 1 秒左右就退场：宿主的 MainWindowLine 会无条件解引用 MaskContent，
-            // 传 null 会直接抛 NullReferenceException（22:43 那次崩溃就是这么来的）。
-            // 所以这里始终给一个短横幅，观感上"一闪而过"，不挡课表。
-            var maskDuration = cfg.EnableMask
-                ? TimeSpan.FromSeconds(cfg.MaskDurationSeconds)
-                : TimeSpan.FromSeconds(1);
-
-            // MaskContent 必须非 null —— 这是宿主 API 的硬性前提。
-            var mask = NotificationContent.CreateTwoIconsMask(
-                maskText,
-                leftIcon: cfg.MaskLeftIcon,
-                rightIcon: cfg.MaskRightIcon,
-                hasRightIcon: !string.IsNullOrEmpty(cfg.MaskRightIcon),
-                factory: x =>
-                {
-                    x.Duration = maskDuration;
-                });
-
-            var request = new NotificationRequest
-            {
-                MaskContent = mask,
-                OverlayContent = NotificationContent.CreateSimpleTextContent(
-                    overlayText,
-                    x =>
-                    {
-                        x.Duration = overlayDuration;
-                        if (cfg.EnableSpeech) x.SpeechContent = overlayText;
-                    })
-            };
+            var request = LuckyNotificationBuilder.Build(notice);
 
             // 先关上一条，避免叠在一起占满空间。
             CloseActive();
 
             _active = request;
-            // 关闭时机按两者里较长的那个算，横幅先退、正文后收。
-            _activeCloseAt = DateTime.Now + (overlayDuration > maskDuration ? overlayDuration : maskDuration) + CloseGrace;
+            // 宿主先播遮罩再播横幅，两段都结束（再加宽限）才能 Cancel。
+            _activeCloseAt = DateTime.Now + notice.CloseAfter;
             ShowNotification(request);
-            _logger.LogInformation("已广播 LuckyPicker 抽选：{Overlay}", overlayText);
+            _logger.LogInformation("已广播 LuckyPicker 抽选：遮罩 {Mask}，横幅 {Overlay}",
+                notice.MaskText, notice.OverlayText);
         }
         catch (Exception ex)
         {

@@ -52,6 +52,7 @@ public class LayoutPolicyTests
         Assert.Empty(config.Targets);
         Assert.Equal("Compact", config.ClassComponentConfig);
         Assert.Equal("offclass", config.BreakComponentConfig);
+        Assert.Equal(60, config.PrepareLayoutSwitchLeadSeconds);
         Assert.Null(typeof(LayoutConfig).GetProperty("PostponeStepSeconds"));
         Assert.Null(typeof(LayoutConfig).GetProperty("MaxPostpones"));
         var json = JsonSerializer.Serialize(config);
@@ -82,7 +83,7 @@ public class LayoutPolicyTests
 
         LayoutConfig.Sanitize(config);
 
-        Assert.Equal(0.7, config.ClassScale);
+        Assert.Equal(0.75, config.ClassScale);
         Assert.Equal(0.5, config.ClassOpacity);
         Assert.Single(config.Targets);
         var target = config.Targets["晚间食"];
@@ -125,6 +126,69 @@ public class LayoutPolicyTests
     [InlineData(VirtualTimeState.None, null, null)]
     public void 自动优先级_命名锚点高于class和break兜底(VirtualTimeState state, string? stableId, string? expected)
         => Assert.Equal(expected, LayoutPolicy.ResolveAutomaticTarget(Config(), state, stableId, Monday));
+
+    [Fact]
+    public void 预备铃提前窗口_使用下一节命名锚点且不依赖当前课间锚点()
+    {
+        var config = Config();
+        var prepareAt = new DateTimeOffset(2026, 11, 30, 8, 58, 0, TimeSpan.FromHours(8));
+        var nextPrepare = new BellMoment(prepareAt, BellMomentKind.PrepareBell, "B", null, 120)
+        {
+            StableId = ClassId
+        };
+
+        Assert.Equal("晚间食", LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.Breaking,
+            BreakId, prepareAt.AddSeconds(-61), nextPrepare));
+        Assert.Equal("数学", LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.Breaking,
+            BreakId, prepareAt.AddSeconds(-30), nextPrepare));
+        Assert.Equal("数学", LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.PrepareOnClass,
+            ClassId, prepareAt, nextPrepare));
+        Assert.Null(LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.None,
+            null, prepareAt.AddSeconds(30), nextPrepare));
+    }
+
+    [Fact]
+    public void 预备铃提前窗口_时间规则仍优先且零提前量关闭窗口()
+    {
+        var config = Config();
+        var prepareAt = new DateTimeOffset(2026, 11, 30, 8, 58, 0, TimeSpan.FromHours(8));
+        var nextPrepare = new BellMoment(prepareAt, BellMomentKind.PrepareBell, "B", null, 120)
+        {
+            StableId = ClassId
+        };
+        config.TimeRules.Add(new LayoutTimeRule
+        {
+            Name = "覆盖",
+            Target = "break",
+            StartTime = new TimeOnly(8, 57),
+            EndTime = new TimeOnly(8, 59),
+            DaysOfWeek = new[] { DayOfWeek.Monday }
+        });
+
+        Assert.Equal("break", LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.Breaking,
+            BreakId, prepareAt, nextPrepare));
+        config.TimeRules.Clear();
+        config.PrepareLayoutSwitchLeadSeconds = 0;
+        Assert.Equal("晚间食", LayoutPolicy.ResolveAutomaticTarget(config, VirtualTimeState.Breaking,
+            BreakId, prepareAt, nextPrepare));
+    }
+
+    [Fact]
+    public void Sanitize_提前切换秒数越界回退默认60秒()
+    {
+        var tooLarge = new LayoutConfig { PrepareLayoutSwitchLeadSeconds = 601 };
+        var negative = new LayoutConfig { PrepareLayoutSwitchLeadSeconds = -1 };
+        var disabled = new LayoutConfig { PrepareLayoutSwitchLeadSeconds = 0 };
+
+        LayoutConfig.Sanitize(tooLarge);
+        LayoutConfig.Sanitize(negative);
+        LayoutConfig.Sanitize(disabled);
+
+        Assert.Equal(60, tooLarge.PrepareLayoutSwitchLeadSeconds);
+        Assert.Equal(60, negative.PrepareLayoutSwitchLeadSeconds);
+        Assert.Equal(0, disabled.PrepareLayoutSwitchLeadSeconds);
+        Assert.Equal(0.75, new LayoutConfig().ClassScale);
+    }
 
     [Fact]
     public void 离开锚点_恢复当前状态兜底()
@@ -243,5 +307,31 @@ public class LayoutPolicyTests
         Assert.Equal(new TimeOnly(17, 5), rule.StartTime);
         Assert.Equal(new TimeOnly(17, 45), rule.EndTime);
         Assert.Equal(new[] { DayOfWeek.Monday, DayOfWeek.Friday }, rule.DaysOfWeek);
+    }
+
+    [Theory]
+    [InlineData(2026, 11, 30, 17, 9, false)]
+    [InlineData(2026, 11, 30, 17, 10, true)]
+    [InlineData(2026, 11, 30, 17, 44, true)]
+    [InlineData(2026, 11, 30, 17, 45, false)]
+    [InlineData(2026, 12, 5, 17, 20, false)]
+    public void DinnerSchedule_17点10分到17点45分半开区间且周末不含(
+        int year, int month, int day, int hour, int minute, bool expected)
+        => Assert.Equal(expected, DinnerSchedule.Contains(
+            new DateTime(year, month, day, hour, minute, 0, DateTimeKind.Local)));
+
+    [Fact]
+    public void JsonRoundTrip_VerifyHostState默认true且可显式关闭()
+    {
+        Assert.True(new LayoutConfig().VerifyHostState);
+
+        var legacy = JsonSerializer.Deserialize<LayoutConfig>("{\"Enabled\":true}");
+        Assert.NotNull(legacy);
+        Assert.True(legacy.VerifyHostState);
+
+        var json = JsonSerializer.Serialize(new LayoutConfig { VerifyHostState = false });
+        var loaded = JsonSerializer.Deserialize<LayoutConfig>(json);
+        Assert.NotNull(loaded);
+        Assert.False(loaded.VerifyHostState);
     }
 }

@@ -1,0 +1,19 @@
+<ci:ComponentBase x:Class="ClassExland.Features.Layout.Controls.RemoteStatusComponentSettingsControl"
+                  x:TypeArguments="componentSettings:RemoteStatusComponentSettings"
+                  xmlns="https://github.com/avaloniaui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                  xmlns:ci="http://classisland.tech/schemas/xaml/core"
+                  xmlns:local="clr-namespace:ClassExland.Features.Layout.Controls"
+                  xmlns:componentSettings="clr-namespace:ClassExland.Features.Layout.Controls"
+                  mc:Ignorable="d"
+                  d:DesignHeight="140" d:DesignWidth="320">
+    <Grid DataContext="{Binding RelativeSource={RelativeSource FindAncestor, AncestorType=local:RemoteStatusComponentSettingsControl}}">
+        <StackPanel Spacing="8" MinWidth="260" HorizontalAlignment="Left">
+            <ToggleSwitch Content="显示状态图标" IsChecked="{Binding Settings.ShowIcon}"/>
+            <TextBlock Text="状态每 5~10 秒跟随主计时器刷新，不弹通知。" Opacity="0.7"
+                       TextWrapping="Wrap"/>
+        </StackPanel>
+    </Grid>
+</ci:ComponentBase>

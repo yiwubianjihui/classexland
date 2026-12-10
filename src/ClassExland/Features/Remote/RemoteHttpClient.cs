@@ -20,6 +20,20 @@ internal sealed class RemoteHttpClient : IDisposable
         {
             SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
         };
+        // 教室机的系统代理常驻（软件已退出但注册表还在），直连是唯一稳定选择。
+        switch ((cfg.ProxyMode ?? "off").Trim().ToLowerInvariant())
+        {
+            case "system":
+                handler.UseProxy = true;
+                break;
+            case "url" when Uri.TryCreate(cfg.ProxyUrl, UriKind.Absolute, out var proxyUri):
+                handler.UseProxy = true;
+                handler.Proxy = new System.Net.WebProxy(proxyUri);
+                break;
+            default:
+                handler.UseProxy = false;
+                break;
+        }
         handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
             RemoteCertificatePolicy.Validate(certificate, chain, errors, primaryHost, request.RequestUri?.Host);
         _http = new HttpClient(handler)
@@ -43,6 +57,12 @@ internal sealed class RemoteHttpClient : IDisposable
             try
             {
                 using var request = requestFactory(serverUrl);
+                // 更新包约 3 MB，经 CDN 下载常接近甚至超过 FetchTimeoutSeconds（默认 15 秒）。
+                // 这里给 .cipx 单独放宽超时，避免下载成功一半被 HttpClient 取消，误报"所有地址无法连接"。
+                var isPackage = request.RequestUri?.AbsolutePath.EndsWith(".cipx", StringComparison.OrdinalIgnoreCase) == true;
+                _http.Timeout = isPackage
+                    ? TimeSpan.FromSeconds(Math.Max(120, _config.FetchTimeoutSeconds))
+                    : TimeSpan.FromSeconds(_config.FetchTimeoutSeconds);
                 var fallbackHost = RemoteEndpoints.GetFallbackHost(serverUrl, _primaryServerUrl);
                 if (!string.IsNullOrEmpty(fallbackHost))
                     request.Headers.Host = fallbackHost;

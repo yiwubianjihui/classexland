@@ -96,15 +96,30 @@
   "MakeupWindowSeconds": 1800,        // 启动补发窗口（秒）
   "EnableHostStateOverride": true,    // Harmony 全局覆盖：预备铃时进入 PrepareOnClass，正式上课进入 OnClass
   "EnableBellSound": true,
-  "BellSoundPath": "",                // 铃声文件路径；空表示不播放
+  "BellSoundPath": "sounds/prep-bell.wav", // 相对路径按插件配置目录；空表示不播放
   "BellVolume": 0.8,                  // 0.0–1.0
-  "DefaultPrepMode": "ByBreak",       // Fixed | ByBreak | Off（1.0.0.17 新增，默认 Fixed）
+  "PreNoticeSoundEnabled": true,      // 预备铃前 60 秒的独立提示音
+  "PreNoticeSoundPath": "sounds/pre-notice.mp3",
+  "PreNoticeVolume": 0.8,
+  "KeepAwake": true,                  // 运行时阻止系统空闲睡眠（允许熄屏）
+  "DefaultPrepMode": "ByBreak",       // Fixed | ByBreak | Off（默认 Fixed；班级包用 ByBreak）
   "BreakPrepRules": [                 // ByBreak 模式规则：课间≥N分钟 → 提前M秒
     { "breakMinutes": 10, "prepSeconds": 120 },
     { "breakMinutes": 15, "prepSeconds": 180 }
-  ]
+  ],
+
+  // ---- 普适化：无预备铃例外可自定义（1.0.0.31）----
+  "NoPrepBreakNames": ["午休", "间操"], // 名称包含这些词的课间之后不设预备铃
+  "NoPrepBreakWindows": [],            // 例如 ["14:15-14:30"]；精确匹配课间起止
+  "LunchBreakMinutes": 60,             // 课间达到该分钟数视为午休
+  "LongBreakToleranceMinutes": 5,      // 规则阈值之外还能容忍的分钟数
+  "EnableClassPrepare": true,          // 没有预备铃的课提前静默切界面
+  "ClassPrepareLeadSeconds": 60        // 静默提前秒数
 }
 ```
+
+> 说明：`PreNoticeSound*` 是「预备铃前 60 秒」的独立提示音，不等于预备铃本身；
+> `BellSoundPath` 才是 10/15 分钟规则下的预备铃。两者可分别开关。
 
 ### 逐节课调整的三条路径（效果一致）
 

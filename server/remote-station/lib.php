@@ -20,7 +20,7 @@ const CX_STATE_FILE   = CX_DATA_DIR . '/state.php';
 /** 插件配置白名单（单层文件名，与 PROTOCOL-CORE-SYNC.md 2.3 一致）。 */
 const CX_ALLOWED_PLUGINS = [
     'bell.json', 'duty.json', 'activities.json', 'layout.json',
-    'bell-options.json', 'lucky.json',
+    'bell-options.json', 'activity-options.json', 'lucky.json',
 ];
 /** 兼容旧代码的别名。 */
 const CX_ALLOWED_KEYS = CX_ALLOWED_PLUGINS;
@@ -182,8 +182,25 @@ function cx_default_config(): array
         'api_token'      => '',
         'hmac_secret'    => '',
         'upload_policy'  => 'review', // review=冲突进待审队列；auto=自动接受（历史仍保留）
+        'publishMode'    => 'review', // review=任何上传都先待审，人工发布才发版；auto=上传即发版（旧行为）
         'created_at'     => date('c'),
     ];
+}
+
+/**
+ * 解析发布模式。
+ *
+ * review：任何上传（包括 base 与 head 一致的 fast-forward）都只进待审队列，
+ *         head / version / manifest 不变，必须由管理页「采用」才发版。
+ * auto  ：保持旧行为——base 对得上就直接生成新版本。
+ *
+ * 老配置里没有 publishMode 字段时按 review 处理（安全默认：宁可多一步人工发布，
+ * 也不让客户端自动改掉线上配置）；确实想恢复全自动，在管理页把发布模式改成 auto 即可。
+ */
+function cx_publish_mode(array $config): string
+{
+    $mode = $config['publishMode'] ?? 'review';
+    return ($mode === 'auto') ? 'auto' : 'review';
 }
 
 function cx_load_config(): array
@@ -204,7 +221,9 @@ function cx_save_config(array $config): bool
  *     "初一2班": {
  *        note, created_at, updated_at, version, etag,
  *        files:    {'bell.json' => '<原始 JSON 文本>', ...},
- *        commands: [{command, args, apply, dryRun}, ...],
+ *        commands: [{command, args, apply, dryRun, not_before, expires_at,
+ *                   attempts, last_result}, ...],
+ *        command_results: [最近 20 条执行结果],
  *        last_seen, last_ip, last_client, last_version
  *     }, ...
  *   }
@@ -224,6 +243,7 @@ function cx_default_device(): array
         'files'        => [],
         'core'         => [], // 新设备可能还没有 core；cx_flat_snapshot/cx_build_manifest 会兜底
         'commands'     => [],
+        'command_results' => [], // 最近执行结果（含失败），管理页展示用
         'last_seen'    => '',
         'last_ip'      => '',
         'last_client'  => '',
@@ -314,6 +334,30 @@ function cx_device_names(array $state): array
     return $names;
 }
 
+/** 距上次心跳是否在阈值内。从未拉取过的设备视为离线。 */
+function cx_device_online(array $device, int $seconds = 600): bool
+{
+    $last = trim((string)($device['last_seen'] ?? ''));
+    if ($last === '') return false;
+    $ts = strtotime($last);
+    return $ts !== false && (time() - $ts) <= $seconds;
+}
+
+/**
+ * 指令轮询也当心跳：每台设备最多每 60 秒写一次 last_seen，
+ * 避免 10 秒一次轮询把整份 state.php 反复写盘。
+ */
+function cx_touch_last_seen(array &$state, string $deviceName, int $throttleSeconds = 60): bool
+{
+    if ($deviceName === '' || !isset($state['devices'][$deviceName])) return false;
+    $last = trim((string)($state['devices'][$deviceName]['last_seen'] ?? ''));
+    $ts = $last !== '' ? strtotime($last) : false;
+    if ($ts !== false && (time() - $ts) < $throttleSeconds) return false;
+    $state['devices'][$deviceName]['last_seen'] = date('Y-m-d H:i:s');
+    $state['devices'][$deviceName]['last_ip'] = $_SERVER['REMOTE_ADDR'] ?? '-';
+    return true;
+}
+
 /** 读取请求头（不同 SAPI 拿 Authorization 的方式不一样）。 */
 function cx_header(string $name): string
 {
@@ -381,11 +425,44 @@ function cx_new_token(int $bytes = 24): string
 }
 
 /** 指令队列的对外形态：带 id，客户端按 id 去重，避免重复执行。 */
+/**
+ * 指令是否到了可执行时间且未过期。
+ *   not_before  为空表示立即；否则必须 <= 当前服务器时间。
+ *   expires_at  为空表示永久；否则必须 > 当前服务器时间。
+ */
+function cx_command_due(array $cmd, ?int $now = null): bool
+{
+    $now = $now ?? time();
+    $notBefore = trim((string)($cmd['not_before'] ?? ''));
+    if ($notBefore !== '') {
+        $ts = strtotime($notBefore);
+        if ($ts !== false && $ts > $now) return false;
+    }
+    $expiresAt = trim((string)($cmd['expires_at'] ?? ''));
+    if ($expiresAt !== '') {
+        $ts = strtotime($expiresAt);
+        if ($ts !== false && $ts <= $now) return false;
+    }
+    return true;
+}
+
+/** 指令是否已经过期（用于从队列里清掉，避免无限堆积）。 */
+function cx_command_expired(array $cmd, ?int $now = null): bool
+{
+    $expiresAt = trim((string)($cmd['expires_at'] ?? ''));
+    if ($expiresAt === '') return false;
+    $ts = strtotime($expiresAt);
+    return $ts !== false && $ts <= ($now ?? time());
+}
+
 function cx_command_list(array $device, string $deviceName = ''): array
 {
     $commands = [];
     foreach (($device['commands'] ?? []) as $cmd) {
         if (!is_array($cmd) || empty($cmd['command'])) {
+            continue;
+        }
+        if (!cx_command_due($cmd)) {
             continue;
         }
         $args = new stdClass();

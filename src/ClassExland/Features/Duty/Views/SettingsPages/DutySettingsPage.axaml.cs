@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using ClassIsland.Core.Abstractions.Controls;
@@ -12,6 +13,7 @@ using ClassExland.Features.Duty.Migration;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Reminders;
 using ClassExland.Features.Duty.Services;
+using ClassExland.Infra;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Duty.Views.SettingsPages;
@@ -19,7 +21,7 @@ namespace ClassExland.Features.Duty.Views.SettingsPages;
 /// <summary>
 /// 值日设置页：值日表（DataGrid 内联编辑）/ 时段与显示 / 特殊活动 / 导入导出 / 诊断。
 /// </summary>
-[SettingsPageInfo("yibianhui.classexland.duty", "值日表与提醒", "\uE823", "\uE823")]
+[SettingsPageInfo("yibianhui.classexland.duty", "值日", "\uE823", "\uE823")]
 public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
 {
     private readonly DutyService _duty;
@@ -39,6 +41,7 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
     private string _activityNamesText = "";
     private readonly ObservableCollection<MigrationConflict> _conflicts = new();
     private readonly Stack<string> _undoStack = new();
+    private DutySettingsPersistence? _persistence;
 
     private bool _effectiveGroupHooked;
 
@@ -52,17 +55,42 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
         InitializeComponent();
         DataContext = this;
         IsVisible = DutyFeaturePolicy.IsSettingsPageVisible(Settings);
-        Settings.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(DutySettings.Enabled))
-            {
-                IsVisible = DutyFeaturePolicy.IsSettingsPageVisible(Settings);
-            }
-        };
 
         SelectedPlan = duty.Settings.Plans.FirstOrDefault();
         SelectedActivity = activity.Settings.Activities.FirstOrDefault();
+        AttachPersistence();
         Refresh();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        AttachPersistence();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        try
+        {
+            _persistence?.Flush();
+        }
+        finally
+        {
+            _persistence?.Dispose();
+            _persistence = null;
+            base.OnDetachedFromVisualTree(e);
+        }
+    }
+
+    private void AttachPersistence()
+    {
+        _persistence ??= new DutySettingsPersistence(Settings, ActivitySettings, SaveSettings);
+    }
+
+    private void SaveSettings()
+    {
+        _duty.Save();
+        _activity.Save();
     }
 
     public DutySettings Settings => _duty.Settings;
@@ -195,11 +223,15 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
         catch (Exception ex) { ShowError(ex); }
     }
 
-    private void ButtonRemovePlan_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonRemovePlan_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
             if (SelectedPlan == null || Settings.Plans.Count <= 1) return;
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "删除值日表",
+                    $"确定删除“{SelectedPlan.Name}”吗？该操作会立即保存，且无法在设置页内撤销。", "删除值日表"))
+                return;
             Settings.Plans.Remove(SelectedPlan);
             SelectedPlan = Settings.Plans.FirstOrDefault();
             _duty.Save();
@@ -347,8 +379,7 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
     {
         try
         {
-            _duty.Save();
-            _activity.Save();
+            SaveSettings();
             ImportResult = "配置已保存。";
         }
         catch (Exception ex) { ShowError(ex); }
@@ -456,10 +487,14 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
         catch (Exception ex) { ShowError(ex); }
     }
 
-    private void ButtonApplyImport_OnClick(object? sender, RoutedEventArgs e)
+    private async void ButtonApplyImport_OnClick(object? sender, RoutedEventArgs e)
     {
         try
         {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (!await SettingsConfirmation.ConfirmAsync(owner, "应用导入",
+                    "导入会修改并保存当前值日表与活动配置。建议先确认已查看预览，确定继续吗？", "应用导入"))
+                return;
             var choices = _conflicts
                 .Where(c => c.Choice != MigrationConflictChoice.Ask)
                 .ToDictionary(c => c.Key, c => c.Choice);

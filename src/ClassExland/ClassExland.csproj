@@ -7,13 +7,17 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <CreateCipx>true</CreateCipx>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.0.21</Version>
+    <Version>1.0.0.44</Version>
     <RootNamespace>ClassExland</RootNamespace>
   </PropertyGroup>
 
   <PropertyGroup>
     <ClassIslandPluginSdkVersion>2.0.0.*</ClassIslandPluginSdkVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ClassExland.Updater\ClassExland.Updater.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="ClassIsland.PluginSdk" Version="$(ClassIslandPluginSdkVersion)">
@@ -29,6 +33,19 @@
     <None Update="README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="icon.png" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Features/Duty/ThirdPartyNotices/DutyRoster.txt" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets/Sounds/WoHeWoDeZuGuo.mp3" LogicalName="ClassExland.Assets.Sounds.WoHeWoDeZuGuo.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/ChunRiYing.mp3" LogicalName="ClassExland.Assets.Sounds.ChunRiYing.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/LanTingXu.mp3" LogicalName="ClassExland.Assets.Sounds.LanTingXu.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/DongVivaldi.mp3" LogicalName="ClassExland.Assets.Sounds.DongVivaldi.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/ChenQu.mp3" LogicalName="ClassExland.Assets.Sounds.ChenQu.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/QingTian.mp3" LogicalName="ClassExland.Assets.Sounds.QingTian.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/YueChaHui.mp3" LogicalName="ClassExland.Assets.Sounds.YueChaHui.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/JiangNan.mp3" LogicalName="ClassExland.Assets.Sounds.JiangNan.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/AiZaiXiYuanQian.mp3" LogicalName="ClassExland.Assets.Sounds.AiZaiXiYuanQian.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/XiangYuTianShi.mp3" LogicalName="ClassExland.Assets.Sounds.XiangYuTianShi.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/QingPiaoPiaoShiJian.mp3" LogicalName="ClassExland.Assets.Sounds.QingPiaoPiaoShiJian.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/YuJiuShiRang.mp3" LogicalName="ClassExland.Assets.Sounds.YuJiuShiRang.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/ShuDianNvHai.mp3" LogicalName="ClassExland.Assets.Sounds.ShuDianNvHai.mp3" />
   </ItemGroup>
 
 </Project>

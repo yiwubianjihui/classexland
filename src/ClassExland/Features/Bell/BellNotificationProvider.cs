@@ -6,6 +6,7 @@ using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using ClassIsland.Shared.Models.Profile;
 using Microsoft.Extensions.Logging;
+using ClassExland.Features.Notifications;
 
 namespace ClassExland.Features.Bell;
 
@@ -23,7 +24,6 @@ namespace ClassExland.Features.Bell;
     "预备铃预告与预备铃提醒；文案可用各科目的上课提示。")]
 public sealed class BellNotificationProvider : NotificationProviderBase
 {
-    private static readonly TimeSpan MaskDuration = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan OverlayDuration = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(2);
 
@@ -73,13 +73,9 @@ public sealed class BellNotificationProvider : NotificationProviderBase
             var (title, text, icon) = Describe(moment);
             if (string.IsNullOrWhiteSpace(text)) return;
 
-            var request = new NotificationRequest
-            {
-                MaskContent = NotificationContent.CreateTwoIconsMask(
-                    title, rightIcon: icon, factory: x => x.Duration = MaskDuration),
-                OverlayContent = NotificationContent.CreateSimpleTextContent(
-                    text, x => x.Duration = OverlayDuration)
-            };
+            // 统一不遮罩：只让顶部横幅变蓝，不铺全屏蓝底（宿主会闪一下很刺眼）。
+            // 铃声由插件自己的提示音负责，宿主提醒音效在工厂里关掉，避免双响。
+            var request = NotificationRequestFactory.Banner(text, OverlayDuration);
 
             CancelActive();
             _activeRequest = request;
