@@ -1,5 +1,6 @@
 using System.Text;
 using ClassExland.Contracts;
+using ClassExland.Infra;
 
 namespace ClassExland.Features.Remote;
 
@@ -26,6 +27,8 @@ public sealed class RemoteAuditLogger
         {
             lock (_gate)
             {
+                // 无上限增长会在教室里慢慢变成读写负担与磁盘占用（审查建议 7）。
+                AuditLogCapacity.TrimIfNeeded(_path);
                 var sb = new StringBuilder();
                 sb.Append(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"));
                 sb.Append(ok ? " [OK] " : " [FAIL] ");

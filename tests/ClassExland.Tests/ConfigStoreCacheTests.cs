@@ -98,14 +98,29 @@ public class ConfigStoreCacheTests : IDisposable
     public void 布局对账_宿主tick可用时不再叠加一秒兜底循环()
     {
         var module = SourceOf("src/ClassExland/Features/Layout/LayoutModule.cs");
-        var guard = module.IndexOf("if (_mainTimerEvent is null)", StringComparison.Ordinal);
-        Assert.True(guard > 0, "找不到按主计时器订阅结果分支的守卫");
+        // 判据是「确实挂上了」而不是「事件对象存在」：事件对象拿到后 AddEventHandler 仍可能抛
+        // （审查 P2-1），只看事件对象会让兜底循环和启动对账一起消失。
+        var guard = module.IndexOf("if (!_tickAttached)", StringComparison.Ordinal);
+        Assert.True(guard > 0, "找不到按主计时器实际挂接结果分支的守卫");
+        Assert.DoesNotContain("if (_mainTimerEvent is null)", module, StringComparison.Ordinal);
+        Assert.Contains("主计时器已挂接={_tickAttached}", module, StringComparison.Ordinal);
 
         var loopAt = module.IndexOf("_ = ReconcileUntilStoppedAsync(_stopCts.Token);", StringComparison.Ordinal);
         Assert.True(loopAt > guard, "1 秒兜底循环必须在订阅失败分支里启动");
         Assert.True(loopAt - guard < 400, "兜底循环启动与守卫距离过远，可能不在同一分支");
         Assert.Equal(1, Count(module, "_ = ReconcileUntilStoppedAsync(_stopCts.Token);"));
         Assert.Contains("_ = ReconcileOnceAsync(_stopCts.Token);", module, StringComparison.Ordinal);
+
+        // 挂接过程自己吞异常并清状态，StartAsync 才能走到兜底分支。
+        var attach = module.IndexOf("private bool TryAttachMainTimer", StringComparison.Ordinal);
+        Assert.True(attach > 0, "找不到 TryAttachMainTimer");
+        var attachBody = module.Substring(attach, module.IndexOf("private void OnMainTimerTicked", attach,
+            StringComparison.Ordinal) - attach);
+        Assert.Contains("catch (Exception ex)", attachBody, StringComparison.Ordinal);
+        Assert.Contains("_tickAttached = false;", attachBody, StringComparison.Ordinal);
+        Assert.Contains("_mainTimerEvent = null;", attachBody, StringComparison.Ordinal);
+        Assert.Contains("_tickAttached = true;", attachBody, StringComparison.Ordinal);
+        Assert.Contains("TryAttachMainTimer(lessons, mainTimerEvent, handlerType)", module, StringComparison.Ordinal);
     }
 
     [Fact]

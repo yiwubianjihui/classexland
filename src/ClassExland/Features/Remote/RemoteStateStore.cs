@@ -149,6 +149,43 @@ public sealed class RemoteStateStore
         }
     }
 
+    /// <summary>
+    /// 服务端把本次上传合进了同一条待审记录（pendingId 未变）时使用的收敛写入：
+    /// 只把「刚上传的指纹」记成本地基线与待审指纹，<b>不</b>刷新 LastUploadAt / LastSuccessfulUploadAt，
+    /// 也不推进 LastUploadedVersion、不发通知。
+    /// 少了这一步，指纹集合与上传集合不一致（空白或仅 BOM 的配置文件、两次读取之间的写入）时
+    /// 本机永远判脏 → 5 分钟节流一过再 POST、再被复用，形成静默重试环（审查 P2-3）。
+    /// </summary>
+    public bool SaveReusedPending(string head, string version, string pendingId,
+        IReadOnlyDictionary<string, string> localHashes, string contentHash)
+    {
+        if (string.IsNullOrWhiteSpace(contentHash)) return false;
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe() ?? new StateDoc();
+                doc.LocalHashes = new Dictionary<string, string>(localHashes, StringComparer.Ordinal);
+                // LastUploadedHash 命中 → 时间窗内不再 POST；PendingUploadHash 命中 → 永久抑制到内容真的变化。
+                doc.LastUploadedHash = contentHash;
+                doc.PendingUploadHash = contentHash;
+                doc.PendingUploadId = pendingId ?? "";
+                if (!string.IsNullOrWhiteSpace(version))
+                {
+                    doc.PendingServerVersion = version;
+                    doc.ServerVersion = version;
+                }
+                if (!string.IsNullOrWhiteSpace(head))
+                {
+                    doc.HeadHash = head;
+                    doc.ServerHead = head;
+                }
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
     public bool SavePolled(string version, string etag, string head)
     {
         lock (_gate)
@@ -414,6 +451,10 @@ public sealed class RemoteStateStore
 
             var doc = JsonSerializer.Deserialize<StateDoc>(File.ReadAllText(_path), JsonOptions);
             if (doc is null) throw new InvalidDataException("remote-state.json 解析结果为空。");
+            // 合法 JSON 但集合字段写成 null 是真实存在的输入（手工修过文件、旧版本漏写字段）。
+            // 必须在这里归一化：否则 Clone() 的 new Dictionary<>(null) 先抛，catch 里再抛一次，
+            // 异常直接逃出 ReadUnsafe，整个远程同步停摆（审查 P2-2）。
+            doc.NormalizeCollections();
             _lastGood = doc;
             _cachedStamp = stamp;
             _cachedLength = length;
@@ -425,7 +466,17 @@ public sealed class RemoteStateStore
         {
             _readFailed = true;
             _cacheValid = false;
-            return _lastGood?.Clone();
+            try
+            {
+                return _lastGood?.Clone();
+            }
+            catch
+            {
+                // 连上一次成功的快照都拷不出来（极端损坏）：丢掉它，让下一轮重新解析磁盘，
+                // 但绝不把异常抛给调用方——那会让轮询与状态组件一起失效（审查 P2-2）。
+                _lastGood = null;
+                return null;
+            }
         }
     }
 
@@ -483,15 +534,35 @@ public sealed class RemoteStateStore
         /// <summary>待审记录 id（服务端 review 队列）。同 id 再次返回表示服务端复用了同一条候选。</summary>
         public string PendingUploadId { get; set; } = "";
 
-        /// <summary>浅拷贝 + 集合换皮：缓存命中时把可写副本交给调用方，避免共享实例被就地修改。</summary>
+        /// <summary>
+        /// 浅拷贝 + 集合换皮：缓存命中时把可写副本交给调用方，避免共享实例被就地修改。
+        /// 三个集合都要容忍 null——磁盘上的合法 JSON 可能把集合字段写成 null（审查 P2-2）。
+        /// </summary>
         public StateDoc Clone()
         {
             var copy = (StateDoc)MemberwiseClone();
-            copy.LocalHashes = new Dictionary<string, string>(LocalHashes);
-            copy.AppliedCommandIds = new List<string>(AppliedCommandIds);
-            copy.ConflictFiles = new List<string>(ConflictFiles);
+            copy.LocalHashes = CloneHashes();
+            copy.AppliedCommandIds = AppliedCommandIds is null
+                ? new List<string>()
+                : new List<string>(AppliedCommandIds);
+            copy.ConflictFiles = ConflictFiles is null
+                ? new List<string>()
+                : new List<string>(ConflictFiles);
             return copy;
         }
+
+        /// <summary>把反序列化出来的 null 集合归一化成空集合（就地，调用后实例可安全使用）。</summary>
+        public void NormalizeCollections()
+        {
+            LocalHashes ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            AppliedCommandIds ??= new List<string>();
+            ConflictFiles ??= new List<string>();
+        }
+
+        private Dictionary<string, string> CloneHashes()
+            => LocalHashes is null
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(LocalHashes, StringComparer.Ordinal);
     }
 
     /// <summary>

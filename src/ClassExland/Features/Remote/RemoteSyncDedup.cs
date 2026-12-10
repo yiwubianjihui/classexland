@@ -50,7 +50,9 @@ public static class RemoteUploadDedup
 
     /// <summary>
     /// 服务端 review 队列是否复用了同一条待审记录（响应 pendingId 与已知 id 相同）。
-    /// 命中即表示这次上传没带来新内容：不刷新基线时间、不改写待审指纹、不再通知。
+    /// 命中即表示这次上传没带来新内容：不刷新基线时间、不发通知。
+    /// 但本地指纹必须写回（<c>RemoteStateStore.SaveReusedPending</c>），否则基线永远追不上本机状态，
+    /// 节流窗口一过就再 POST、再被复用（审查 P2-3）。
     /// 上传前的 AlreadyPending 只比内容指纹，挡不住「本地状态变了但云端归并成同一条候选」。
     /// </summary>
     public static bool ReusedPendingRecord(string? knownPendingId, string? responsePendingId)

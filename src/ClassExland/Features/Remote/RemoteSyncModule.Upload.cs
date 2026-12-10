@@ -362,7 +362,12 @@ public sealed partial class RemoteSyncModule
                     result.Message = string.IsNullOrEmpty(detail)
                         ? "云端待审队列未变化（复用同一条候选），本次不刷新状态"
                         : detail;
-                    _audit.Log("upload-pending-reuse", $"{message} pending={pendingId}", ok: true);
+                    // 只 return 是不够的（审查 P2-3）：本地基线还停在旧指纹上，下一轮照样判脏，
+                    // 5 分钟重试冷却一过就再 POST、再被服务端复用——正是要消灭的那类重复上传。
+                    // 这里把本次指纹写回基线与待审记录，但保持「不刷新成功时间、不通知」的语义。
+                    _state.SaveReusedPending(result.Head, responseVersion, pendingId, hashes, contentHash);
+                    _audit.Log("upload-pending-reuse",
+                        $"{message} pending={pendingId} baseline={RemoteNoticeDedup.Short(contentHash)}", ok: true);
                     return result;
                 }
 

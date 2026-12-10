@@ -61,3 +61,28 @@
 - 隐私：工作区**NO_PERSONAL_INFO**（真实人名 0 命中）；既存 PII 已在本提交中脱敏，
   **git 历史残留为未闭环项**，已上报等待用户决定是否重写历史。
 - 本轮提交仅在本地 `feat/remote-plugin-update-20261201`，**未 push、未打 tag、未发布**。
+
+## 6. 审查轮复扫（2026-12-11 深夜，P2-1/P2-2/P2-3 + 仓库卫生 + 两条建议）
+
+同一脚本（`artifacts/scan_repo_20261211.py`，名单基准仍从两班 `duty.json` 运行时读取，值不打印）复跑：
+
+- 扫描范围：`git ls-files -co --exclude-standard` = **337** 个文本文件（二进制/资源 14 个跳过）。
+  相比上一轮多出的 6 个新文件全部是本轮代码/测试：
+  `src/ClassExland/Infra/AuditLogCapacity.cs`、`tests/ClassExland.Tests/{RemoteUploadReuseConvergence,RemoteStateNullCollections,LayoutReconcileDriver,DeprecatedSettingCompat,AuditLogCapacity}Tests.cs`。
+- **`roster-name` 规则 0 命中**（40 个真实人名逐名匹配，本轮改动未新增任何师生姓名）。
+- `credential-literal` 命中仍全部落在**既有**单测夹具的合成值（`test-bearer-token` / `audit-hmac-secret` /
+  `test-update-secret` 等），本轮 6 个新文件 0 命中——逐文件 grep `token|secret|password|hmac|https?://|IPv4`
+  只有一处中文注释里的「1.0.0.45」被版本串误捕，没有任何凭据字面量、URL 或 IP。
+- 公网 IP：**0 新增**。本轮改动文件的 IP 命中只有 `2.0.0.0` / `2.1.0.1` / `2.0.0.2` 这类版本号误判；
+  `47.238.193.61`、`154.201.66.241` 只出现在 HEAD 已有的 `docs/HANDOVER-*` 等历史文档里，位置未变。
+  面板入口、FTP/SSH 凭据 0 命中。
+- 新增文档内容核对：`docs/ACCEPTANCE.md` 的「打包非确定性」块只写哈希值与 CI 文件行号，
+  `docs/CONTRIBUTING.md` 只写构建命令，均不含主机名、路径以外的敏感信息。
+- 目录级门禁复核（`git status --porcelain --ignored`）：`!! .trae/`、`!! artifacts/`、`!! TestResults/`、
+  `!! src/ClassExland/cipx/`、各项目 `bin/`、`obj/` 均被排除，索引内 `.trae` 条目 **0**
+  （`git ls-files | grep -c '^\.trae'` = 0，历史上也从未提交过）。
+- **仓库卫生（必修 5）落地**：`.gitignore` 由「只忽略 `.trae/mcp.json`」改为整目录忽略 `.trae/`（`:26`），
+  `git check-ignore -v .trae/mcp.json` → `.gitignore:26:.trae/`。该文件含本机绝对路径与 MCP 注册信息，
+  本轮起连同同类文件一起挡在索引外；此前它只是一处未提交的工作区改动。
+- 本轮工作区改动清单与交付内容完全一致（10 改 + 6 新，无第三方文件、无临时产物混入）。
+

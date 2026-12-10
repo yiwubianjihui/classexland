@@ -18,7 +18,7 @@
 
 | 项 | 值 |
 |---|---|
-| 代码基线 | `main` = `5af8c07`（已推送）；本清单的判定对象是 `feat/remote-plugin-update-20261201` 上 1.0.0.45 的开发提交（父提交 `7a97186`），**未推送、未发版** |
+| 代码基线 | `main` = `5af8c07`（已推送）；本清单的判定对象是 `feat/remote-plugin-update-20261201` 上 1.0.0.45 的开发提交（`7a97186` → `8f7f180` 第一轮修复 → 本次审查修复提交），**未推送、未发版** |
 | 插件版本 | `1.0.0.45`：`src/ClassExland/ClassExland.csproj:10`、`src/ClassExland/manifest.yml:6`、`plugin-index.yml:6` 三处一致 |
 | 宿主 | ClassIsland 2.1.0.1（插件 API `2.0.0.0`） |
 | 构建工具链 | .NET SDK 8.0.427 |
@@ -37,10 +37,28 @@ dotnet test ClassExland.sln -c Release                      → 已通过! 失�
 python -m unittest tests.test_verify_release_assets         → Ran 11 tests OK
 python -m unittest tools.test_generate_plugin_update_manifest → Ran 9 tests OK
 python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → "ok": true（19、20 两班，只读校验，未改配置）
+
+# 2026-12-11 深夜，审查发现（P2-1/P2-2/P2-3 + 仓库卫生 + 两条建议）修完之后（发版前判定依据）
+dotnet build src/ClassExland/ClassExland.csproj -c Release --no-incremental → 已成功生成，19 个警告 / 0 个错误
+dotnet test ClassExland.sln -c Release                      → 已通过! 失败 0，通过 631，跳过 0，总计 631
+python -m unittest tests.test_verify_release_assets         → Ran 11 tests OK
+python -m unittest tools.test_generate_plugin_update_manifest → Ran 9 tests OK
+python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → {"ok": true, rooms: 19 ok / 20 ok}
 ```
 
-1.0.0.45 构建产物：`src/ClassExland/cipx/ClassExland.cipx`，包内 MD5 `F62B1D184E740C616880177D67A8DFFE`
-（构建尾部目标自动打印；**该包只在本机生成，未上传、未发布**）。
+1.0.0.45 构建产物：`src/ClassExland/cipx/ClassExland.cipx`（本轮实测约 3.25 MB，**只在本机生成，未上传、未发布**）。
+包哈希**不作为验收依据**：zip 容器按条目写入文件时间戳，本地重建不产生同一份字节，见 A 节
+「构建产物与包哈希」条目与下方「打包非确定性」说明块。
+
+> **打包非确定性（2026-12-11 实测，写给后来人）**：同一份源码连做两次 `dotnet build --no-incremental`，
+> 得到两个不同 MD5（`f540cbbd27b125bea5c9ba9c8a8c3399` / `84108d4ed2058e7ce8441fbdaa8ae8a6`），
+> 与增量构建的 `f3d4b371c086ce70c633da819135ea03` 也不同，包体在 3,245,611 ↔ 3,245,645 字节之间浮动；
+> 解开 cipx 看条目时间戳即可确认原因（`ClassExland.dll`、`ClassExland.deps.json` 等每个条都带构建时刻）。
+> 质量组早前按已发布的 1.0.0.44 归档包核对，实测本机 MD5 为 `751edd2a…`（其 SHA256 与
+> `docs/WORKLOG-20261205.md:132` 记录一致），与本仓库文档里出现过的 `0164978727…` 对不上，也是同一件事。
+> **结论：包哈希只能取 CI 构建产物**——`.github/workflows/build.yml:77` 用 `md5sum ClassExland.cipx > MD5SUMS`、
+> `:115-:122` 把同一个值写进 Release 正文的 `CLASSISLAND_PKG_MD5` 块，`tools/verify_release_assets.py:238-244`
+> 再按「cipx ↔ MD5SUMS ↔ RELEASE_NOTES」三者互相核对；不要用本地构建的哈希去核对线上产物。
 
 ## A. 静态与构建（可自动化，全部本次复跑通过）
 
@@ -50,14 +68,22 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `python -m unittest tests.test_verify_release_assets`（11 项）通过，其中含「index 版本与包内 manifest 不一致时报错」的用例。
 - [x] **源码无硬编码凭据与服务器地址**：本次全量 grep `src/` —— 域名/IP（`yibianhui.cn`、`154.201.`）0 命中，
       `token|secret|password|hmac = "<字面量>"` 0 命中，`ghp_`/`AKIA` 0 命中。服务器地址与令牌只来自 `remote.json`。
-- [x] **单测规模与结果**：64 个测试文件、604 项通过（`dotnet test ClassExland.sln -c Release`，失败 0）。
+- [x] **单测规模与结果**：69 个测试文件、**631** 项通过（`dotnet test ClassExland.sln -c Release`，失败 0）。
+      增长轨迹：合并基线 549 → 第一轮修复 604（64 文件）→ 审查轮修复 631（69 文件）。
       覆盖 Bell / Duty / Layout / Remote / PluginUpdate / Lucky / ClassFlow / ConfigMerge / CLI 策略层。
       1.0.0.45 新增测试文件：`RemoteFingerprintScopeTests.cs`（指纹作用域与旧 11 键基线迁移）、
       `DutyRulesetMonitorTests.cs`、`ConfigStoreCacheTests.cs`、`HostRestartTargetTests.cs`、
       `LuckyPushedIdsTests.cs`、`BellSettingsBatchSaveTests.cs`、`ChangeBackupRetentionTests.cs`，
       另在 `BellTimelineCalculatorTests.cs`、`RemoteStatusComponentTests.cs`、`LoopbackWebHostTests.cs` 追加用例。
-- [x] **构建产物**：`Release` 构建尾部目标自动生成 `cipx/ClassExland.cipx` 并打印包内 MD5
-      （1.0.0.44 合并基线 `0164978727B48CA6016C7D095EDA1409` → 1.0.0.45 `F62B1D184E740C616880177D67A8DFFE`）。
+- [ ] **构建产物与包哈希**（改为说明性条目，不计入验收）：`Release` 构建尾部目标会自动生成
+      `cipx/ClassExland.cipx` 并打印包内 MD5，但**本地构建不可复现**——上面「打包非确定性」块给了
+      同源码两次 `--no-incremental` 得到不同 MD5 的实测证据。因此包哈希一律以 CI 产物为准：
+      `.github/workflows/build.yml:77` 生成 `MD5SUMS`、`:115-:122` 写进 Release 正文的
+      `CLASSISLAND_PKG_MD5` 块，发版后由 `python -m unittest tests.test_verify_release_assets`
+      （按 `tools/verify_release_assets.py:238-244` 做 cipx ↔ MD5SUMS ↔ RELEASE_NOTES 三方核对）判定。
+      原条目写的「1.0.0.44 合并基线 `0164978727…` → 1.0.0.45 `F62B1D18…`」是某一次本地构建的瞬时值，
+      与已发布 1.0.0.44 归档包（MD5 `751edd2a…`、SHA256 `a0f1f1cd…`，见 `docs/WORKLOG-20261205.md:132`）
+      对不上，已按要求撤销，不再作为勾选项。
 - [x] **构建警告可解释**：19 条警告为 CS0618（宿主过时对话框 API）、CS8604（可空实参）、CS1998（缺 await）、
       Avalonia AVLN3001（XAML 无公共构造函数）；均为既有告警，不影响功能，**未新增**。
 
@@ -140,17 +166,39 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       单测：`BellSettingsBatchSaveTests.cs`（5 项，含嵌套作用域与「无变化不写文件」）。
 - [x] **「启动补发窗口」已停用并在 UI/文档标注**（1.0.0.45）：`BellSettingsPage.axaml:29-30` 置灰 + 说明；
       `MakeupWindowSeconds` 字段与配置兼容保留（代码内已无 `FireMakeup` / `FindMakeup` 调用点，1.0.0.22 移除）。
+      **兼容性回归测试（1.0.0.45 审查建议）**：`tests/ClassExland.Tests/DeprecatedSettingCompatTests.cs`
+      用 19/20 班真实 JSON 形态（PascalCase 键，`JsonSerializerOptions` 未开大小写不敏感）钉住
+      「读旧值 → 保存 → 值不变」的往返（900 与自定义 1234），以及「字段缺失取默认 1800、多余未知字段不影响读取」。
+      将来有人删字段会被这里拦住，而不是等教室现场发现配置被重置。
 - [ ] 预备铃静音、19 班开启「晴天」提示音、10 分钟课间也播：需实机在铃点时刻确认。
 - [ ] 放学科段结束后宿主进入「放学后」的实际观感（布局不变，但其他订阅宿主状态的插件/自动化可能受影响）：需实机。
 
 ## D. 界面自动切换与组件位置
 
 - [x] **启动不再依赖一次性延时，且只有一条对账驱动**（1.0.0.45 收紧）：`LayoutModule.StartAsync`
-      （`Features/Layout/LayoutModule.cs:204-236`）订阅宿主 `PostMainTimerTicked` 成功后只做一次
-      `ReconcileOnceAsync`（`:390-401`）；**只有宿主事件订阅失败**（`_mainTimerEvent is null`，`:223`）才启动
-      1 秒兜底循环 `ReconcileUntilStoppedAsync`（`:403+`）。
-      此前两条路径同时在跑，同一拍被 reconcile 两次（反射订阅在 `:277-283`，tick 处理在 `:292`）。
-      静态核对：`ConfigStoreCacheTests.布局对账_宿主tick可用时不再叠加一秒兜底循环`。
+      （`Features/Layout/LayoutModule.cs:210-246`）宿主 `PostMainTimerTicked` **确实挂上**后只做一次
+      `ReconcileOnceAsync`（`:427-438`）；**只有没挂上**（`!_tickAttached`，`:230`）才启动
+      1 秒兜底循环 `ReconcileUntilStoppedAsync`（`:440+`）。
+      此前两条路径同时在跑，同一拍被 reconcile 两次（反射订阅在 `:278-299`，tick 处理在 `:329`）。
+- [x] **主计时器挂接失败有真兜底**（1.0.0.45 审查 P2-1 修复）：判定条件从「反射拿到的事件对象是否为 null」
+      改为「是否真的挂上」——新增 `_tickAttached`（`LayoutModule.cs:29`），挂接动作抽成
+      `TryAttachMainTimer`（`:307-327`）并整体 try/catch：`Delegate.CreateDelegate` / `AddEventHandler` 抛异常
+      （宿主签名变更、拒绝订阅）时把 `_mainTimerEvent`/`_mainTimerDelegate` 一并清空、置
+      `_tickAttached=false`、只记一条 Warn，**异常不外抛**。原实现先赋 `_mainTimerEvent` 再 `AddEventHandler`，
+      一旦挂接抛异常就冒到 `StartAsync` 的 catch（旧 `:235-238` 记 Error 后直接返回），于是
+      `_stopCts` 没建、兜底循环和启动对账都没跑，而旧判据 `if (_mainTimerEvent is null)` 看到的仍是
+      「事件对象非 null」→ 不进兜底分支，
+      布局只剩铃声/虚拟状态事件驱动，失去每秒纠偏——正是审查说的「事件对象存在但委托没挂上」。
+      `StartAsync:230` 与 `StopAsync:254` 都改读 `_tickAttached`（并在 `:260` 复位），
+      `:219` 的日志直接显示「主计时器已挂接=True/False」，不再拿事件对象的存在冒充挂接成功。
+      兜底循环 `ReconcileUntilStoppedAsync:440-464` 早就是逐轮 try/catch（单轮对账失败只 Warn 后继续，`:447-455`），
+      缺的只是「进不进这个循环」的判据，本次补齐。
+      单测：`tests/ClassExland.Tests/LayoutReconcileDriverTests.cs`（6 项），其中
+      `事件对象存在但没挂上_仍然必须启动兜底循环` 直接钉住原缺陷：宿主事件正常返回但 add 访问器抛异常时，
+      `StartAsync` 之后 `IBellTimeline.VirtualState` 必须真的被轮询过；把判据改回 `if (_mainTimerEvent is null)` 这条即失败
+      （已实跑验证）。其余 5 项覆盖：挂接异常清空字段并报告未挂上、挂接成功确实收到宿主 tick、
+      未挂上时 `StartAsync` 启动兜底循环、已挂上时不叠加兜底循环、订阅过程自身不向外抛异常。
+      静态核对：`ConfigStoreCacheTests.布局对账_宿主tick可用时不再叠加一秒兜底循环`（钉住判据与 `TryAttachMainTimer` 的 catch/清字段）。
       *（v1.0.0.1 记录的「延后 1.5 s 再应用初始状态」机制已被对账取代。）*
 - [x] **按历史时点推导当前状态**，避免启动重放整上午的提醒与铃声：`Features/Bell/BellTimelineService.cs:403, 410`。
 - [x] **整课节倒计时全时段普适**：只认物理 `CurrentSegment`（虚拟状态可能停留在已结束课节），
@@ -159,6 +207,10 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 - [x] **「放学后显示『已放学』」已停用并置灰**（1.0.0.45）：`Layout/Controls/CountdownComponentSettings.cs:21-34`
       保留字段（旧 `layout.json` 照旧可读，不删数据），设置页
       `CountdownComponentSettingsControl.axaml:16-19` 显示「（已停用）」+ 原因说明。
+      **兼容性回归测试（1.0.0.45 审查建议）**：`DeprecatedSettingCompatTests` 直接按教室
+      `ComponentLayouts/*.json` 里的真实节点形态 `{"Title":"剩余","ShowAfterSchool":true,"IsActive":false}`
+      （`IsActive` 是宿主注入的未知成员）反序列化，断言不抛、`ShowAfterSchool` 读回 true，
+      并断言 `CountdownComponentPolicy.ShouldShow` 不再受该字段影响（21:30 与管理模式都照常显示）。
 - [x] **每秒读取的配置带 mtime+长度缓存并返回副本**（1.0.0.45）：`Layout/LayoutConfig.cs:53`（`Clone`）、
       `:182-230`（`LayoutConfigStore` 缓存 + `TrySave` 失效）；`Lucky/LuckyConfig.cs:55`、`:109-160`。
       照搬 `Features/ClassFlow/ClassFlowSettings.cs:131-158` 的既有模式，不改语义。
@@ -204,11 +256,43 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `RemoteStatusDwell`（`:39+`）+ 组件 `RemoteStatusComponent.cs:19`（`TextDwell = 12 s`）、`:24`、`:144-146`：
       瞬时状态要连续保持 12 秒才上屏，稳定状态（待审/失败/已同步）立即生效，真实故障不会被延迟隐藏。
       单测：`RemoteStatusComponentTests.cs`、`RemoteStatusDedupTests.cs`。
-- [x] **服务器复用同一条待审记录时按无变化处理**（1.0.0.45）：`Remote/RemoteSyncDedup.cs:56`
-      （`ReusedPendingRecord`）+ `RemoteSyncModule.Upload.cs:353` —— HTTP 202 且 `pendingId` 与已知一致
-      （持久化在 `remote-state.json`，`RemoteStateStore.MarkPendingUpload` / `LoadPendingUploadId`）时
-      直接返回：不重写 `PendingUploadHash`、不重复通知、不刷新基线时间。
-- [x] **状态文件读失败不再伪装成「无变化」**（1.0.0.45）：`RemoteStateStore.cs:400-445`（`ReadUnsafe`
+- [x] **服务器复用同一条待审记录时状态收敛**（1.0.0.45，审查 P2-3 修订）：`Remote/RemoteSyncDedup.cs:56`
+      （`ReusedPendingRecord`）+ `RemoteSyncModule.Upload.cs:360-372` —— HTTP 202 且 `pendingId` 与已知一致
+      （持久化在 `remote-state.json`，`RemoteStateStore.MarkPendingUpload` / `LoadPendingUploadId`）时，
+      **不再只 return**：调用 `RemoteStateStore.SaveReusedPending`（`RemoteStateStore.cs:159`）把本次指纹写入
+      `LocalHashes` / `LastUploadedHash` / `PendingUploadHash`，并同步 `PendingServerVersion`/`ServerVersion`、
+      `HeadHash`/`ServerHead`、`PendingUploadId`，随后照常返回、只记一条 `upload-pending-reuse` 审计。
+      刻意**不动** `LastUploadAt` / `LastSuccessfulUploadAt` / `LastUploadedVersion`，也**不发通知**——
+      云端还没审核，「上次成功同步时间」不能被一次复用刷掉（否则现场看到「刚刚同步过」而实际仍在待审）。
+      根因：`RemoteLocalSnapshot.HashAll`（`RemoteLocalSnapshot.cs:53`）给空白配置文件也记指纹，
+      而上传集合在 `ReadAll:176-186` 跳过 `IsNullOrWhiteSpace` 的文件，
+      于是「指纹集合 ⊃ 上传集合」→ 内容哈希永远追不上基线 → 每 5 分钟冷却一过就重复 POST、被服务端复用（即用户看到的抖动）。
+      单测：`tests/ClassExland.Tests/RemoteUploadReuseConvergenceTests.cs`（6 项）。其中
+      `空白配置造成指纹集合与上传集合不一致` 直接钉住两个集合的差异；
+      `复用前的旧状态会再次判脏并再次POST_缺陷复现` 按「复用分支只 return」留在磁盘上的那份状态断言第二轮
+      `IsDirtyInScope=true` 且 `Decide=None`（节流窗口已过、待审指纹又不是这一份）→ 会再 POST、再被复用；
+      `复用后写入基线_第二次轮询不判脏也不再上传` 断言收敛后 `IsDirtyInScope=false` 且 `Decide=AlreadyPending`
+      （待审抑制优先于 5 分钟节流），并保留反向断言：内容真的再变一次时 `Decide=None`，抑制不会把新改动挡死；另两项断言不刷新成功时间与已上传版本、空指纹/空内容不写盘；
+      第 6 项是源码守卫：取 `if (reused)` 到正常 202 分支 `result.UploadedAt = DateTimeOffset.Now;` 之间的代码，
+      要求出现 `SaveReusedPending(...)` 且**不得**出现 `SaveUploaded(` / `ClearPendingUpload(` /
+      `NotifySyncCompleted(` / `result.UploadedAt`，钉住「收敛但不发通知、不刷新成功时间」的约定不被改坏。
+      **未做**：没有真 HTTP 往返的端到端测试——`RemoteEndpoints.Add` 只收 HTTPS，本机 `HttpListener` 桩
+      进不了上传路径，`RemoteNotificationService` 又是 `sealed`，所以按「状态层 + 模块实际使用的两个谓词
+      （`IsDirtyInScope`、`RemoteUploadDedup.Decide`）+ 源码守卫」证明，需实机复核上传频次回落。
+- [x] **状态文件里集合为 null 不再让同步停摆**（1.0.0.45，审查 P2-2 修复）：合法 JSON 把
+      `LocalHashes`/`AppliedCommandIds`/`ConflictFiles` 写成 `null` 是真实输入（人工改过、别的工具产出、
+      旧版本字段缺省）。`System.Text.Json` 会反序列化成 null 集合，而 `StateDoc.Clone()` 原先直接
+      `new Dictionary<>(null)` → `ArgumentNullException` 在 `ReadUnsafe` 的 catch 里**再抛一次**，
+      异常逃出读取路径，整个远程同步不可用。现在 `ReadUnsafe:437-465` 反序列化后立即
+      `doc.NormalizeCollections()`（`StateDoc.NormalizeCollections:555`，`??= new(...)`），
+      `Clone:541` 也改为逐字段判空（含 `CloneHashes`），catch 里再套一层 try——
+      回退快照本身失败就置 `_readFailed` 返回 null，**绝不把异常抛给调用方**。
+      单测：`RemoteStateNullCollectionsTests.cs`（5 项）：读取不抛且状态可用、迁移与写入照常并补齐空集合
+      （回读文本确认写出的是 `"LocalHashes": {}`）、**先读 null 集合再损坏文件仍能回退到上一次成功快照**
+      （这条同时证明 P2-2 没有把 1.0.0.45 的快照回退机制打掉）、空对象/缺字段 JSON 同样可用、
+      待审抑制在 null 集合文件上仍然生效。把 `NormalizeCollections` 调用去掉，5 项全部以
+      `ArgumentNullException` 失败（已实跑验证，是真正的缺陷复现）。
+- [x] **状态文件读失败不再伪装成「无变化」**（1.0.0.45）：`RemoteStateStore.cs:437-465`（`ReadUnsafe`
       记住最后一次成功的文档 `Snapshot()`（`:41`）并按 mtime+长度缓存；读失败返回上一份并置
       `LastReadFailed`）、`RemoteModels.cs:220`（`StateReadFailed`）、
       `RemoteSyncModule.cs:217`（`BuildStatus` 单次读取）、`:273`、`:317`（显示「状态读取失败」）。
@@ -221,6 +305,18 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       `:184`（`PruneChangeBackups`，按目录名倒序保留最新 N 个、逐个 try/catch）、`:176`（`BackupChanges` 末尾调用）。
       19 班机上原先已积到 114 个 `Backups/changes/<stamp>/` 目录 / 24 MB。
       单测：`ChangeBackupRetentionTests.cs`（5 项）。
+- [x] **`audit.log` 不再有界增长**（1.0.0.45，审查建议）：新增 `Infra/AuditLogCapacity.cs`
+      （`MaxBytes = 512 KiB` `:21`、`KeepGenerations = 1` `:24`、`TrimIfNeeded:30`、`Rotate:46`），
+      两个写同一份 `audit.log` 的入口在追加前先轮转：`Remote/RemoteAuditLogger.cs:31`、
+      `Bridge/CommandAudit.cs:38`。19 班实测该文件已长到 1,842,830 字节 / 7,631 行，待审期间每轮询还会各写
+      一行 `apply-skip-pending`；超限后旧内容移到 `audit.log.1`（保留 1 代，超出即丢），只留最新一段。
+      `audit.log` 不在 `RemoteLocalSnapshot.FileNames` 白名单与 `AllLocalPaths` 内，轮转它不会判脏、不会触发上传
+      ——这条有单测钉住，防止以后有人把审计日志加进同步范围后引发新的抖动。
+      单测：`AuditLogCapacityTests.cs`（6 项：未超上限不动文件、超限轮转一代、反复轮转总量恒定、
+      远程审计写满后继续记录、缺失/不可写路径静默跳过、审计日志不参与指纹与备份集合、桥接侧同一入口的源码守卫）。
+      *（附带核实一处审查输入与仓库不符：`apply-skip-pending` 并非 1.0.0.45 新增，
+      `git log -S` 指向 `6eacfa2`（1.0.0.26，2026-12 晚），因此本次只加容量上限，不改这条审计行的语义——
+      它是待审期间「本机确实收到过指令但按规则没应用」的唯一现场证据。）*
 - [ ] 断网重试、验签失败回滚、白名单拒写：需实机或专用演练。
 
 ## F. 插件自身远程更新
@@ -294,6 +390,13 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
   已用 `PYTHONIOENCODING=utf-8` + `sys.stdout.reconfigure` 双保险修复 —— **该坑仍适用**。
 
 ## 附录 B. 修订本清单时实际读过的实现位置
+
+> 1.0.0.45 审查轮（第三轮）额外读过：`Features/Remote/{RemoteStateStore,RemoteSyncModule.Upload,RemoteAuditLogger}.cs`、
+> `Features/Layout/LayoutModule.cs`（挂接与驱动分支）、`Features/Bridge/CommandAudit.cs`、`Infra/AuditLogCapacity.cs`（新增）、
+> `Features/Bell/BellSettings.cs` 的 `MakeupWindowSeconds`（`:225, 525, 671, 711, 747`）、
+> `Features/Layout/Controls/CountdownComponentSettings.cs` 与两班 `ComponentLayouts/*.json` 的组件节点实测、
+> `.github/workflows/build.yml:77, 115-122`、`tools/verify_release_assets.py:238-244`、`docs/WORKLOG-20261205.md:132`
+> （1.0.0.44 归档包哈希）；并做了两次「把修复改回原语义再跑测试」的反证（P2-2 五项、P2-1 一项均按预期失败）。
 
 > 1.0.0.45 第二轮修订额外读过：`Features/Remote/{RemoteLocalSnapshot,RemoteStateStore,RemoteSyncModule,RemoteSyncModule.Upload,RemoteSyncDedup,RemoteStatusText,ConfigDiffBackup}.cs`、
 > `Features/Duty/Services/DutyRulesetMonitor.cs`、`Features/Layout/{LayoutModule,LayoutConfig,Controls/CountdownComponent,Controls/CountdownComponentSettings,Controls/RemoteStatusComponent}.cs`、
