@@ -129,8 +129,9 @@ if (array_key_exists('core', $payload) && $payload['core'] !== null) {
     $core = cx_parse_core($payload['core'], $errors);
     $baseHashes = cx_core_base_hashes(['core' => $core]);
 } else {
-    $core = is_array($state['devices'][$deviceName]['core'] ?? null)
-        ? $state['devices'][$deviceName]['core'] : cx_empty_core();
+    $existingCore = $state['devices'][$deviceName]['core'] ?? null;
+    // 自动登记的新设备 core 可能是空数组，直接 array_keys() 会 TypeError，先用默认结构补齐。
+    $core = is_array($existingCore) ? array_merge(cx_empty_core(), $existingCore) : cx_empty_core();
     $baseHashes = cx_core_base_hashes($state['devices'][$deviceName]);
 }
 foreach (cx_flat_snapshot(['core' => $core]) as $name => $raw) {
