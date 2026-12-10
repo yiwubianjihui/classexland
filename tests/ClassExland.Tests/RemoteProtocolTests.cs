@@ -200,8 +200,10 @@ public class RemoteProtocolTests
             File.WriteAllText(paths.Get(ConfigFiles.Remote), "{\"BearerToken\":\"must-not-sync\"}");
 
             Assert.Contains("activity-options.json", RemoteLocalSnapshot.ReadAll(paths).Keys);
-            Assert.Contains("activity-options.json", RemoteLocalSnapshot.HashAll(paths).Keys);
-            Assert.Contains(paths.Get("activity-options.json"), RemoteLocalSnapshot.AllLocalPaths(paths));
+            Assert.Contains("activity-options.json",
+                RemoteLocalSnapshot.HashAll(paths, includeCore: true).Keys);
+            Assert.Contains(paths.Get("activity-options.json"),
+                RemoteLocalSnapshot.AllLocalPaths(paths, includeCore: true));
             Assert.DoesNotContain(ConfigFiles.Remote, RemoteLocalSnapshot.ReadAll(paths).Keys);
         }
         finally { Directory.Delete(root, true); }

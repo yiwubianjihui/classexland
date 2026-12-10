@@ -65,7 +65,7 @@ public class RemoteCoreSyncC1C8Tests
             Write(layouts, "Default.json", "{\"f\":6}");
             Write(layouts, "offclass.json", "{\"g\":7}");
 
-            var hashes = RemoteLocalSnapshot.HashAll(new PluginPaths(config));
+            var hashes = RemoteLocalSnapshot.HashAll(new PluginPaths(config), includeCore: true);
 
             Assert.Contains("bell.json", hashes.Keys);
             Assert.Contains("bell-options.json", hashes.Keys);

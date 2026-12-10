@@ -68,6 +68,32 @@ public sealed record BellTimelineOptions
 public static class BellTimelineCalculator
 {
     /// <summary>
+    /// 当天最后一节课的槽位键（无上课段返回空串）。开始时刻最晚者胜出，同一时刻按结束时刻兜底，
+    /// 不依赖课表顺序——手工录入的作息表偶尔会把最后一节写在中间。
+    /// </summary>
+    public static string LastClassSlotId(IReadOnlyList<BellSlot>? slots)
+    {
+        BellSlot? last = null;
+        if (slots is null) return "";
+        foreach (var slot in slots)
+        {
+            if (slot.Kind != BellSlotKind.Class) continue;
+            if (last is null || slot.Start > last.Start
+                || (slot.Start == last.Start && slot.End > last.End)) last = slot;
+        }
+        return last?.Id ?? "";
+    }
+
+    /// <summary>
+    /// 下课铃是否属于「最后一节课之后」——决定放学后是显示已放学还是退回课间。
+    /// 必须整键相等：槽位键形如 <c>{档案ID}|{开始}|{结束}</c>，只比开始时刻那段永远匹配不上。
+    /// </summary>
+    public static bool IsLastClassSlot(string lastClassSlotId, string? slotKey)
+        => !string.IsNullOrEmpty(lastClassSlotId)
+           && !string.IsNullOrEmpty(slotKey)
+           && string.Equals(slotKey, lastClassSlotId, StringComparison.Ordinal);
+
+    /// <summary>
     /// 根据当天课表槽位构建完整事件流，已应用边界裁剪与「下一节预备铃优先」规则。
     /// </summary>
     public static IReadOnlyList<BellMoment> Build(
@@ -80,7 +106,10 @@ public static class BellTimelineCalculator
 
         var lead = TimeSpan.FromSeconds(Math.Max(0, options.PreNoticeLeadSeconds));
         var endDelay = TimeSpan.FromSeconds(Math.Max(0, options.ClassEndDelaySeconds));
-        var maxClassIndex = slots.Where(s => s.Kind == BellSlotKind.Class).Max(s => s.ClassIndex);
+        // 只含课间的作息（监考日、活动日）里没有任何上课段，直接 Max() 会抛
+        // InvalidOperationException，整条时间轴就建不出来。
+        var classSlots = slots.Where(s => s.Kind == BellSlotKind.Class).ToList();
+        var maxClassIndex = classSlots.Count == 0 ? 0 : classSlots.Max(s => s.ClassIndex);
 
         foreach (var slot in slots)
         {

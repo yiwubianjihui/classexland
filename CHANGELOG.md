@@ -4,6 +4,35 @@
 
 ## [未发布]
 
+## [1.0.0.45] - 2026-12-11
+
+### 修复
+
+- **远程状态抖动**（教室白板的组件在「待审 / 同步中」之间反复跳，实际没有配置改动）：本地指纹集合以前无条件把 `core:Settings.json`、`core:profiles/*.json`、`core:layouts/*.json` 算进去，而上传在 `EnableCoreConfigSync=false` 时根本不带这些文件，于是每拍都算出「有差异」。现在 `HashAll` 要求显式传 `includeCore`，全部调用点按配置收窄；升级时把旧的 11 键基线一次性迁移为 7 键，且只在「合并哈希仍等于上次上传的内容」时才同步改写 `PendingUploadHash` / `LastUploadedHash` / `LastUploadAttemptHash`，因此待审抑制语义不丢、升级后首次轮询既不触发上传也不会让云端覆盖本地。
+- 后台轮询不再把状态写成「同步中」（只有手动同步才显示）；`UpdateAvailable` 单独显示「↑ 新版本」，不再与同步中混用；状态文字加 12 秒驻留，一闪而过的中间态不再改变画面。
+- 服务器复用同一条待审记录（HTTP 202 且 pendingId 与已知一致）时按「无变化」处理：不重写待审指纹、不重复通知、不刷新基线时间。
+- 倒计时与值日组件的事件订阅改到 `OnAttachedToVisualTree` / `OnDetachedFromVisualTree` 成对增删（命名处理器），换布局不再泄漏仍被宿主事件持有的旧实例；「值日无人整行隐藏」的全局规则集状态移交单例 `DutyRulesetMonitor` 维护——组件没被放进布局时规则也成立，且不会再由最后一个存活的旧实例随机覆写。两班 `offclass.json` 里 `yibianhui.duty.hasPerson` 的反向规则不变。
+- 布局对账不再双驱动：宿主主计时器订阅成功时不启动 1 秒兜底循环，只有订阅失败才用兜底循环，避免同一拍被 reconcile 两次。
+- 只含课间的作息会让预备铃时间轴计算对空集合调用 `Max()` 抛异常，且签名在 Build 之前就更新导致不再重试；现在空集合按 0 处理、签名只在 Build 成功后提交，坏配置修好后能自愈。
+- `IsLastClass` 以前恒为 false：比较用的是「开始时刻后缀」，而槽键格式是 `{layoutId}|{start}|{end}`，`EndsWith` 永不命中。改为记录最后一节课的**完整槽键**并做相等比较（纯函数 `BellTimelineCalculator.LastClassSlotId` / `IsLastClassSlot`，有单测）。行为变化：放学科段结束后宿主状态由「课间」变为「放学后」，布局目标不变（`LayoutPolicy` 对放学后仍回落到课间布局）。
+- `bell.set` 对已存在但被关闭的槽位一并写 `enabled=true`：明确点名改这节的提前量就等于要用它，不再需要回设置页重新开启。
+- `app.restart` 在以 `dotnet ClassIsland.dll` 方式启动时会重启错的对象（把 `dotnet.exe` 当宿主，重启后教室黑屏）。改为先解析真实启动方式（同目录 `ClassIsland.exe` 优先，否则 `dotnet` + dll + 原参数），解析不出就直接拒绝并说明原因。
+- 幸运摇人推送去重原先「加入后长度超 200 就 `Clear()`」会把刚加入的 id 一起清掉，导致同一结果可被重复广播；改为有界 FIFO `LuckyPushedIds`。
+- 更新状态持久化 `Persist(state)` 原先忽略入参、落盘的是内存里的 `_state`（并发下会写出不一致快照）；改为对入参做快照后写文件，并把磁盘写移出 `_statusGate` 锁。
+- 远程 `remote-state.json` 读取失败原先被吞掉并返回空文档，表现为「无变化、一切正常」；现在保留上一次成功读取的快照，状态区显示「状态读取失败」。
+- 远程轮询返回的 `needApply` 在应用成功后不再清除，导致后续每拍都重复走一遍应用分支；现在应用成功即清除。
+
+### 性能
+
+- 布局配置与幸运摇人配置加「修改时间 + 文件长度」缓存，`Load()` 返回副本（`Clone()`），每秒轮询不再反序列化整份配置，也不再被调用方就地改动污染缓存；关闭状态下幸运摇人 2 秒才复查一次开关，不再每秒读盘。
+- 预备铃设置页一次「保存」原先要同步写 3~6 遍磁盘（全在 UI 线程，点保存会卡一下，中途还可能被远程同步读到半成品配置）；现在批量作用域内只记脏、退出时落盘一次，并且先落盘再重建时间轴。
+- 配置改动备份目录 `Backups/changes/<stamp>/` 不再有界增长（19 班机上已积到 114 个目录 / 24 MB）；现在只保留最近 20 个。
+
+### 变更
+
+- 「启动补发窗口（秒）」（补发逻辑 `FireMakeup` 已于 1.0.0.22 移除）与「放学后显示『已放学』」（倒计时自 1.0.0.40 起按真实课段全时段显示）两项设置确认已停用：设置页置灰并注明原因，字段与配置兼容性保留，不删数据。
+- 远程状态组件在「有可用更新」时显示「↑ 新版本」。
+
 ## [1.0.0.44] - 2026-12-06
 
 ### 修复
@@ -487,7 +516,7 @@
   于是每次广播都抛 `NullReferenceException`，宿主直接判为严重错误：
 
   ```
-  处理通知请求：(null) NotificationContent{SimpleTextTemplateData(抽到了：某同学)}
+  处理通知请求：(null) NotificationContent{SimpleTextTemplateData(抽到了：某同学)} 〔2026-12-11 脱敏：原记录含真实学生姓名，已替换为占位符；git 历史与两班权威配置副本仍需按用户决定处置〕
   Critical 发生严重错误
   System.NullReferenceException ... PreProcessNotificationContent(NotificationContent content)
   ```

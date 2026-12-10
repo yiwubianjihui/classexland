@@ -1,9 +1,14 @@
-# 验收清单（ClassExland 1.0.0.44）
+# 验收清单（ClassExland 1.0.0.45）
 
 > **修订说明（2026-12-11）**：本文件原为 v1.0.0.0 / 1.0.0.1 时代的清单，多处与 1.0.0.41–44 的实际行为不符。
 > 最典型的一条：原「值日组件空数据显示『暂无安排』」在 1.0.0.44 已改为**无人时整块隐藏且整行一起收起**，
 > 组件层不再有「暂无安排」占位。本次按代码重写，**每条都给出实现位置与验证方式**，不采信旧文档表述。
 > 历史验收记录整体移入文末附录并标注过期（保留作过程证据，不再作为当前判定依据）。
+>
+> **第二轮修订（2026-12-11，1.0.0.45 代码修复后）**：本轮在 `feat/remote-plugin-update-20261201` 上落地
+> 远程状态抖动根因修复、组件事件订阅泄漏、布局对账双驱动、`IsLastClass` 恒假、`bell.set` / `app.restart`、
+> 配置读取缓存与批量落盘、改动备份保留上限等（逐条见 `CHANGELOG.md` 的 1.0.0.45 段）。
+> 标注「1.0.0.45」的条目为本轮新增或改判项，**所有行号已按改动后的代码重新对齐**。
 >
 > 判定口径：
 > - `[x]` = 本次或既往有**可复现证据**（单测 / 静态核对 / 配置校验脚本 / 实机日志），证据列写明来源；
@@ -13,49 +18,73 @@
 
 | 项 | 值 |
 |---|---|
-| 代码基线 | `main` = `5af8c07`（`feat/remote-plugin-update-20261201` @ `31efdae` 的合并结果），`origin/main` 同步 |
-| 插件版本 | `src/ClassExland/manifest.yml:6` = `1.0.0.44`；`src/ClassExland/ClassExland.csproj:10` = `1.0.0.44` |
+| 代码基线 | `main` = `5af8c07`（已推送）；本清单的判定对象是 `feat/remote-plugin-update-20261201` 上 1.0.0.45 的开发提交（父提交 `7a97186`），**未推送、未发版** |
+| 插件版本 | `1.0.0.45`：`src/ClassExland/ClassExland.csproj:10`、`src/ClassExland/manifest.yml:6`、`plugin-index.yml:6` 三处一致 |
 | 宿主 | ClassIsland 2.1.0.1（插件 API `2.0.0.0`） |
 | 构建工具链 | .NET SDK 8.0.427 |
 | 两班配置权威副本 | `D:\我的文档\教学喵喵包\ClassIsland-19\|20\data`（不在 git） |
 
-本次实测命令与结果（2026-12-11，在全新检出的合并结果上运行，无历史 `bin/obj`）：
+实测命令与结果：
 
 ```
+# 2026-12-11 早，全新检出的合并结果（1.0.0.44 代码），无历史 bin/obj
 dotnet build src/ClassExland/ClassExland.csproj -c Release  → 已成功生成，19 个警告 / 0 个错误
 dotnet test ClassExland.sln -c Release                      → 失败 0，通过 549，跳过 0，总计 549
-python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → "ok": true（19、20 两班）
+
+# 2026-12-11 晚，1.0.0.45 代码修复之后（本轮判定依据）
+dotnet build src/ClassExland/ClassExland.csproj -c Release  → 已成功生成，19 个警告 / 0 个错误
+dotnet test ClassExland.sln -c Release                      → 已通过! 失败 0，通过 604，跳过 0，总计 604
+python -m unittest tests.test_verify_release_assets         → Ran 11 tests OK
+python -m unittest tools.test_generate_plugin_update_manifest → Ran 9 tests OK
+python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"  → "ok": true（19、20 两班，只读校验，未改配置）
 ```
+
+1.0.0.45 构建产物：`src/ClassExland/cipx/ClassExland.cipx`，包内 MD5 `F62B1D184E740C616880177D67A8DFFE`
+（构建尾部目标自动打印；**该包只在本机生成，未上传、未发布**）。
 
 ## A. 静态与构建（可自动化，全部本次复跑通过）
 
 - [x] **8 个功能模块注册齐全**：`AddClassFlow` / `AddBell` / `AddDuty` / `AddLayout` / `AddRemoteSync` / `AddPluginUpdate` / `AddLucky` / `AddCommandBridge` —— `src/ClassExland/Plugin.cs:43-50`。
       *（原清单写「5 个注册扩展」已过时：ClassFlow、PluginUpdate、Lucky 为后续新增。）*
-- [x] **版本三处一致**：`manifest.yml:6`、`ClassExland.csproj:10` 均为 `1.0.0.44`；CI 另有版本一致性校验步骤。
+- [x] **版本三处一致**：`ClassExland.csproj:10`、`src/ClassExland/manifest.yml:6`、`plugin-index.yml:6` 均为 `1.0.0.45`；
+      `python -m unittest tests.test_verify_release_assets`（11 项）通过，其中含「index 版本与包内 manifest 不一致时报错」的用例。
 - [x] **源码无硬编码凭据与服务器地址**：本次全量 grep `src/` —— 域名/IP（`yibianhui.cn`、`154.201.`）0 命中，
       `token|secret|password|hmac = "<字面量>"` 0 命中，`ghp_`/`AKIA` 0 命中。服务器地址与令牌只来自 `remote.json`。
-- [x] **单测规模与结果**：57 个测试文件、549 项通过（`tests/ClassExland.Tests/`），覆盖 Bell / Duty / Layout /
-      Remote / PluginUpdate / Lucky / ClassFlow / ConfigMerge / CLI 策略层。
+- [x] **单测规模与结果**：64 个测试文件、604 项通过（`dotnet test ClassExland.sln -c Release`，失败 0）。
+      覆盖 Bell / Duty / Layout / Remote / PluginUpdate / Lucky / ClassFlow / ConfigMerge / CLI 策略层。
+      1.0.0.45 新增测试文件：`RemoteFingerprintScopeTests.cs`（指纹作用域与旧 11 键基线迁移）、
+      `DutyRulesetMonitorTests.cs`、`ConfigStoreCacheTests.cs`、`HostRestartTargetTests.cs`、
+      `LuckyPushedIdsTests.cs`、`BellSettingsBatchSaveTests.cs`、`ChangeBackupRetentionTests.cs`，
+      另在 `BellTimelineCalculatorTests.cs`、`RemoteStatusComponentTests.cs`、`LoopbackWebHostTests.cs` 追加用例。
 - [x] **构建产物**：`Release` 构建尾部目标自动生成 `cipx/ClassExland.cipx` 并打印包内 MD5
-      （本次 `0164978727B48CA6016C7D095EDA1409`）。
+      （1.0.0.44 合并基线 `0164978727B48CA6016C7D095EDA1409` → 1.0.0.45 `F62B1D184E740C616880177D67A8DFFE`）。
 - [x] **构建警告可解释**：19 条警告为 CS0618（宿主过时对话框 API）、CS8604（可空实参）、CS1998（缺 await）、
       Avalonia AVLN3001（XAML 无公共构造函数）；均为既有告警，不影响功能，**未新增**。
 
 ## B. 值日表（本清单的核心修订）
 
 - [x] **单行渲染 + 超长省略**：`[时段] 项目：姓名 · 项目：姓名`，超过 `MaxItems` 追加 `…` ——
-      `Features/Duty/Controls/DutyComponent.cs:96-103`。
-- [x] **「无人」判定包含"时段存在但人员全为空白"**：`DutyComponent.cs:105-108`
-      （`hasPeople` 逐条检查 `!string.IsNullOrWhiteSpace(person.Name)`；`isEmpty = !hasPeople || 文本为空`）。
-- [x] **无人时整块隐藏（不再显示「暂无安排」）**：`DutyComponent.cs:110-118`（标题/徽标/正文/分隔点按 `isEmpty` 收起）
+      `Features/Duty/Controls/DutyComponent.cs:139-155`。
+- [x] **「无人」判定包含"时段存在但人员全为空白"**：
+      `DutyRulesetMonitor.EvaluateHasPeople`（`Features/Duty/Services/DutyRulesetMonitor.cs:88-89`，纯函数）逐条检查
+      `!string.IsNullOrWhiteSpace(person.Name)`；组件侧 `isEmpty = !hasPeople || 文本为空`（`DutyComponent.cs:157-158`）。
+      1.0.0.45 起「无人」判定从组件里提出来，组件与规则集共用同一个函数，不会再各说各话。
+- [x] **无人时整块隐藏（不再显示「暂无安排」）**：`DutyComponent.cs:161-167`（标题/徽标/正文/分隔点按 `isEmpty` 收起）
       + `DutyFeaturePolicy.ShouldRenderComponent`（`Features/Duty/Models/DutySettings.cs:247-248`）
-      + `RootCard.IsVisible`（`DutyComponent.cs:120-127`）。
+      + `RootCard.IsVisible`（`DutyComponent.cs:169-176`）。
       单测：`tests/ClassExland.Tests/DutyVisibilityTests.cs:8-18`（无人隐藏 / 有人显示 / 编辑模式保留占位）。
 - [x] **编辑模式保留占位以便拖拽布局**：`DutyFeaturePolicy.IsComponentVisible` 的 `isManagementMode` 早返回
       （`DutySettings.cs:240`）与 `ShouldRenderComponent` 的 `|| isManagementMode`。
 - [x] **整行隐藏由宿主规则集承担**：插件注册规则 `yibianhui.duty.hasPerson`（显示名「值日有人」）——
       `Features/Duty/DutyRegistration.cs:24-26`；规则 id 常量与状态位 `Features/Duty/DutyRulesetState.cs:9-25`；
-      组件刷新时状态变化才 `IRulesetService.NotifyStatusChanged()` —— `DutyComponent.cs:83-87, 109`。
+      **状态写入者是单例宿主服务 `DutyRulesetMonitor`，不再是组件实例**（1.0.0.45）：
+      `Features/Duty/Services/DutyRulesetMonitor.cs:18`（实现 `IHostedService`）、`:67-82`（`Refresh()` 里
+      状态真的变了才 `IRulesetService.NotifyStatusChanged()`，求值异常保持上一条状态）、`:91-94`（规则服务
+      不可用时静默降级）；注册见 `DutyRegistration.cs:28-32`。原因：组件可能没被放进布局（那样规则永远没人维护），
+      也可能换布局后留下仍被宿主事件持有的旧实例（谁最后写全局状态变成随机行为）。
+      组件实例只负责自己的显示（`DutyComponent.cs:157`）。
+      单测：`tests/ClassExland.Tests/DutyRulesetMonitorTests.cs`（10 项，含「值日组件不再维护全局规则集状态」
+      与「订阅挂在 attach/detach、构造函数不再订阅宿主事件」两条源码核对）。
 - [x] **两班配置已挂上该规则**：`offclass.json` 值日所在行（`Lines[1]`）`HideOnRule=true`，
       `Groups[0].Rules` 含 `{Id: classisland.lessons.timeState, Settings.State: 1}` 与
       `{Id: yibianhui.duty.hasPerson, IsReversed: true}`（19、20 班实测一致）。
@@ -73,6 +102,12 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 - [x] **「暂无安排」仍保留在提醒文案里（与上面不矛盾）**：弹窗/通知正文在名单为空时用兜底文案 ——
       `Features/Duty/Reminders/DutyReminderProvider.cs:203, 250`、`DutyReminderText.cs:13`。
       即：**主界面组件层不占位，文本提醒层有兜底**。
+- [x] **组件事件订阅随 attach/detach 成对增删**（1.0.0.45）：倒计时 `Features/Layout/Controls/CountdownComponent.cs:36-48`、
+      值日 `Features/Duty/Controls/DutyComponent.cs:42-53`，均改为「构造函数不订阅宿主事件、命名处理器 +
+      `OnDetachedFromVisualTree` 退订」，写法对齐 `RemoteStatusComponent.cs:46-58`。
+      宿主换布局时保留组件实例，以前每次切换都在宿主事件上再挂一个 lambda，旧实例被事件永久持有（泄漏 + 重复刷新）。
+      单测：`DutyRulesetMonitorTests.cs`（`组件订阅挂在attach与detach且构造函数不再订阅宿主事件`）
+      与 `RemoteStatusComponentTests.cs`。
 - [ ] 编辑模式下组件可选中、拖拽后落盘（需实机）。
 
 ## C. 预备铃与铃声
@@ -82,38 +117,110 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       午休（时长 ≥ `lunchBreakMinutes`，默认 60，或名称含关键词）、间操、显式时间窗、超出阈值 +5 分钟容差的长课间 → 无预备铃。
       默认关键词 `{午休, 间操}`（`BellPrepPolicy.cs:16`），可被 `bell-options.json` 覆盖；
       运行前已由 `python tools/verify_classroom_config.py` 对两班逐课节比对「期望提前量 = 实际提前量」，本次全绿。
-- [x] **随机铃声默认关闭**：DTO 默认 `RandomBellSoundEnabled = false`（`Features/Bell/BellSettings.cs:701`），
+- [x] **随机铃声默认关闭**：DTO 默认 `RandomBellSoundEnabled = false`（`Features/Bell/BellSettings.cs:752`），
       两班 `bell-options.json` 实测**没有**该键 → 运行时按默认关闭；开关与候选池在设置页
-      （`BellSettingsPage.axaml.cs:68-69, 216-217`），候选池为空表示全部内置铃声。
+      （`BellSettingsPage.axaml.cs:68-69, 221-222`），候选池为空表示全部内置铃声。
 - [x] **内置铃声 13 首**：`Features/Bell/BuiltInBellSounds.cs:11-24`（`我和我的祖国…书店女孩`）。
       *（旧交接文档写「12 首」是 1.0.0.39 的数量；`CHANGELOG.md:55` 记录 1.0.0.40 新增第 13 首「书店女孩」。）*
+- [x] **`IsLastClass` 不再恒为 false**（1.0.0.45）：旧实现拿「最后一节课的开始时刻」后缀去
+      `slotKey.EndsWith(...)`，而槽键格式是 `{layoutId}|{start}|{end}`（`BellProfileWriter.cs:210-211`），永远不命中。
+      现在记录最后一节课的**完整槽键**并做相等比较：`Bell/BellTimelineCalculator.cs` 的纯函数
+      `LastClassSlotId` / `IsLastClassSlot` + `BellTimelineService.cs:58, 320, 530`。
+      **行为变化**：放学科段结束后宿主状态由「课间」变为「放学后」；布局目标不变
+      （`LayoutPolicy` 对 `AfterSchool` 仍回落到课间布局），值日组件的 `ShowOnAfterSchool` 因此重新有意义。
+      单测：`BellTimelineCalculatorTests.cs` 追加 4 项（含「旧实现的开始时刻后缀匹配永远为假」回归哨兵）。
+- [x] **只含课间的作息不再抛异常**（1.0.0.45）：`BellTimelineCalculator.cs:83` 对空集合 `Max()` 会抛
+      `InvalidOperationException`；改为 `DefaultIfEmpty` 语义（无上课段按 0 处理）。
+      同时 `BellTimelineService.cs:251, 263, 332` 把「日期 + 签名」的提交挪到 `Build` 成功之后（`CommitSchedule`），
+      避免异常被「签名没变」挡死、当天不再重试。单测：`BellTimelineCalculatorTests.只含课间的作息_没有最后一节课且不抛异常`。
+- [x] **设置页一次保存只落盘一次**（1.0.0.45）：`BellSettings.BeginBatch()` / `BatchScope`
+      （`Features/Bell/BellSettings.cs:535-570`）+ `BellSettingsPage.axaml.cs:203-242`
+      （`var batch = _settings.BeginBatch();` → 23 项赋值 → `finally { batch.Dispose(); }` → 之后才
+      `InvalidateSchedule()`）。以前一次「保存」在 UI 线程同步写 3~6 遍文件。
+      单测：`BellSettingsBatchSaveTests.cs`（5 项，含嵌套作用域与「无变化不写文件」）。
+- [x] **「启动补发窗口」已停用并在 UI/文档标注**（1.0.0.45）：`BellSettingsPage.axaml:29-30` 置灰 + 说明；
+      `MakeupWindowSeconds` 字段与配置兼容保留（代码内已无 `FireMakeup` / `FindMakeup` 调用点，1.0.0.22 移除）。
 - [ ] 预备铃静音、19 班开启「晴天」提示音、10 分钟课间也播：需实机在铃点时刻确认。
+- [ ] 放学科段结束后宿主进入「放学后」的实际观感（布局不变，但其他订阅宿主状态的插件/自动化可能受影响）：需实机。
 
 ## D. 界面自动切换与组件位置
 
-- [x] **启动不再依赖一次性延时**：`LayoutModule.StartAsync`（`Features/Layout/LayoutModule.cs:204-226`）订阅后进入
-      持续对账循环，每秒低频重试（`LayoutModule.cs:380-393`）。
-      *（v1.0.0.1 记录的「延后 1.5 s 再应用初始状态」机制已被该循环取代。）*
-- [x] **按历史时点推导当前状态**，避免启动重放整上午的提醒与铃声：`Features/Bell/BellTimelineService.cs:394, 401`。
+- [x] **启动不再依赖一次性延时，且只有一条对账驱动**（1.0.0.45 收紧）：`LayoutModule.StartAsync`
+      （`Features/Layout/LayoutModule.cs:204-236`）订阅宿主 `PostMainTimerTicked` 成功后只做一次
+      `ReconcileOnceAsync`（`:390-401`）；**只有宿主事件订阅失败**（`_mainTimerEvent is null`，`:223`）才启动
+      1 秒兜底循环 `ReconcileUntilStoppedAsync`（`:403+`）。
+      此前两条路径同时在跑，同一拍被 reconcile 两次（反射订阅在 `:277-283`，tick 处理在 `:292`）。
+      静态核对：`ConfigStoreCacheTests.布局对账_宿主tick可用时不再叠加一秒兜底循环`。
+      *（v1.0.0.1 记录的「延后 1.5 s 再应用初始状态」机制已被对账取代。）*
+- [x] **按历史时点推导当前状态**，避免启动重放整上午的提醒与铃声：`Features/Bell/BellTimelineService.cs:403, 410`。
 - [x] **整课节倒计时全时段普适**：只认物理 `CurrentSegment`（虚拟状态可能停留在已结束课节），
-      无正在进行的课节/课间时不占位，编辑模式保留占位 —— `Features/Layout/Controls/CountdownComponent.cs:68-90`。
+      无正在进行的课节/课间时不占位，编辑模式保留占位 —— `Features/Layout/Controls/CountdownComponent.cs:117-140`，
+      策略函数 `CountdownComponentPolicy.ShouldShow`（恒 `true`，`:152-156`）与 `Resolve`（`:158+`）。
+- [x] **「放学后显示『已放学』」已停用并置灰**（1.0.0.45）：`Layout/Controls/CountdownComponentSettings.cs:21-34`
+      保留字段（旧 `layout.json` 照旧可读，不删数据），设置页
+      `CountdownComponentSettingsControl.axaml:16-19` 显示「（已停用）」+ 原因说明。
+- [x] **每秒读取的配置带 mtime+长度缓存并返回副本**（1.0.0.45）：`Layout/LayoutConfig.cs:53`（`Clone`）、
+      `:182-230`（`LayoutConfigStore` 缓存 + `TrySave` 失效）；`Lucky/LuckyConfig.cs:55`、`:109-160`。
+      照搬 `Features/ClassFlow/ClassFlowSettings.cs:131-158` 的既有模式，不改语义。
+      返回副本是必须的：调用方（设置页校验、对账）会就地改对象，共享缓存会让脏值直接生效。
+      单测：`ConfigStoreCacheTests.cs`（外部改写立即生效、副本隔离、保存后立即可读、损坏配置不留坏缓存）。
+      > 复核附带发现：`LayoutConfigStore` / `LuckyConfigStore` 的 `JsonSerializerOptions` 没有开
+      > `PropertyNameCaseInsensitive`，字段名按 C# 属性 **PascalCase** 落盘，手改配置时写成小驼峰会被忽略。
+- [x] **幸运摇人关闭时不再每秒读盘**（1.0.0.45）：`Lucky/LuckyBroadcastService.cs` 的 `LoadCfgForTick()`
+      在 `Enabled=false` 时按 `DisabledRecheckSeconds = 2` 秒节流，开启时保持每拍读（远程开关要即时生效）。
+      静态核对：`ConfigStoreCacheTests.幸运摇人关闭时不每秒读盘且轮询走节流入口`。
 - [x] **远程状态组件位置**：上课/下课布局第一行顶层右对齐（`HorizontalAlignment=2`）、固定宽度 80；
       由 `tools/verify_classroom_config.py:294-304` 断言，实测两班 `Default.json`/`offclass.json` 均命中。
 - [ ] 上课小界面 / 下课完整界面切换、拖堂顺延：需实机（历史日志证据见附录 A）。
 
 ## E. 远程同步状态显示
 
-> 仅记录**展示层**事实。状态抖动的根因判定属另一条调查线，本清单不下结论。
+> 1.0.0.44 之前本节只记展示层事实。**根因已在 1.0.0.45 定位并修复**（指纹作用域与 core 同步开关不一致 +
+> 后台轮询把状态写成「同步中」+ `UpdateAvailable` 借用「同步中」文案），逐条见下方标记与 `CHANGELOG.md`。
+> 现场观感仍需实机复核（见 H 节第 5 条）。
 
 - [x] **状态枚举 8 值**：`SyncState { Disabled, Idle, Syncing, UpToDate, UpdateAvailable, Failed, Uploaded, Pending }`
       —— `Features/Remote/RemoteModels.cs:180-191`。
-- [x] **文案映射（5 种显示，非 4 种）**：`Features/Remote/RemoteStatusText.cs:12-22` ——
-      `Syncing`/`UpdateAvailable`→「同步中」、`Pending`→「待审」、`Failed`→「失败」、
-      `Uploaded`/`UpToDate`→「已同步」、`Disabled`→「已停用」、其余→「已同步」。
-      组件取值入口 `Features/Layout/Controls/RemoteStatusComponent.cs:111-113`（`_remote?.Status.SyncState ?? Idle`）。
+- [x] **文案映射（6 种显示）**：`Features/Remote/RemoteStatusText.cs:14-24` ——
+      `Syncing`→「同步中」、**`UpdateAvailable`→「↑ 新版本」（1.0.0.45 起不再借用「同步中」）**、
+      `Pending`→「待审」、`Failed`→「失败」、`Uploaded`/`UpToDate`→「已同步」、`Disabled`→「已停用」、其余→「已同步」。
+      组件取值入口 `RemoteStatusComponent.cs:143`（`_remote?.Status.SyncState ?? SyncState.Idle`）。
       *（原清单只写四种，缺「已停用」。）*
+- [x] **本地指纹按 `EnableCoreConfigSync` 收窄**（1.0.0.45，抖动根因）：
+      `Remote/RemoteLocalSnapshot.cs:31-41`（`core:` 前缀与判定）、`:53`（`HashAll(paths, includeCore)`，
+      **显式参数、无默认值**）、`:69`（`Restrict`）、`:80`（`IsDirtyInScope`）、`:132`（`AllLocalPaths`）、
+      `:152`（`FingerprintStamp`）；5 个生产调用点全部传 `cfg.EnableCoreConfigSync`
+      （`RemoteSyncModule.cs:460, 505, 877`、`RemoteSyncModule.Upload.cs:112, 194`），
+      `SafeConfigWriter.cs:97` 仍按全量取路径。
+      以前基线里恒含 `core:Settings.json` / `core:profiles/*` / `core:layouts/*`，上传却不带 core，
+      于是 `EnableCoreConfigSync=false`（两班默认）时每拍都算出「有差异」。
+- [x] **旧 11 键基线一次性迁移、待审抑制语义不丢**（1.0.0.45）：`Remote/RemoteStateStore.cs:310`
+      （`MigrateFingerprintScope(includeCore)`）只在「该字段的合并哈希等于旧基线哈希」时才改写
+      `PendingUploadHash` / `LastUploadedHash` / `LastUploadAttemptHash`，入口 `RemoteSyncModule.cs:100-102`。
+      因此升级后首次轮询既不会误报「4 个 core 键被删除」触发上传，也不会让云端覆盖本地。
+      单测：`tests/ClassExland.Tests/RemoteFingerprintScopeTests.cs`（8 项，含用 11 键旧状态构造的升级场景）。
+- [x] **后台轮询不再驱动「同步中」+ 状态文字驻留 12 秒**（1.0.0.45）：`RemoteSyncModule.SyncTickAsync`
+      不再置/清 `_busy`（只有手动同步才显示同步中）；`RemoteStatusText.cs:30-31`（`IsTransient`）+
+      `RemoteStatusDwell`（`:39+`）+ 组件 `RemoteStatusComponent.cs:19`（`TextDwell = 12 s`）、`:24`、`:144-146`：
+      瞬时状态要连续保持 12 秒才上屏，稳定状态（待审/失败/已同步）立即生效，真实故障不会被延迟隐藏。
+      单测：`RemoteStatusComponentTests.cs`、`RemoteStatusDedupTests.cs`。
+- [x] **服务器复用同一条待审记录时按无变化处理**（1.0.0.45）：`Remote/RemoteSyncDedup.cs:56`
+      （`ReusedPendingRecord`）+ `RemoteSyncModule.Upload.cs:353` —— HTTP 202 且 `pendingId` 与已知一致
+      （持久化在 `remote-state.json`，`RemoteStateStore.MarkPendingUpload` / `LoadPendingUploadId`）时
+      直接返回：不重写 `PendingUploadHash`、不重复通知、不刷新基线时间。
+- [x] **状态文件读失败不再伪装成「无变化」**（1.0.0.45）：`RemoteStateStore.cs:400-445`（`ReadUnsafe`
+      记住最后一次成功的文档 `Snapshot()`（`:41`）并按 mtime+长度缓存；读失败返回上一份并置
+      `LastReadFailed`）、`RemoteModels.cs:220`（`StateReadFailed`）、
+      `RemoteSyncModule.cs:217`（`BuildStatus` 单次读取）、`:273`、`:317`（显示「状态读取失败」）。
+      `BuildStatus` 原先每 5 秒在 UI 线程做 8 次读 + 11 个文件哈希，现在一次读取 + 预计算指纹。
+- [x] **轮询的 `needApply` 应用成功后清除**（1.0.0.45）：`RemoteSyncModule.Upload.cs:118-131` ——
+      应用结果 `ok` 且服务端版本已落地后把 `poll.NeedApply = false`，不再每拍重复走应用分支。
 - [x] **公开状态不含凭据与配置原文**：`RemoteModels.cs:193` 起 `RemotePublicStatus` 的注释与字段集合。
 - [x] **上传节流跳过原因可枚举**：`Features/Remote/RemoteSyncDedup.cs:10-46`（`UploadedThrottled` / `AttemptThrottled`）。
+- [x] **改动备份不再无界增长**（1.0.0.45）：`Remote/ConfigDiffBackup.cs:150`（`KeepChangeBackups = 20`）、
+      `:184`（`PruneChangeBackups`，按目录名倒序保留最新 N 个、逐个 try/catch）、`:176`（`BackupChanges` 末尾调用）。
+      19 班机上原先已积到 114 个 `Backups/changes/<stamp>/` 目录 / 24 MB。
+      单测：`ChangeBackupRetentionTests.cs`（5 项）。
 - [ ] 断网重试、验签失败回滚、白名单拒写：需实机或专用演练。
 
 ## F. 插件自身远程更新
@@ -122,14 +229,32 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
       端点与环境解析 `PluginUpdateEndpoints.cs` / `PluginUpdateEnvironment.cs`。
 - [x] 落盘切换在插件外进程完成：`src/ClassExland.Updater/`（`StagedUpdate.cs`、`UpdateDirectorySwitcher.cs`、
       `UpdateState.cs`、`UpdateWindowPolicy.cs`），避免插件自身替换被占用文件。
+- [x] **更新状态落盘写的是入参快照**（1.0.0.45）：`Features/Update/PluginUpdateService.cs:502-530` ——
+      `Persist(PluginUpdateState state)` 原先忽略参数、把内存 `_state` 写出去（并发下会落出不一致快照，
+      外部更新器读到的阶段可能与实际不符）；现在锁内 `state.Clone()`（`src/ClassExland.Updater/UpdateState.cs:22-35`）
+      出快照、**磁盘写移出 `_statusGate`**，只有失败回写状态才拿锁。`PersistLocked()` 保留给已持锁路径。
 - [x] 单测覆盖：`PluginUpdate{Protocol,Service,State,Command,Registration,Updater,Window}Tests.cs` 等 8 个测试文件；
       通道清单生成 `tools/generate_plugin_update_manifest.py` + `tools/test_generate_plugin_update_manifest.py`。
 - [ ] 教室机在真实网络下的长时稳定性：未压测（见 `docs/HANDOVER-20261211.md` 第 10 节 P4）。
 
-## G. 运维 CLI 与配置安全
+## G. 运维 CLI、桥接与配置安全
 
 - [x] 命令清单与语义见 `docs/CLI.md`；写命令默认 dry-run、需 `--yes` 落盘（历史实测见附录 A）。
+      桥接 HTTP 侧同样：预览要 `dryRun=true`，高危命令要 `confirm=yes`（`LoopbackWebHostTests.cs` 覆盖）。
 - [x] 配置写入有守护：`SafeConfigFileWriterTests.cs`、`HostConfigWriteGuardTests.cs`、`ConfigSnapshotGuardTests.cs`。
+- [x] **`bell.set` 对已存在但被关闭的槽位一并置 `enabled=true`**（1.0.0.45）：
+      `Features/Bridge/CommandDispatcher.Write.cs:64-70`（真值写入）与 `:47-56`（预览保持一致，
+      预览对象也带 `enabled`）。单测：`LoopbackWebHostTests.BellSet_对已存在但被关闭的槽位一并置为启用`
+      —— 先播种 `enabled:false` 的槽位，预览再应用，断言磁盘上 `prepSeconds=150` 且 `enabled=true`。
+- [x] **`app.restart` 不再重启错对象**（1.0.0.45）：新增 `Features/Bridge/HostRestartTarget.cs:14-70`
+      （`Resolve` 优先同目录 `ClassIsland.exe`，`dotnet` 宿主则用 `argv[1]` 的 dll + 原参数；
+      定位不到返回 `null`），`CommandDispatcher.Host.cs` 的 `WriteAppRestartAsync` 在**预览之前**解析、
+      解析失败直接返回「无法确定宿主启动方式…已拒绝重启以免教室黑屏」，不再用裸 `ProcessPath`。
+      旧的 `ResolveHostExecutable()` 已删除。单测：`HostRestartTargetTests.cs`（7 项）。
+- [x] **幸运摇人推送去重不再自我清空**（1.0.0.45）：`Features/Lucky/LuckyPushedIds.cs:9-25`
+      （`HashSet` + `Queue` 的有界 FIFO，`Register` 只在真重复时返回 false）替换原先
+      「`Add` 后 `Count > 200` 就 `Clear()`」—— 那会把刚加入的 id 一起清掉，导致同一次抽选可被重复广播。
+      接入点 `LuckyBroadcastService.cs` 的 `PushAsync`。单测：`LuckyPushedIdsTests.cs`（5 项）。
 
 ## H. 仍需教室实机确认（本轮不能替代）
 
@@ -137,17 +262,25 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 2. 编辑模式选中/拖拽组件、布局切换后配置落盘。
 3. 预备铃静音 + 19 班「晴天」提示音在铃点是否按预期播放（含 10 分钟课间）。
 4. 下课延迟 120 秒弹窗、15 秒自动关闭、不重复排队。
-5. 远程状态文字在上下课切换时的稳定性（另线调查中）。
-6. 插件远程更新在真实网络下的下载、验签、切换与回滚。
+5. 远程状态文字在上下课切换时的稳定性：根因与修复已落地（E 节 1.0.0.45 三条），
+   **仍需两班实机连续观察一个教学日**，确认「待审 ↔ 同步中」不再无端跳变、驻留 12 秒不影响真实状态上屏。
+6. **升级瞬间的行为核对**：把 19/20 班机上的旧 `remote-state.json`（11 键含 `core:*`）换成 1.0.0.45 后，
+   首次轮询应当既不触发上传、也不让云端覆盖本地，且原有待审抑制仍在（单测已构造该场景，实机需复核）。
+7. **放学科段后宿主状态变为「放学后」**：`IsLastClass` 修好后这条路径首次真正生效，
+   需确认两班布局、值日弹窗与其他订阅宿主状态的插件没有异常。
+8. 插件远程更新在真实网络下的下载、验签、切换与回滚（含 1.0.0.45 的状态快照落盘）。
+9. `app.restart` 在两种启动方式下（同目录 exe / `dotnet ClassIsland.dll`）的真实重启效果——
+   本机只能验证命令与解析，不能验证教室端恢复显示。
 
 ## 附录 A. v1.0.0.0 / v1.0.0.1 历史验收记录（**已过期，仅存档**）
 
-> 以下内容为 2026-11-19 至 11-21 首轮实机验收的过程证据。**不作为 1.0.0.44 的判定依据**，
+> 以下内容为 2026-11-19 至 11-21 首轮实机验收的过程证据。**不作为 1.0.0.45 的判定依据**，
 > 其中若干结论已被后续版本推翻，逐条标注。
 
 - 静态核对（A 节旧版）：5 个注册扩展、`IAppHost.TryGetService<T>()` 统一取服务、组件单行无写死字号 —— **仍成立**，已并入 A/B 节。
 - 构建收敛记录：Release 从 20 → 14 → 9 → 0 错误的四轮修复（命名空间、宿主签名、XAML 前缀）—— 历史记录。
-- 首版单测 **39/39**（`BellTimelineCalculator` 14、`RotationCalculator` 15、`DutyPersonParser` 10）—— 已被 549 项取代。
+- 首版单测 **39/39**（`BellTimelineCalculator` 14、`RotationCalculator` 15、`DutyPersonParser` 10）
+  —— 已被 1.0.0.44 的 549 项、1.0.0.45 的 604 项取代。
 - 宿主依赖核对：`ClassIsland.Core/Shared`、`0Harmony`、`Avalonia.Base`、`CommunityToolkit.Mvvm` 均由宿主 2.1.0.1 提供；
   `ClassIsland.PluginSdk.dll` 是元包，插件程序集未直接引用 —— **该结论仍适用**，但版本号需按当时宿主复核。
 - 实机修复 3 项：`SaveSettings` 可选参数匹配、启动瞬态状态误读、`FireDue` 历史事件重放（新增 `SeedStateFromHistory`）。
@@ -162,16 +295,22 @@ python tools/verify_classroom_config.py --root "D:/我的文档/教学喵喵包"
 
 ## 附录 B. 修订本清单时实际读过的实现位置
 
-`src/ClassExland/Plugin.cs:43-50`；`Features/Duty/Controls/DutyComponent.cs:83-127`；
+> 1.0.0.45 第二轮修订额外读过：`Features/Remote/{RemoteLocalSnapshot,RemoteStateStore,RemoteSyncModule,RemoteSyncModule.Upload,RemoteSyncDedup,RemoteStatusText,ConfigDiffBackup}.cs`、
+> `Features/Duty/Services/DutyRulesetMonitor.cs`、`Features/Layout/{LayoutModule,LayoutConfig,Controls/CountdownComponent,Controls/CountdownComponentSettings,Controls/RemoteStatusComponent}.cs`、
+> `Features/Lucky/{LuckyConfig,LuckyBroadcastService,LuckyPushedIds}.cs`、`Features/Bridge/{HostRestartTarget,CommandDispatcher.Write,CommandDispatcher.Host}.cs`、
+> `Features/Bell/{BellSettings,BellTimelineCalculator,BellTimelineService,BellSettingsPage.axaml}.cs`、`Features/Update/PluginUpdateService.cs`、
+> `src/ClassExland.Updater/UpdateState.cs`、`ClassExland.sln` 的测试装配。
+
+`src/ClassExland/Plugin.cs:43-50`；`Features/Duty/Controls/DutyComponent.cs:42-53, 137-176`；
 `Features/Duty/DutyRegistration.cs:20-43`；`Features/Duty/DutyRulesetState.cs:1-26`；
 `Features/Duty/Models/DutySettings.cs:16, 35-45, 229-254`；`Features/Duty/Services/DutyService.cs:82-115`；
 `Features/Duty/Reminders/DutyReminderProvider.cs:203, 250`；`Features/Duty/Reminders/DutyReminderText.cs:13`；
 `Features/Duty/Popups/DutyPopupCoordinator.cs:56-91`；`Features/Duty/Controls/DutyComponent.axaml:13-34`；
 `Features/Bell/BellPrepPolicy.cs:13-77`；`Features/Bell/BellBreakPrepRule.cs:18-28`；
-`Features/Bell/BellSettings.cs:701-702`；`Features/Bell/BuiltInBellSounds.cs:11-24`；
-`Features/Bell/BellTimelineService.cs:394-401`；`Features/Layout/LayoutModule.cs:204-226, 380-393`；
-`Features/Layout/Controls/CountdownComponent.cs:68-90`；`Features/Layout/Controls/RemoteStatusComponent.cs:111-113`；
-`Features/Remote/RemoteStatusText.cs:1-23`；`Features/Remote/RemoteModels.cs:180-194`；
+`Features/Bell/BellSettings.cs:535-570, 752`；`Features/Bell/BuiltInBellSounds.cs:11-24`；
+`Features/Bell/BellTimelineService.cs:251-338, 403-410, 530`；`Features/Layout/LayoutModule.cs:204-236, 277-292, 390-410`；
+`Features/Layout/Controls/CountdownComponent.cs:36-48, 117-160`；`Features/Layout/Controls/RemoteStatusComponent.cs:19-24, 46-58, 143-152`；
+`Features/Remote/RemoteStatusText.cs:1-95`；`Features/Remote/RemoteModels.cs:180-222`；
 `Features/Remote/RemoteSyncDedup.cs:10-46`；`Features/Update/PluginUpdateRegistration.cs:14`；
 `tests/ClassExland.Tests/DutyVisibilityTests.cs:1-19`；`tools/verify_classroom_config.py:295-315`。
 

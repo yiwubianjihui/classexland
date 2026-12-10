@@ -106,8 +106,10 @@ public sealed partial class RemoteSyncModule
                 return;
             }
             entered = true;
-            lock (_statusGate) { _busy = true; }
+            // 后台轮询不再置 _busy：它每 60 秒占约 2 秒，会让课表右侧每分钟闪一次「同步中」。
+            // 界面「同步中」只保留给用户主动触发的同步/检查/上传；本轮进展看审计日志。
             _stage = "自动检查";
+            EnsureFingerprintScope(cfg.EnableCoreConfigSync);
 
             var poll = await PollAsync(cfg, ct).ConfigureAwait(false);
 
@@ -120,11 +122,22 @@ public sealed partial class RemoteSyncModule
                 poll.MergedFiles = applied.MergedFiles;
                 poll.ConflictFiles = applied.ConflictFiles;
                 poll.Ok = applied.Ok;
+                // 对齐成功后必须清掉本轮的「有新版本」：否则状态组件会在下一轮（60 秒）之前
+                // 一直显示 UpdateAvailable，看起来像同步没生效。被待审抑制拦下时保持原样——
+                // 那种情况下云端版本确实还没落地。
+                if (applied.Ok && !applied.NeedApply && applied.Version.Length > 0)
+                {
+                    poll.NeedApply = false;
+                    poll.Version = applied.Version;
+                    poll.ETag = applied.ETag;
+                    poll.Head = applied.Head;
+                    poll.LocalDirty = false;
+                }
             }
             else if (_state.HasPendingConflicts())
             {
                 // 用户手工把冲突文件改回与远端基线一致时，自动解除冲突标记。
-                var pluginBaseline = _state.LoadLocalHashes()
+                var pluginBaseline = ScopedBaseline(cfg.EnableCoreConfigSync)
                     .Where(p => RemoteLocalSnapshot.FileNames.Contains(p.Key, StringComparer.Ordinal))
                     .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
                 var pluginLocal = RemoteLocalSnapshot.HashDirectory(_paths.ConfigDirectory);
@@ -138,8 +151,8 @@ public sealed partial class RemoteSyncModule
             {
                 // 没有新版本，但本机有改动：上传候选（节流在上传函数里）。
                 // 有未处理冲突时禁止自动上传：否则会用本地覆盖远端，等于替用户选了边。
-                var baseline = _state.LoadLocalHashes();
-                var hashes = RemoteLocalSnapshot.HashAll(_paths);
+                var baseline = ScopedBaseline(cfg.EnableCoreConfigSync);
+                var hashes = RemoteLocalSnapshot.HashAll(_paths, cfg.EnableCoreConfigSync);
                 if (RemoteLocalSnapshot.IsLocalDirty(baseline, hashes))
                 {
                     var summary = RemoteLocalSnapshot.DescribeChanges(baseline, hashes);
@@ -160,7 +173,8 @@ public sealed partial class RemoteSyncModule
         {
             if (entered) _syncGate.Release();
             _stage = "空闲";
-            lock (_statusGate) { _busy = false; }
+            // 不在这里清 _busy：轮询不再置位；而「先释放互斥锁、后置标志」的窗口
+            // 会把紧随其后拿到锁的手动操作的「同步中」抹掉。
         }
     }
 
@@ -177,6 +191,7 @@ public sealed partial class RemoteSyncModule
         }
 
         var files = RemoteLocalSnapshot.ReadAll(_paths);
+        EnsureFingerprintScope(cfg.EnableCoreConfigSync);
         // 核心配置同步关闭时绝不收集：ClassIsland 的 Settings.json 里有 UpdateArtifactHash
         // 这类禁止键，把它带进来会让每次上传都被策略整份拒绝（1.0.0.25 现场：每分钟一次失败）。
         var dataDirectory = new CorePaths(_paths).DataDirectory;
@@ -204,7 +219,9 @@ public sealed partial class RemoteSyncModule
             return result;
         }
 
-        var hashes = RemoteLocalSnapshot.HashAll(_paths);
+        // 指纹与上传集合同作用域：核心配置没开时不把 core:* 记进基线，
+        // 否则下一轮「基线 11 键 / 当前 7 键」永远算脏（本次修复的根因）。
+        var hashes = RemoteLocalSnapshot.HashAll(_paths, cfg.EnableCoreConfigSync);
         var contentHash = RemoteLocalSnapshot.CombineHash(hashes);
 
         // review 模式下上传不推进服务端版本，轮询只与最新云端版本 diff：
@@ -246,7 +263,7 @@ public sealed partial class RemoteSyncModule
         try
         {
             var backed = ConfigDiffBackup.BackupChanges(
-                _paths.BackupDirectory, RemoteLocalSnapshot.AllLocalPaths(_paths));
+                _paths.BackupDirectory, RemoteLocalSnapshot.AllLocalPaths(_paths, true));
             if (backed.Count > 0)
                 _audit.Log("changes-backup", $"备份 {backed.Count} 个文件", ok: true);
         }
@@ -328,18 +345,34 @@ public sealed partial class RemoteSyncModule
                 }
                 catch { /* 非 JSON 时用通用文案 */ }
 
+                // 二次去重：服务端把本次上传合进了同一条待审记录（pendingId 未变），
+                // 说明云端内容没有新信息。此时不刷新基线时间、不改写待审指纹、不再通知，
+                // 否则「上传成功/待审」会在每分钟轮询下反复刷出来（19 班待审队列 11 条、
+                // 最新一条 changedFiles 为空就是这个形状）。上传前的 AlreadyPending 挡不住，
+                // 因为它只比内容指纹，而本地状态此前没记住服务端的 pendingId。
+                var reused = RemoteUploadDedup.ReusedPendingRecord(_state.LoadPendingUploadId(), pendingId);
+
                 result.Ok = true;
                 result.Pending = true;
                 result.PendingId = pendingId;
                 result.Version = responseVersion;
                 result.Head = string.IsNullOrEmpty(pendingHead) ? _state.LoadHead() : pendingHead;
+                if (reused)
+                {
+                    result.Message = string.IsNullOrEmpty(detail)
+                        ? "云端待审队列未变化（复用同一条候选），本次不刷新状态"
+                        : detail;
+                    _audit.Log("upload-pending-reuse", $"{message} pending={pendingId}", ok: true);
+                    return result;
+                }
+
                 result.UploadedAt = DateTimeOffset.Now;
                 result.Message = string.IsNullOrEmpty(detail)
                     ? "已上传，正在等待云端审阅发布"
                     : detail;
                 _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
-            _state.ClearPendingUpload();
-                _state.MarkPendingUpload(contentHash, result.Version);
+                _state.ClearPendingUpload();
+                _state.MarkPendingUpload(contentHash, result.Version, pendingId);
                 _audit.Log("upload-pending", $"{message} pending={pendingId}", ok: true);
                 _notifications.NotifySyncCompleted("upload-pending", result.Version, null, contentHash);
                 return result;

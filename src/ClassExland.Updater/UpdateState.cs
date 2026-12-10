@@ -17,6 +17,22 @@ public sealed class PluginUpdateState
     public bool NotificationPending { get; set; }
     /// <summary>上次成功向服务器查询更新的时间（UTC），用于跨重启的自动检查节流。</summary>
     public DateTimeOffset? LastCheckedAt { get; set; }
+
+    /// <summary>浅拷贝：字段全是值类型或不可变字符串，落盘快照与内存状态因此互不影响。</summary>
+    public PluginUpdateState Clone() => new()
+    {
+        CurrentVersion = CurrentVersion,
+        LatestVersion = LatestVersion,
+        Sha256 = Sha256,
+        Stage = Stage,
+        UpdatedAt = UpdatedAt,
+        LastError = LastError,
+        InstalledPathDigest = InstalledPathDigest,
+        StagedPathDigest = StagedPathDigest,
+        BackupPathDigest = BackupPathDigest,
+        NotificationPending = NotificationPending,
+        LastCheckedAt = LastCheckedAt
+    };
 }
 
 public sealed class PluginUpdateStateStore

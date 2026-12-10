@@ -49,6 +49,8 @@ public sealed partial class CommandDispatcher
                 slot,
                 slotLabel = label,
                 prepSeconds = prep,
+                // 与实际写入保持一致：已存在的槽位也会被置为启用。
+                enabled = true,
                 action = "set"
             }));
 
@@ -62,6 +64,9 @@ public sealed partial class CommandDispatcher
                 {
                     // 真值字段为 prepSeconds（bell-dev 对齐），不写 prep 别名
                     obj["prepSeconds"] = prep;
+                    // 明确点名要改这一节的提前量，就等于要用它：以前只写 prepSeconds，
+                    // 一个之前被关掉（enabled=false）的槽位改完照样不响铃，必须回设置页再开一次。
+                    obj["enabled"] = true;
                     if (label is not null) obj["slot"] = label;
                     found = true;
                 }

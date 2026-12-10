@@ -52,7 +52,55 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     private readonly object _statusGate = new();
     private SyncReport? _lastReport;
     private DateTimeOffset? _lastRunAt;
+
+    /// <summary>
+    /// 只表示「用户触发的操作正在进行」（立即同步 / 手动检查 / 手动上传）。
+    /// 后台轮询不再置位：它每 60 秒跑一轮、每次约两秒，会让课表右侧的
+    /// 「同步中」每分钟闪一次，看起来像一直在同步（1.0.0.44 现场反馈）。
+    /// </summary>
     private bool _busy;
+
+    private readonly object _hashGate = new();
+    private string _hashStamp = "";
+    private string _hashValue = "";
+    private bool _hashScope;
+
+    /// <summary>当前内容指纹（受核心开关约束），带 (mtime,长度) 摘要复用，避免 UI 线程反复读 11 个文件。</summary>
+    private string CurrentContentHash(bool includeCore)
+    {
+        var stamp = RemoteLocalSnapshot.FingerprintStamp(_paths, includeCore);
+        lock (_hashGate)
+        {
+            if (stamp == _hashStamp && _hashScope == includeCore && _hashValue.Length > 0) return _hashValue;
+        }
+        var combined = RemoteLocalSnapshot.CombineHash(RemoteLocalSnapshot.HashAll(_paths, includeCore));
+        lock (_hashGate)
+        {
+            _hashStamp = stamp;
+            _hashValue = combined;
+            _hashScope = includeCore;
+        }
+        return combined;
+    }
+
+    /// <summary>基线指纹（作用域裁剪后的历史 state），供脏检测与「变更说明」共用同一份键集。</summary>
+    private Dictionary<string, string> ScopedBaseline(bool includeCore)
+        => RemoteLocalSnapshot.Restrict(_state.LoadLocalHashes(), includeCore);
+
+    private void InvalidateContentHashCache()
+    {
+        lock (_hashGate) { _hashValue = ""; _hashStamp = ""; }
+    }
+
+    /// <summary>
+    /// 把 remote-state.json 的基线键集对齐到当前核心同步作用域（见 RemoteStateStore.MigrateFingerprintScope）。
+    /// 幂等，且只在确实需要改写时落盘，所以每个入口都能调用：1.0.0.44 升上来要迁一次，
+    /// 运行中把 EnableCoreConfigSync 改回去也能立刻对齐，不会留下对不上的待审指纹。
+    /// </summary>
+    private void EnsureFingerprintScope(bool includeCore)
+    {
+        if (_state.MigrateFingerprintScope(includeCore)) InvalidateContentHashCache();
+    }
 
     public RemoteSyncModule(
         RemoteConfigStore configStore,
@@ -173,14 +221,21 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             lock (_statusGate)
             {
                 var cfg = _configStore.Load();
-                var (version, etag) = _state.Load();
-                var (lastConflict, lastUploadAt) = _state.LoadUploadInfo();
+                // 一次磁盘读取拿齐全部展示字段；旧实现在这里连着 Load* 八次，每次重新解析同一个文件。
+                var snap = _state.Snapshot();
+                var version = snap.Version;
+                var etag = snap.ETag;
+                var lastConflict = snap.LastConflict;
+                var lastUploadAt = snap.LastUploadAt;
                 var disabledByMarker = File.Exists(_paths.Get("remote.disabled"));
                 var enabled = cfg.Enabled && !disabledByMarker;
                 var canSync = enabled && cfg.CanSync();
                 var lastMessage = _lastReport?.Notes.Count > 0 ? _lastReport.Notes[^1] : "";
+                // 读失败且没有任何可用快照时绝不能显示「已同步」：版本为空不是同步完成，是状态未知。
+                var stateUnknown = snap.ReadFailed && version.Length == 0;
                 var state = !enabled ? SyncState.Disabled
                     : _busy ? SyncState.Syncing
+                    : stateUnknown ? SyncState.Failed
                     : _lastReport is { Ok: false } ? SyncState.Failed
                     : _lastReport is { Operation: "upload", Ok: true } ? SyncState.Uploaded
                     : _lastReport is { NeedApply: true } ? SyncState.UpdateAvailable
@@ -189,13 +244,14 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
                 // 待审是本地状态，不依赖「上次报告」：云端版本更新后报告可能被覆盖，
                 // 但只要本机内容仍与已上传副本一致，课表组件就该显示「待审」而不是反复提示上传。
-                var (pendingHash, _) = _state.LoadPendingUpload();
+                // 指纹集合必须与上传时同作用域，否则升级后同一份内容算出的哈希对不上，抑制会静默失效。
+                var pendingHash = snap.PendingUploadHash;
                 if (!string.IsNullOrEmpty(pendingHash) &&
                     state is not (SyncState.Disabled or SyncState.Syncing or SyncState.Failed))
                 {
                     try
                     {
-                        var currentHash = RemoteLocalSnapshot.CombineHash(RemoteLocalSnapshot.HashAll(_paths));
+                        var currentHash = CurrentContentHash(cfg.EnableCoreConfigSync);
                         if (string.Equals(pendingHash, currentHash, StringComparison.Ordinal))
                             state = SyncState.Pending;
                     }
@@ -214,7 +270,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                     {
                         SyncState.Disabled => "已停用",
                         SyncState.Syncing => "同步中",
-                        SyncState.Failed => "同步失败",
+                        SyncState.Failed => stateUnknown ? "状态读取失败" : "同步失败",
                         SyncState.Uploaded => "上传成功",
                         SyncState.UpdateAvailable => "发现新版本",
                         SyncState.Pending => "待审",
@@ -223,19 +279,22 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                     },
                     ConfigurationVersion = Safe(NullIfEmpty(version), cfg),
                     ConfigurationETag = Safe(NullIfEmpty(etag), cfg),
-                    ConfigurationHead = Safe(NullIfEmpty(_state.LoadHead()), cfg),
-                    ServerVersion = Safe(NullIfEmpty(_state.LoadServerVersion()), cfg),
-                    ServerETag = Safe(NullIfEmpty(_state.LoadServerETag()), cfg),
+                    ConfigurationHead = Safe(NullIfEmpty(snap.Head), cfg),
+                    ServerVersion = Safe(NullIfEmpty(snap.ServerVersion), cfg),
+                    ServerETag = Safe(NullIfEmpty(snap.ServerETag), cfg),
                     UpdateAvailable = _lastReport?.NeedApply ?? false,
                     LocalDirty = _lastReport?.LocalDirty ?? false,
                     LastRunAt = _lastRunAt,
-                    LastSuccessfulSyncAt = _state.LoadLastSuccessfulSyncAt(),
-                    LastSuccessfulUploadAt = _state.LoadLastSuccessfulUploadAt() ?? lastUploadAt,
-                    LastSuccessAt = _state.LoadLastSuccessfulSyncAt() ?? _state.LoadLastSuccessfulUploadAt(),
+                    LastSuccessfulSyncAt = snap.LastSuccessfulSyncAt,
+                    LastSuccessfulUploadAt = snap.LastSuccessfulUploadAt ?? lastUploadAt,
+                    LastSuccessAt = snap.LastSuccessfulSyncAt ?? snap.LastSuccessfulUploadAt,
                     LastOk = _lastReport?.Ok,
-                    LastMessage = RemotePublicData.Redact(lastMessage, cfg),
+                    LastMessage = stateUnknown
+                        ? "remote-state.json 读取失败，且没有可用的历史快照（显示的是未知状态，不代表已同步）。"
+                        : RemotePublicData.Redact(lastMessage, cfg),
                     LastConflict = RemotePublicData.Redact(lastConflict, cfg),
                     Busy = _busy,
+                    StateReadFailed = snap.ReadFailed,
                     CoreSyncEnabled = cfg.EnableCoreConfigSync,
                     SnapshotSyncEnabled = cfg.EnableSnapshotSync,
                     CommandQueueEnabled = cfg.EnableCommandQueue,
@@ -395,6 +454,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         {
             if (_backgroundStarted) return Task.CompletedTask;
             var cfg = _configStore.Load();
+            // 升级后第一件事：把历史基线键集对齐到当前作用域（幂等，需要时才落盘）。
+            // 必须早于任何轮询/上传，否则首次轮询会把 1.0.0.44 留下的 core:* 基线当成「被删除」，
+            // 既上传一份内容没变的候选，也可能让待审抑制失效导致云端覆盖本地。
+            EnsureFingerprintScope(cfg.EnableCoreConfigSync);
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var token = _lifetime.Token;
             _backgroundStarted = true;
@@ -436,8 +499,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
 
         // 无冲突才覆盖：手动/后台同步都先确认本地没有未上报改动。
-        var localBaseline = _state.LoadLocalHashes();
-        var localBefore = RemoteLocalSnapshot.HashAll(_paths);
+        // 基线与当前指纹都按「核心配置同步是否开启」裁剪，保证与上传集合同源；
+        // 旧实现基线可能带 core:* 而上传不带，宿主一写 Settings.json 就永远算脏。
+        var includeCore = cfg.EnableCoreConfigSync;
+        EnsureFingerprintScope(includeCore);
+        var localBaseline = ScopedBaseline(includeCore);
+        var localBefore = RemoteLocalSnapshot.HashAll(_paths, includeCore);
         var contentHash = RemoteLocalSnapshot.CombineHash(localBefore);
 
         // review 模式：本机内容已在待审队列且服务端版本未变 → 绝不能拿旧快照覆盖本地，
@@ -452,7 +519,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _audit.Log("apply-skip-pending", $"pending={pendingHash[..8]}", ok: true);
             return report;
         }
-        if (pendingHash.Length > 0) _state.ClearPendingUpload();
+        if (pendingHash.Length > 0)
+        {
+            _state.ClearPendingUpload();
+            InvalidateContentHashCache();
+        }
 
         // 空基线（首次安装）且本地已有配置：先上传候选再覆盖，绝不静默丢弃。
         // 2026-12-02 12:13 的覆盖事故就是空基线被当成「干净」导致的。
@@ -653,6 +724,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             }
 
             // base 永远是「这次远端树」：即使某些文件保留本地，下一次仍以远端为祖先比较。
+            // 这里只写插件键：核心配置在下面才整份写入，且 LocalHashes 的语义是「远端基线」
+            // 而不是本地现状，把本地哈希塞进去会让三方合并把远端当成未变。
+            // 已知边界：开启核心同步时基线不含 core:*，应用后首轮会把核心配置当成新改动上传一次，
+            // 属于「显式开启核心同步就应当上报一次」的可接受行为（两班均关闭该开关）。
             var remoteHashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteLocalSnapshot.Hash(pair.Value);
             _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes);
@@ -798,8 +873,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             report.Ok = true;
             report.NeedApply = !upToDate;
             _state.SavePolled(manifest.Version, manifest.ETag, manifest.Head);
-            var localHashes = RemoteLocalSnapshot.HashAll(_paths);
-            report.LocalDirty = RemoteLocalSnapshot.IsLocalDirty(_state.LoadLocalHashes(), localHashes);
+            // 基线先对齐当前作用域，再算脏：顺序反了会在升级后首次轮询时报出一串假的「删除」。
+            EnsureFingerprintScope(cfg.EnableCoreConfigSync);
+            var localHashes = RemoteLocalSnapshot.HashAll(_paths, cfg.EnableCoreConfigSync);
+            report.LocalDirty = RemoteLocalSnapshot.IsLocalDirty(
+                ScopedBaseline(cfg.EnableCoreConfigSync), localHashes);
             report.Add(upToDate
                 ? $"已是最新版本 {manifest.Version}"
                 : $"发现新版本 {manifest.Version}（本地 {lastVersion}），可执行 remote.sync");

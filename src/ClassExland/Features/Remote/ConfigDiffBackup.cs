@@ -143,6 +143,12 @@ public static class UnifiedDiff
 /// </summary>
 public static class ConfigDiffBackup
 {
+    /// <summary>
+    /// changes/ 下最多保留的快照目录数。原本没有上限：19 班现场因为抖动上传堆到 114 个目录 / 24 MB，
+    /// 而上传抖动一旦复发就是每天几十份，U 盘与同步备份都会被拖垮。
+    /// </summary>
+    public const int KeepChangeBackups = 20;
+
     public static IReadOnlyList<string> BackupChanges(string backupDirectory, IEnumerable<string> paths)
     {
         var copied = new List<string>();
@@ -167,7 +173,42 @@ public static class ConfigDiffBackup
             }
         }
         catch { /* 目录创建失败返回空列表 */ }
+        PruneChangeBackups(backupDirectory);
         return copied;
+    }
+
+    /// <summary>
+    /// 只保留最近 <paramref name="keep"/> 个变化快照，返回删除的目录数。
+    /// 目录名是定宽的 yyyyMMdd-HHmmss-fff 本地时间戳，按名字倒序即按时间倒序。
+    /// </summary>
+    public static int PruneChangeBackups(string backupDirectory, int keep = KeepChangeBackups)
+    {
+        var removed = 0;
+        try
+        {
+            var root = Path.Combine(backupDirectory, "changes");
+            if (!Directory.Exists(root)) return 0;
+            foreach (var stale in Directory.GetDirectories(root)
+                         .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)
+                         .Skip(Math.Max(1, keep))
+                         .ToList())
+            {
+                try
+                {
+                    Directory.Delete(stale, true);
+                    removed++;
+                }
+                catch
+                {
+                    // 目录正被占用时留到下次，绝不影响本次备份结果。
+                }
+            }
+        }
+        catch
+        {
+            // 修剪失败不影响备份本身。
+        }
+        return removed;
     }
 
     public static bool WriteBeforeOverwrite(

@@ -51,7 +51,7 @@ public class RemoteCoreSyncTests
             Write(Path.Combine(config, "remote.json"), "{\"token\":\"secret\"}");
             Write(Path.Combine(config, "remote-state.json"), "{}");
 
-            var hashes = RemoteLocalSnapshot.HashAll(new PluginPaths(config));
+            var hashes = RemoteLocalSnapshot.HashAll(new PluginPaths(config), includeCore: true);
 
             Assert.Equal(7, hashes.Count); // 3 个插件 + 4 个核心条目
             Assert.True(hashes.ContainsKey("bell.json"));

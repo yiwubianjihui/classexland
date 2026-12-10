@@ -71,7 +71,13 @@ IP 请求会带上规范域名的 `Host` 头，避免服务器按 IP 虚拟主�
 
 1. **先看服务端**：`version`/`etag` 变了就走完整同步（备份 → 校验 → 写入 → 热重载 → 指令）；
 2. **再看本地**：对 `bell.json` / `duty.json` / `activities.json` / `layout.json` 逐文件算 SHA-256，
-   与上次同步时记在 `remote-state.json` 的 `LocalHashes` 比较；
+   与上次同步时记在 `remote-state.json` 的 `LocalHashes` 比较；只有开启「同步核心配置」
+   （`EnableCoreConfigSync`，两班默认关闭）时才额外计入 `core:Settings.json` / `core:profiles/*.json` /
+   `core:layouts/*.json`。**指纹集合与上传内容必须同作用域**（1.0.0.45 修的抖动根因就是基线恒含 `core:*`
+   而上传不带 core，于是每轮都算出「有变化」），实现见 `Features/Remote/RemoteLocalSnapshot.cs`
+   的 `HashAll(paths, includeCore)` / `Restrict` / `IsDirtyInScope`；
+   旧版遗留的 11 键基线在首轮轮询前由 `RemoteStateStore.MigrateFingerprintScope` 收敛为当前作用域，
+   且只在「合并哈希仍等于上次上传内容」时才改写 `PendingUploadHash` 等三个基线字段，待审抑制语义不变。
 3. **有变化就 POST 上传**：请求体 `{"base":"<head>","files":{"…":"原文"},"message":"…"}`，
    原文**不重新编码**，避免 PascalCase 被 JSON 库改掉。
 
@@ -88,6 +94,25 @@ commit 记录 parent / tree / 逐行 diff，每台设备独立；`data/state.php
 
 上传内容含真实学生姓名时请确认自托管服务器与令牌安全；不想上传值日表就别在本机改 `duty.json`，
 或关掉「自动上传」只用手动上传其他文件（上传内容是四个白名单文件的当前并集）。
+
+## 上课界面的状态组件显示什么
+
+组件只有图标 + 两个字的短文字，映射在 `Features/Remote/RemoteStatusText.cs`：
+
+| 内部状态 | 显示 | 说明 |
+| --- | --- | --- |
+| `Syncing` | ↻ 同步中 | **仅手动点「立即同步」时出现**；后台 60 秒轮询不再驱动它（1.0.0.45） |
+| `UpdateAvailable` | ↑ 新版本 | 云端有还没落地的新版本，与「正在同步」是两件事（1.0.0.45 起不再借用「同步中」） |
+| `Pending` | ◷ 待审 | 本地内容已进服务端待审队列，等管理员审理 |
+| `Failed` | ! 失败 | 上次同步失败；`remote-state.json` 读不出来时显示「状态读取失败」 |
+| `Uploaded` / `UpToDate` | ✓ 已同步 | 两边一致 |
+| `Disabled` | – 已停用 | `remote.json` 的 `Enabled=false`（两班默认） |
+
+**驻留**：`Syncing` / `UpdateAvailable` 属瞬时状态，必须连续保持 12 秒（`RemoteStatusComponent.TextDwell`）
+才替换画面上的文字；`待审` / `失败` / `已同步` 是稳定状态，立即生效——真实故障不会被延迟藏起来。
+这条是为了压掉轮询边界上「待审 ↔ 同步中」的一闪一闪（`RemoteStatusDwell`）。
+
+上课期间不弹远程 Toast，状态只走这个组件；`LockUi=true` 时设置页也只读。
 
 ## 开箱可用的远程站（PHP）
 

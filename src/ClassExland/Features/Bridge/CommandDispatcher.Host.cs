@@ -17,27 +17,30 @@ public sealed partial class CommandDispatcher
     private Task<CommandResult> WriteAppRestartAsync(CommandRequest r, CancellationToken ct)
     {
         var delay = Math.Clamp(GetArgInt(r, "delay", 5), 3, 300);
+        var target = HostRestartTarget.Resolve(
+            Environment.ProcessPath, AppContext.BaseDirectory, Environment.GetCommandLineArgs());
         if (!r.Apply)
             return Task.FromResult(Preview(
-                new { action = "app restart", delaySeconds = delay },
-                $"预览：将在 {delay} 秒后重启 ClassIsland（需 --yes --confirm yes 执行）"));
+                new { action = "app restart", delaySeconds = delay, executable = target?.FileName, arguments = target?.Arguments },
+                target is null
+                    ? "预览：当前进程无法确定宿主启动方式，执行时会拒绝重启（避免只关掉不启动）"
+                    : $"预览：将在 {delay} 秒后以 {target.Value.FileName} {target.Value.Arguments} 重启 ClassIsland（需 --yes --confirm yes 执行）"));
 
         if (!OperatingSystem.IsWindows())
             return Task.FromResult(Fail(ExitCodes.Validation, "远程重启目前只支持 Windows 宿主。"));
 
-        var executable = ResolveHostExecutable();
-        if (executable is null)
-            return Task.FromResult(Fail(ExitCodes.IpcUnavailable, "找不到 ClassIsland 可执行文件，未重启。"));
+        if (target is null)
+            return Task.FromResult(Fail(ExitCodes.IpcUnavailable,
+                "无法确定宿主启动方式（既找不到 ClassIsland.exe，也不是可复现的 dotnet <dll> 启动），已拒绝重启以免教室黑屏。"));
 
         try
         {
             // cmd 的 timeout 等待 delay 秒后再 start，给当前进程留出退出和 ack 的时间。
-            var commandLine = $"/c timeout /t {delay} /nobreak >nul & start \"\" \"{executable}\"";
-            var psi = new ProcessStartInfo("cmd.exe", commandLine)
+            var psi = new ProcessStartInfo("cmd.exe", target.Value.BuildStartCommand(delay))
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
-                WorkingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory
+                WorkingDirectory = target.Value.WorkingDirectory
             };
             var helper = Process.Start(psi);
             if (helper is null)
@@ -52,7 +55,7 @@ public sealed partial class CommandDispatcher
             });
 
             return Task.FromResult(Ok(
-                new { restart = true, delaySeconds = delay, executable },
+                new { restart = true, delaySeconds = delay, executable = target.Value.FileName, arguments = target.Value.Arguments },
                 $"已安排 {delay} 秒后重启 ClassIsland；远程结果会先回报。"));
         }
         catch (Exception ex)
@@ -79,18 +82,6 @@ public sealed partial class CommandDispatcher
         return ok
             ? Ok(new { reloaded = true, detail }, message)
             : Fail(ExitCodes.Validation, message, detail);
-    }
-
-    private static string? ResolveHostExecutable()
-    {
-        var fallback = Path.Combine(AppContext.BaseDirectory, "ClassIsland.exe");
-        if (File.Exists(fallback)) return fallback;
-
-        var path = Environment.ProcessPath;
-        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path) &&
-            !string.Equals(Path.GetFileName(path), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
-            return path;
-        return File.Exists(path ?? "") ? path : null;
     }
 
     private void RequestHostExit()

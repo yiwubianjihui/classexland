@@ -64,7 +64,7 @@
 
 | 命令 | 说明 | 高危 |
 |---|---|---|
-| `cex bell set` | 设置某节课预备铃提前量（`--index <n>` 或 `--slot <id>` + `--prep <秒>`） | |
+| `cex bell set` | 设置某节课预备铃提前量（`--index <n>` 或 `--slot <id>` + `--prep <秒>`）；1.0.0.45 起同时把该槽位 `enabled` 置为 `true` | |
 | `cex bell import` | 导入铃声配置 | |
 | `cex bell export` | 导出铃声配置 | |
 | `cex duty edit` | 编辑值日表条目 | |
@@ -165,6 +165,10 @@ cex bell set --index 3 --prep 90                       # 默认 dry-run，预览
 cex bell set --index 3 --prep 90 --yes                 # 实际写入（自动备份 + 审计）
 cex bell set --index 3 --prep 120 --yes                # 仍写 120 即回到"默认值"
 cex bell set --slot "<bell list 里的 id>" --prep 90 --yes   # 课表调整过、序号变了时用 id 更稳
+
+# 1.0.0.45 起：bell.set 命中已存在的槽位时一并写 enabled=true。
+# 点名要改这节的提前量就等于要用它，以前只改 prepSeconds，
+# 一个被关掉的节改完照样不响，还得回设置页重新勾选。要恢复静音请显式在设置页关闭。
 ```
 
 - `--prep` 取值 0–600 秒；写入后会**立即生效**：重载内存配置 → 把每节课的值同步进档案附加设置 → 重建当天时间轴，无需重启 ClassIsland。

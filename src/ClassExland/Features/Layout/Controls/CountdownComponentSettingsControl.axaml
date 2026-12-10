@@ -12,7 +12,12 @@
     <Grid DataContext="{Binding RelativeSource={RelativeSource FindAncestor, AncestorType=local:CountdownComponentSettingsControl}}">
         <StackPanel Spacing="8" MinWidth="260" HorizontalAlignment="Left">
             <TextBox Watermark="组件标题，如：剩余" Text="{Binding Settings.Title}"/>
-            <ToggleSwitch Content="放学后显示「已放学」" IsChecked="{Binding Settings.ShowAfterSchool}"/>
+            <StackPanel Spacing="2">
+                <ToggleSwitch Content="放学后显示「已放学」（已停用）"
+                              IsChecked="{Binding Settings.ShowAfterSchool}" IsEnabled="False"/>
+                <TextBlock Text="倒计时自 1.0.0.40 起按真实课段全时段显示，此项已不再参与渲染；字段保留只为兼容旧配置。"
+                           TextWrapping="Wrap" FontSize="12" Opacity="0.65" MaxWidth="280"/>
+            </StackPanel>
         </StackPanel>
     </Grid>
 </ci:ComponentBase>

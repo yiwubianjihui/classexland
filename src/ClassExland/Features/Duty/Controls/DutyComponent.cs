@@ -24,39 +24,32 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessonsService;
     private readonly IComponentsService _componentsService;
-    private readonly DutyRulesetState _rulesetState;
 
     private bool _settingsHooked;
     private bool _dutySettingsHooked;
+    private bool _eventsHooked;
 
     public DutyComponent(DutyService dutyService, IBellTimeline bell,
-        ILessonsService lessonsService, IComponentsService componentsService,
-        DutyRulesetState rulesetState)
+        ILessonsService lessonsService, IComponentsService componentsService)
     {
         _dutyService = dutyService;
         _bell = bell;
         _lessonsService = lessonsService;
         _componentsService = componentsService;
-        _rulesetState = rulesetState;
         InitializeComponent();
-
-        try
-        {
-            _bell.MomentReached += OnBellMomentReached;
-            _lessonsService.PostMainTimerTicked += OnPostMainTimerTicked;
-            _lessonsService.CurrentTimeStateChanged += OnLessonsStateChanged;
-        }
-        catch
-        {
-            // 事件订阅失败不应导致插件被禁用。
-        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        HookSettings();
+        HookEvents();
         Refresh();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        UnhookEvents();
+        base.OnDetachedFromVisualTree(e);
     }
 
     private void OnBellMomentReached(object? sender, BellMoment e) => RefreshOnUiThread();
@@ -65,32 +58,89 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
 
     private void OnLessonsStateChanged(object? sender, EventArgs e) => RefreshOnUiThread();
 
+    private void OnComponentSettingsChanged(object? sender,
+        System.ComponentModel.PropertyChangedEventArgs e) => RefreshOnUiThread();
+
+    private void OnDutySettingsChanged(object? sender,
+        System.ComponentModel.PropertyChangedEventArgs e) => RefreshOnUiThread();
+
+    /// <summary>
+    /// 订阅只发生在 attach，退订发生在 detach。宿主切布局时不会销毁组件实例，
+    /// 构造期订阅又从不退订会让旧实例每秒被唤醒一次（多次换布局后主界面每秒收到几十次刷新）。
+    /// </summary>
+    private void HookEvents()
+    {
+        try
+        {
+            if (!_eventsHooked)
+            {
+                _bell.MomentReached += OnBellMomentReached;
+                _lessonsService.PostMainTimerTicked += OnPostMainTimerTicked;
+                _lessonsService.CurrentTimeStateChanged += OnLessonsStateChanged;
+                _eventsHooked = true;
+            }
+        }
+        catch
+        {
+            // 事件订阅失败不应导致插件被禁用。
+        }
+        HookSettings();
+    }
+
+    private void UnhookEvents()
+    {
+        try
+        {
+            if (_eventsHooked)
+            {
+                _bell.MomentReached -= OnBellMomentReached;
+                _lessonsService.PostMainTimerTicked -= OnPostMainTimerTicked;
+                _lessonsService.CurrentTimeStateChanged -= OnLessonsStateChanged;
+                _eventsHooked = false;
+            }
+        }
+        catch
+        {
+            // 退订失败只影响本实例。
+        }
+        UnhookSettings();
+    }
+
     private void HookSettings()
     {
-        if (_settingsHooked || Settings == null) return;
-        Settings.PropertyChanged += (_, _) => RefreshOnUiThread();
-        _settingsHooked = true;
-
+        if (!_settingsHooked && Settings != null)
+        {
+            Settings.PropertyChanged += OnComponentSettingsChanged;
+            _settingsHooked = true;
+        }
         if (!_dutySettingsHooked)
         {
-            _dutyService.Settings.PropertyChanged += (_, _) => RefreshOnUiThread();
+            _dutyService.Settings.PropertyChanged += OnDutySettingsChanged;
             _dutySettingsHooked = true;
+        }
+    }
+
+    private void UnhookSettings()
+    {
+        if (_settingsHooked && Settings != null)
+        {
+            Settings.PropertyChanged -= OnComponentSettingsChanged;
+            _settingsHooked = false;
+        }
+        if (_dutySettingsHooked)
+        {
+            _dutyService.Settings.PropertyChanged -= OnDutySettingsChanged;
+            _dutySettingsHooked = false;
         }
     }
 
     private void RefreshOnUiThread() => Dispatcher.UIThread.Post(Refresh);
 
-    private static void NotifyRulesetChanged()
-    {
-        try { IAppHost.TryGetService<IRulesetService>()?.NotifyStatusChanged(); }
-        catch { /* 规则服务不可用时只影响整行隐藏，组件自身仍正确隐藏。 */ }
-    }
-
     private void Refresh()
     {
         try
         {
-            HookSettings();
+            if (_eventsHooked) HookSettings();
             if (Settings == null) return;
 
             var view = _dutyService.CurrentAt(DateTimeOffset.Now);
@@ -103,10 +153,9 @@ public partial class DutyComponent : ComponentBase<DutyComponentSettings>
             if (view != null && view.Items.Count > Settings.MaxItems) text += " …";
 
             // 「无人」不只等于没有时段：时段存在但人员全为空/空白时也要整块隐藏。
-            var hasPeople = view?.Items.Any(item =>
-                item.Persons.Any(person => !string.IsNullOrWhiteSpace(person.Name))) == true;
+            // 整行隐藏的规则集状态由 DutyRulesetMonitor 维护，组件只负责自己的可见性。
+            var hasPeople = DutyRulesetMonitor.EvaluateHasPeople(view);
             var isEmpty = !hasPeople || string.IsNullOrWhiteSpace(text);
-            if (_rulesetState.Update(hasPeople)) NotifyRulesetChanged();
             TitleText.Text = Settings.Title;
             BadgeText.Text = view == null ? "" : $"[{view.SlotLabel}]";
             BadgeText.IsVisible = !isEmpty && _dutyService.Settings.ShowSlotBadge;

@@ -26,8 +26,10 @@
                 <ComboBoxItem Content="保持原时间" />
             </ComboBox>
 
-            <TextBlock Text="启动补发窗口（秒）" />
-            <TextBox x:Name="MakeupWindowBox" Width="160" HorizontalAlignment="Left" />
+            <TextBlock Text="启动补发窗口（秒）· 已停用" Opacity="0.6" />
+            <TextBox x:Name="MakeupWindowBox" Width="160" HorizontalAlignment="Left" IsEnabled="False" />
+            <TextBlock Text="1.0.0.22 起启动/唤醒只按当前时刻推导状态，不再补发历史铃声；此项保留仅为兼容旧配置。"
+                       Opacity="0.55" FontSize="12" TextWrapping="Wrap" MaxWidth="420" />
 
             <Separator />
 

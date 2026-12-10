@@ -40,7 +40,7 @@ def seconds(value: str) -> int:
 def break_prep_seconds(break_minutes: int | None, break_name: str) -> int | None:
     """ByBreak 模式下的提前量：10 分钟→120、15 分钟→180，其余时长与午休/间操不设预备铃。
 
-    与运行时 BellTimelineCalculator.ResolveByBreakPrep 的例外一致：课间 ≥ 60 分钟或名称含
+    与运行时 BellPrepPolicy.Resolve（Features/Bell/BellPrepPolicy.cs）的例外一致：课间 ≥ 60 分钟或名称含
     「午休」「间操」→ 无预备铃；此处再按 2026-12-02 规则把 10/15 之外的时长（如 35 分钟的
     晚间食）也视为无预备铃。
     """

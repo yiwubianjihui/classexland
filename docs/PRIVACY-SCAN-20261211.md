@@ -1,0 +1,63 @@
+# 公开仓库凭据 / 隐私扫描（2026-12-11，1.0.0.45 提交门禁）
+
+> 仓库 `yiwubianjihui/classexland` 是**公开仓库**，因此每次提交前都要跑一遍全仓库扫描。
+> 本轮扫描对象 = `git ls-files -co --exclude-standard` 的 330 个文本文件（二进制/资源 14 个跳过）。
+> 扫描脚本：`artifacts/scan_repo_20261211.py`（在 gitignore 的 `artifacts/` 下，不入仓库；
+> 规则与判定口径写在本文件里，需要复用时照抄规则即可）。
+
+## 1. 规则
+
+| 规则 | 判据 | 本轮结果 |
+| --- | --- | --- |
+| `credential-literal` | `token|secret|password|passwd|pwd|api_key|access_key|private_key|hmac_secret` = 引号字面量（≥8 字符），带占位符白名单 | 11 处命中，**全部是单测夹具**（`test-bearer-token`、`audit-hmac-secret`、`test-update-secret`、`hmac-secret` 等），逐条人工核对为合成值 |
+| `github-token` / `aws-key` / `private-key-block` / `jwt` / `slack` / `basic-auth-header` | 已知凭据形态 | 0 命中 |
+| `url-with-credentials` | `scheme://user:pass@host` | 0 命中 |
+| `cn-mobile` / `cn-id-card` | 手机号 / 身份证形态 | 0 命中 |
+| `roster-name` | **以两班权威副本 `duty.json` 的 40 个真实人名为基准**，在仓库文本里逐名匹配（人名不打印、只报位置） | 修复前 3 行命中，**修复后 0 命中**（见第 3 节） |
+| `possible-name-list` | 名单语境行内的顿号中文列表启发式 | 22 处命中，逐条抽查均为普通中文短语（如「课前、课后、档案」），误报 |
+| IP 提及 | IPv4 字面量（排除 `1.0.0.x` 版本串、`0.` / `255.` / `127.` ） | 见第 2 节，本轮未新增 |
+
+## 2. IP 与服务器信息
+
+- 真实出现过的公网 IP：`47.238.193.61`（旧机）、`154.201.66.241`（新机），
+  均在 **HEAD 已有的** `docs/HANDOVER-*.md`、`docs/REMOTE-MANAGEMENT-AUDIT.md`、`docs/TODO-20261202-*.md`、
+  `tests/ClassExland.Tests/RemoteEndpointTests.cs` 里，属用户既定选择（内存记录：主站已迁新机、客户端主用 IP）。
+- 其余为 `127.0.0.1`（桥接只监听回环）、`192.0.2.10`（TEST-NET-1 文档地址）、
+  `47.1.1.1`（更新协议单测的假地址）、`2.0.0.x` / `2.1.0.1` / `9.0.0.0`（版本号不是 IP）。
+- **本轮新增文件没有写出任何公网 IP**：`docs/SITE-SNAPSHOT-20261211.md` 只写域名并显式说明
+  「该 IP 已存在于既有文档，本次未新增暴露面」。
+- 源码侧复核：`src/` 内域名 / IP / 凭据字面量 **0 命中**，服务器地址与令牌只来自 `remote.json`（用户机器本地）。
+
+## 3. 已脱敏的既存师生姓名（本次改动）
+
+扫描在 3 个**已跟踪**文件的既有记录里发现真实学生姓名（19 班值日/抽选历史摘录）：
+
+| 位置（脱敏前） | 形态 |
+| --- | --- |
+| `CHANGELOG.md:519`（1.0.0.45 改动后行号） | 通知日志摘录 `抽到了：<真实姓名>` |
+| `docs/PROGRESS.md:527` | 同上 |
+| `docs/HANDOVER-20261128.md:319` | 值日组配置示例 `Monday:"<4 个真实姓名>"` |
+
+- 核对结论：三处在 `git show HEAD:<文件>` 里**就已存在**，本次提交**不新增**任何 PII
+  （脚本按「工作区命中 − HEAD 命中」逐文件比对，结果为「本次改动新增 PII 的文件：无」）。
+- 处理方式：本提交把这三行的真实姓名替换为 `某同学`，并在行尾加注
+  `〔2026-12-11 脱敏：原记录含真实学生姓名，已替换为占位符；git 历史与两班权威配置副本仍需按用户决定处置〕`。
+  沿用 `tools/sanitize_deploy_evidence.py` 的「原值不入库、只留可追溯标记」思路。
+- **未做、需要用户定调**：git 历史里的姓名仍在（`main` 与 `feat` 的既有提交已公开）。
+  彻底清除需要 `filter-repo` 重写历史 + 强推，属破坏性/发布操作，**本次未执行、也未请求授权**。
+  可选替代：把这三份历史文档从仓库移除（新提交删除，历史仍可检出）——同样要用户决定。
+
+## 4. 目录级门禁
+
+- `artifacts/`（含 `artifacts/site-snapshot-20261211/` 服务器源码快照、拉取与扫描脚本、本轮扫描脚本）
+  由 `.gitignore:22` 排除，本轮 `git status --porcelain --ignored` 复核为 `!! artifacts/`，未进入索引。
+- `docs/deploy-evidence/` 只保留 `*.sanitized.*` 与 `SHA256SUMS.txt` / `evidence-index.*`，
+  无 bcrypt 哈希、无 `review_token` / `hmac_secret` 实值（按第 1 节凭据规则复扫 0 命中）。
+- 未纳入索引的本机路径：两班权威配置副本 `D:\我的文档\教学喵喵包\…`（只读校验，未复制进仓库）。
+
+## 5. 门禁结论
+
+- 凭据：**NO_HARDCODED_CREDENTIALS**（11 处字面量均为单测合成值，形态规则 0 命中）。
+- 隐私：工作区**NO_PERSONAL_INFO**（真实人名 0 命中）；既存 PII 已在本提交中脱敏，
+  **git 历史残留为未闭环项**，已上报等待用户决定是否重写历史。
+- 本轮提交仅在本地 `feat/remote-plugin-update-20261201`，**未 push、未打 tag、未发布**。

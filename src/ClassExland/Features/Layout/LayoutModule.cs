@@ -216,7 +216,20 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             _stopCts?.Dispose();
             _stopCts = new CancellationTokenSource();
             if (!cancellationToken.IsCancellationRequested)
-                _ = ReconcileUntilStoppedAsync(_stopCts.Token);
+            {
+                // 宿主主计时器订阅成功时，tick 已经每秒驱动一次对账；再开一条 1 秒循环等于
+                // 同一件事每秒做两遍（读配置 + 回读宿主状态），现场表现为周期性卡顿。
+                // 订阅失败（宿主版本/接口变化）时才用循环兜底，正常路径只做一次启动即对账。
+                if (_mainTimerEvent is null)
+                {
+                    _log.Info("布局对账使用 1 秒兜底循环（宿主主计时器不可用）");
+                    _ = ReconcileUntilStoppedAsync(_stopCts.Token);
+                }
+                else
+                {
+                    _ = ReconcileOnceAsync(_stopCts.Token);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -371,6 +384,20 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             // 宿主精确时间不可用时退回系统时间。
         }
         return DateTimeOffset.Now;
+    }
+
+    /// <summary>启动瞬间对账一次（课表可能已经处于上课中），之后交给宿主 tick。</summary>
+    private async Task ReconcileOnceAsync(CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        try
+        {
+            await ReconcileAsync(GetNow()).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"启动布局对账失败：{ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private async Task ReconcileUntilStoppedAsync(CancellationToken ct)

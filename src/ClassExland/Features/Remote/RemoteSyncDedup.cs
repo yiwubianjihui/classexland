@@ -47,6 +47,16 @@ public static class RemoteUploadDedup
 
         return UploadSkipReason.None;
     }
+
+    /// <summary>
+    /// 服务端 review 队列是否复用了同一条待审记录（响应 pendingId 与已知 id 相同）。
+    /// 命中即表示这次上传没带来新内容：不刷新基线时间、不改写待审指纹、不再通知。
+    /// 上传前的 AlreadyPending 只比内容指纹，挡不住「本地状态变了但云端归并成同一条候选」。
+    /// </summary>
+    public static bool ReusedPendingRecord(string? knownPendingId, string? responsePendingId)
+        => !string.IsNullOrWhiteSpace(knownPendingId)
+           && !string.IsNullOrWhiteSpace(responsePendingId)
+           && string.Equals(knownPendingId, responsePendingId, StringComparison.Ordinal);
 }
 
 /// <summary>通知去重：只按内容指纹记住上次已通知过的同步事件，跨重启、跨合并窗口有效。</summary>

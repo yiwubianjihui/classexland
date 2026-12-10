@@ -45,6 +45,27 @@ public sealed class LayoutConfig
     /// <summary>按星期与时间段切换的布局规则；时间规则优先于稳定锚点。</summary>
     public List<LayoutTimeRule> TimeRules { get; set; } = new();
 
+    /// <summary>
+    /// 复制一份可安全改动的副本。设置页在保存前会直接编辑 Load() 返回的对象，
+    /// 缓存必须与调用方隔离，否则一次「校验失败但已改字段」的编辑会通过缓存直接影响对账。
+    /// Targets/TimeRules 只复制容器：调用方整体替换，不逐字段改元素。
+    /// </summary>
+    public LayoutConfig Clone() => new()
+    {
+        Enabled = Enabled,
+        ClassComponentConfig = ClassComponentConfig,
+        ClassScale = ClassScale,
+        ClassOpacity = ClassOpacity,
+        PrepareLayoutSwitchLeadSeconds = PrepareLayoutSwitchLeadSeconds,
+        BreakComponentConfig = BreakComponentConfig,
+        BreakScale = BreakScale,
+        BreakOpacity = BreakOpacity,
+        ClassEndDelaySeconds = ClassEndDelaySeconds,
+        VerifyHostState = VerifyHostState,
+        Targets = new Dictionary<string, LayoutTarget>(Targets, StringComparer.OrdinalIgnoreCase),
+        TimeRules = new List<LayoutTimeRule>(TimeRules)
+    };
+
     public static LayoutConfig Sanitize(LayoutConfig? raw)
     {
         var c = raw ?? new LayoutConfig();
@@ -162,24 +183,48 @@ public sealed class LayoutConfigStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _path;
+    private readonly object _cacheGate = new();
+    private LayoutConfig? _cached;
+    private DateTime _cachedWriteUtc;
+    private long _cachedLength = -1;
 
     public LayoutConfigStore(IPluginPaths paths)
     {
         _path = paths.Get(ConfigFiles.Layout);
     }
 
+    public string Path => _path;
+
     public LayoutConfig Load()
     {
         try
         {
             if (!File.Exists(_path)) return LayoutConfig.Sanitize(new LayoutConfig());
+            var info = new FileInfo(_path);
+            lock (_cacheGate)
+            {
+                // 布局对账每秒读一次配置（宿主 tick + 兜底循环 + 铃点事件）。按 mtime+长度缓存解析结果，
+                // 避免每秒读盘+反序列化在教室机上产生可感知开销；文件被远端同步改写后仍会立即失效。
+                if (_cached is not null
+                    && info.LastWriteTimeUtc == _cachedWriteUtc
+                    && info.Length == _cachedLength)
+                    return _cached.Clone();
+            }
+
             var json = File.ReadAllText(_path);
-            var cfg = JsonSerializer.Deserialize<LayoutConfig>(json, JsonOptions);
-            return LayoutConfig.Sanitize(cfg);
+            var cfg = LayoutConfig.Sanitize(JsonSerializer.Deserialize<LayoutConfig>(json, JsonOptions));
+            lock (_cacheGate)
+            {
+                _cached = cfg;
+                _cachedWriteUtc = info.LastWriteTimeUtc;
+                _cachedLength = info.Length;
+            }
+            return cfg.Clone();
         }
         catch
         {
             // 配置损坏时退回默认值，绝不因配置问题导致插件被禁用。
+            lock (_cacheGate) _cached = null;
             return LayoutConfig.Sanitize(new LayoutConfig());
         }
     }
@@ -191,11 +236,23 @@ public sealed class LayoutConfigStore
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(LayoutConfig.Sanitize(config), JsonOptions));
             File.Move(tmp, _path, overwrite: true);
+            InvalidateCache();
             return true;
         }
         catch
         {
+            lock (_cacheGate) _cached = null;
             return false;
+        }
+    }
+
+    /// <summary>写入后必须丢缓存：同 mtime 分辨率下长度可能不变，靠 mtime 判断会读到旧内容。</summary>
+    private void InvalidateCache()
+    {
+        lock (_cacheGate)
+        {
+            _cached = null;
+            _cachedLength = -1;
         }
     }
 }

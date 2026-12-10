@@ -213,6 +213,11 @@ public sealed class RemotePublicStatus
     public string? LastMessage { get; set; }
     public string? LastConflict { get; set; }
     public bool Busy { get; set; }
+    /// <summary>
+    /// remote-state.json 本次读取失败，展示的是上一次成功的快照。
+    /// 与「没有状态文件」区分开：后者是真的还没同步过。
+    /// </summary>
+    public bool StateReadFailed { get; set; }
     public bool CoreSyncEnabled { get; set; }
     public bool SnapshotSyncEnabled { get; set; }
     public bool CommandQueueEnabled { get; set; }

@@ -18,6 +18,7 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
     private readonly IExactTimeService _time;
     private readonly IComponentsService _componentsService;
     private bool _settingsHooked;
+    private bool _eventsHooked;
 
     public CountdownComponent(
         IBellTimeline bell,
@@ -30,24 +31,19 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
         _time = time;
         _componentsService = componentsService;
         InitializeComponent();
-
-        try
-        {
-            _bell.MomentReached += OnBellMomentReached;
-            _bell.VirtualStateChanged += OnVirtualStateChanged;
-            _lessonsService.PostMainTimerTicked += OnPostMainTimerTicked;
-        }
-        catch
-        {
-            // 事件订阅失败不应导致插件被禁用。
-        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        HookSettings();
+        HookEvents();
         Refresh();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        UnhookEvents();
+        base.OnDetachedFromVisualTree(e);
     }
 
     private void OnBellMomentReached(object? sender, BellMoment e) => RefreshOnUiThread();
@@ -56,11 +52,64 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
 
     private void OnPostMainTimerTicked(object? sender, EventArgs e) => RefreshOnUiThread();
 
+    private void OnSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        => RefreshOnUiThread();
+
+    /// <summary>
+    /// 订阅必须挂在 attach/detach 上。宿主会长期持有组件实例（换布局时只是从视觉树摘掉），
+    /// 构造期订阅、从不退订会让旧实例一直被 IBellTimeline / ILessonsService 的事件按住，
+    /// 每秒唤醒一次并各自 Post 一次刷新——现场表现就是切过几次布局后主界面越来越卡。
+    /// </summary>
+    private void HookEvents()
+    {
+        try
+        {
+            if (!_eventsHooked)
+            {
+                _bell.MomentReached += OnBellMomentReached;
+                _bell.VirtualStateChanged += OnVirtualStateChanged;
+                _lessonsService.PostMainTimerTicked += OnPostMainTimerTicked;
+                _eventsHooked = true;
+            }
+        }
+        catch
+        {
+            // 事件订阅失败不应导致插件被禁用。
+        }
+        HookSettings();
+    }
+
+    private void UnhookEvents()
+    {
+        try
+        {
+            if (_eventsHooked)
+            {
+                _bell.MomentReached -= OnBellMomentReached;
+                _bell.VirtualStateChanged -= OnVirtualStateChanged;
+                _lessonsService.PostMainTimerTicked -= OnPostMainTimerTicked;
+                _eventsHooked = false;
+            }
+        }
+        catch
+        {
+            // 退订失败只影响本次实例，不影响宿主。
+        }
+        UnhookSettings();
+    }
+
     private void HookSettings()
     {
         if (_settingsHooked || Settings == null) return;
-        Settings.PropertyChanged += (_, _) => RefreshOnUiThread();
+        Settings.PropertyChanged += OnSettingsPropertyChanged;
         _settingsHooked = true;
+    }
+
+    private void UnhookSettings()
+    {
+        if (!_settingsHooked || Settings == null) return;
+        Settings.PropertyChanged -= OnSettingsPropertyChanged;
+        _settingsHooked = false;
     }
 
     private void RefreshOnUiThread() => Dispatcher.UIThread.Post(Refresh);
@@ -69,7 +118,8 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
     {
         try
         {
-            HookSettings();
+            // 只在仍挂在视觉树上时补订阅：宿主可能晚于 attach 才注入 Settings。
+            if (_eventsHooked) HookSettings();
             if (Settings == null) return;
 
             var local = _time.GetCurrentLocalDateTime();

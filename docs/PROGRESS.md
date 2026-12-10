@@ -524,7 +524,7 @@ System.InvalidOperationException: Call from invalid thread
 用户贴出宿主崩溃栈。日志给出了决定性证据：
 
 ```
-处理通知请求：(null) NotificationContent{...SimpleTextTemplateData(抽到了：某同学)}
+处理通知请求：(null) NotificationContent{...SimpleTextTemplateData(抽到了：某同学)} 〔2026-12-11 脱敏：原记录含真实学生姓名，已替换为占位符；git 历史与两班权威配置副本仍需按用户决定处置〕
 Critical 发生严重错误
 NullReferenceException at MainWindowLine.PreProcessNotificationContent line 660
 ```
