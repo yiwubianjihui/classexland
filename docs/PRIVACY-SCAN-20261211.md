@@ -81,16 +81,16 @@
 - 目录级门禁复核（`git status --porcelain --ignored`）：`!! .trae/`、`!! artifacts/`、`!! TestResults/`、
   `!! src/ClassExland/cipx/`、各项目 `bin/`、`obj/` 均被排除，索引内 `.trae` 条目 **0**
   （`git ls-files | grep -c '^\.trae'` = 0，历史上也从未提交过）。
-- **仓库卫生（必修 5）落地**：`.gitignore` 新增整目录忽略 `.trae/`（`:26`，提交 `11510bc`，相对 `8f7f180` 是
+- **仓库卫生（必修 5）落地**：`.gitignore` 新增整目录忽略 `.trae/`（`:26`，提交 `e38afbb`，相对 `f12a163` 是
   **+4 行**：1 空行 + 2 行注释 + 1 行规则，`35fd950..a075cd5`），`git check-ignore -v .trae/mcp.json`
   → `.gitignore:26:.trae/`。该文件含本机绝对路径与 MCP 注册信息，本轮起连同同类文件一起挡在索引外。
   - 订正（第二轮审查 P3-3）：本条目原先写成「由只忽略 `.trae/mcp.json` 改为整目录忽略」，**不成立**。
-    实际核对：`git show 8f7f180:.gitignore` 里 **没有任何 `trae` 规则**（末尾只有 `data/`、`artifacts/`）；
-    `git log --all -S'trae' -- .gitignore` 只有 `11510bc` 一条，`git log --all -S'.trae/mcp.json' -- .gitignore`
+    实际核对：`git show f12a163:.gitignore` 里 **没有任何 `trae` 规则**（末尾只有 `data/`、`artifacts/`）；
+    `git log --all -S'trae' -- .gitignore` 只有 `e38afbb` 一条，`git log --all -S'.trae/mcp.json' -- .gitignore`
     **0 条**——「只忽略单个文件」的规则从未进入任何提交，所以本轮不是「放宽」而是**首次入库**。
     `.trae/mcp.json` 本身也从未被跟踪（`git log --all --diff-filter=A -- .trae` 为空，`git ls-files | grep -c '^\.trae'` = 0），
     它此前只是本机工作区里一个未被忽略、也未被提交的文件。门禁结论不变（索引内仍 0 条 `.trae`）。
-- 本轮工作区改动清单与交付内容完全一致（**12 改 + 6 新 = 18 个文件**，`git diff --name-status 8f7f180..114c026`
+- 本轮工作区改动清单与交付内容完全一致（**12 改 + 6 新 = 18 个文件**，`git diff --name-status f12a163..f17cfa7`
   与 `git diff --stat` 的 `18 files changed, 1143 insertions(+), 37 deletions(-)` 对得上；
   无第三方文件、无临时产物混入）。
   - 订正（第二轮审查 P3-3）：原写「10 改 + 6 新」是漏计，实际修改文件为 12 个——
@@ -113,10 +113,10 @@
   （单测夹具合成值 `test-bearer-token` / `audit-hmac-secret` / `test-update-secret` 等 9 处 + `tools/test_update_endpoint.py:20-21`）
   + 23 处 `possible-name-list` + 1 处 `url-with-credentials`，全部落在既有文件的既有位置——其中
   `docs/PRIVACY-SCAN-20261211.md:14` 那条是**规则说明本身**（表格里写着 `scheme://user:pass@host`，被自己的形态规则捕获），
-  在 `git show 114c026` 的同行同形，属既有误报。已知凭据形态（GitHub token / AWS / 私钥块 /
+  在 `git show f17cfa7` 的同行同形，属既有误报。已知凭据形态（GitHub token / AWS / 私钥块 /
   JWT / Slack / Basic-Auth 头）、手机号、身份证：本轮同样 0 命中。
 - URL / 公网 IP：本轮改动文件 **0 新增**，没有写出任何 `https?://` 或主机地址。脚本的「IP 提及」信息行里
-  `src/ClassExland/Features/Remote/RemoteSyncModule.cs → 2.1.0.1` 是宿主版本号（`git show 114c026` 同文件已存在该行），
+  `src/ClassExland/Features/Remote/RemoteSyncModule.cs → 2.1.0.1` 是宿主版本号（`git show f17cfa7` 同文件已存在该行），
   `2.0.0.x` / `9.0.0.0` 同理是版本串；`47.238.193.61`、`154.201.66.241` 只在 HEAD 已有的历史文档位置出现，位置未变。
   面板入口、FTP/SSH 凭据 0 命中。
 - 目录级门禁：`git status --porcelain --ignored` 复核 `!! artifacts/`、`!! .trae/`、`!! TestResults/`、

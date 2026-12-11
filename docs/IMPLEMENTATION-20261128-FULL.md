@@ -58,7 +58,7 @@
 - 13:27 服务端 6 PHP 部署上线（php -l 全过、chown www）；全配置快照上传成功并验证：
   两台各 6 插件文件 + core（Settings 20KB/194键 + YBH.json + Default/offclass 布局），
   duty 开关与 ClassScale=0.7 正确。
-- 13:29 发版 v1.0.0.18（commit 7c639d6 + f3abc47、tag 已强推最终版）、
+- 13:29 发版 v1.0.0.18（commit c3e8cd7 + 0855494、tag 已强推最终版）、
   cipx SHA256 5a955efd…、cex 1.0.0.18 覆盖本机与两源包 DLL。
 
 ## 待用户现场执行（本机无法代做）
