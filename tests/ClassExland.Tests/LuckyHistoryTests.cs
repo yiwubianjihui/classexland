@@ -23,7 +23,7 @@ public class LuckyHistoryTests
     {
         var list = LuckyHistory.Parse(Json(
             ("2026-11-08 00:45:04", "某同学"),
-            ("2026-10-30 21:57:40", "连抽： 某同学、某同学、某同学")));
+            ("2026-10-30 21:57:40", "连抽： 某同学甲、某同学乙、某同学丙")));
 
         Assert.NotNull(list);
         Assert.Equal(2, list!.Count);
