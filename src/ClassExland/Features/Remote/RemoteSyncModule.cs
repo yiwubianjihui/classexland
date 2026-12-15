@@ -365,9 +365,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
         finally
         {
-            if (entered) _syncGate.Release();
-            _stage = "空闲";
-            lock (_statusGate) { _busy = false; }
+            if (entered)
+            {
+                _stage = "空闲";
+                lock (_statusGate) { _busy = false; }
+                _syncGate.Release();
+            }
         }
     }
 
@@ -409,9 +412,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         }
         finally
         {
-            if (entered) _syncGate.Release();
-            _stage = "空闲";
-            lock (_statusGate) { _busy = false; }
+            if (entered)
+            {
+                _stage = "空闲";
+                lock (_statusGate) { _busy = false; }
+                _syncGate.Release();
+            }
         }
     }
 
@@ -463,7 +469,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _backgroundStarted = true;
             // 循环即使处于停用状态也保持运行，启用开关后无需重启插件即可恢复。
             if (IsOperational(cfg))
-                _ = Task.Run(() => SyncOnceAsync(cfg, token), CancellationToken.None);
+                _ = Task.Run(() => SyncTickAsync(cfg, token, startup: true), CancellationToken.None);
             _ = Task.Run(() => RunPollLoopAsync(token), CancellationToken.None);
             _ = Task.Run(() => RunCommandLoopAsync(token), CancellationToken.None);
         }
@@ -730,8 +736,6 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             // 属于「显式开启核心同步就应当上报一次」的可接受行为（两班均关闭该开关）。
             var remoteHashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteLocalSnapshot.Hash(pair.Value);
-            _state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes);
-            _mergeBase.Save(manifest.Head, remoteFiles);
 
             // 核心配置仍走原有路径（默认关闭）。
             if (cfg.EnableCoreConfigSync)
@@ -743,6 +747,16 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 if (core.HotApplied || core.Results.Any(r => r.Ok))
                     await RefreshCoreRuntimeAsync(ct).ConfigureAwait(false);
                 coreLayoutChanged = core.HotApplied || core.ComponentLayoutsWritten;
+            }
+
+            // 核心配置写入失败会回滚本轮应用。版本和合并基线必须在核心写入成功后推进，
+            // 否则下轮会把已回滚的版本当成已应用，不再重试。
+            _mergeBase.Save(manifest.Head, remoteFiles);
+            if (!_state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes))
+            {
+                report.Add("配置已写入，但同步状态保存失败，下一轮会重试");
+                _audit.Log("state-save-fail", $"version={manifest.Version}", ok: false);
+                return report;
             }
 
             // 快照是直接写文件的，运行时内存里仍是旧值；预备铃必须在这里热生效。

@@ -18,6 +18,8 @@ NO_PREP_BREAKS = {
     ("17:10:00", "17:45:00"),
 }
 REMOTE_COMPONENT_ID = "C4F2A8B1-9D37-4E6A-8B15-2F70D9A3C6E4"
+COUNTDOWN_COMPONENT_ID = "d51b6f4c-7a2e-4d69-9f3b-6c8a1e5d47a2"
+SCHEDULE_COMPONENT_ID = "1db2017d-e374-4bc6-9d57-0b4adf03a6b8"
 
 BUILTIN_SOUNDS = {
     "builtin:我和我的祖国", "builtin:春日影", "builtin:兰亭序", "builtin:冬（维瓦尔第）",
@@ -239,10 +241,52 @@ def verify_room(root: Path, room: str) -> dict:
     if not dinner or dinner.get("StartTime") != "17:05:00" or dinner.get("EndTime") != "17:45:00":
         errors.append("晚间食界面切换应为 17:05-17:45")
     dinner_target = (layout_config.get("Targets", {}) or {}).get("晚间食", {}) or {}
-    if dinner and dinner_target.get("ComponentConfig") != "Default":
-        errors.append("晚间食应使用上课的 Default 界面外观（避免遮挡分享倒计时）")
+    if dinner and dinner_target.get("ComponentConfig") != "dinnerbreak":
+        errors.append("晚间食应使用带课节倒计时的 dinnerbreak 布局")
     if dinner_target.get("Anchors"):
         errors.append("晚间食目标仍保留会提前切换的锚点")
+    dinner_layout = read_json(data / "Config" / "ComponentLayouts" / "dinnerbreak.json")
+    visible_countdowns = 0
+    total_countdowns = 0
+    for line in dinner_layout.get("Lines", []):
+        children = line.get("Children", [])
+        ids = [(child.get("Id") or "").lower() for child in children]
+        total_countdowns += ids.count(COUNTDOWN_COMPONENT_ID)
+        if not line.get("IsVisible", True) or SCHEDULE_COMPONENT_ID not in ids:
+            continue
+        visible_countdowns += sum(
+            component_id == COUNTDOWN_COMPONENT_ID
+            and index > ids.index(SCHEDULE_COMPONENT_ID)
+            and children[index].get("HorizontalAlignment") == 2
+            and not children[index].get("HideOnRule")
+            for index, component_id in enumerate(ids)
+        )
+    if (visible_countdowns, total_countdowns) != (1, 1):
+        errors.append("晚间食布局应在课表同一行右侧放置一个启用的整课节倒计时")
+
+    if room == "19":
+        groups = profile.get("ClassPlanGroups", {})
+        plans = [
+            (plan, slots_by_layout)
+            for plan in profile.get("ClassPlans", {}).values()
+            if groups.get(plan.get("AssociatedGroup"), {}).get("Name") == "志成十九"
+            and plan.get("IsEnabled")
+            and (slots_by_layout := profile.get("TimeLayouts", {}).get(plan.get("TimeLayoutId"), {})).get("Name") == "周六"
+        ]
+        if len(plans) != 1:
+            errors.append(f"志成十九应有一份启用的周六课表，实际 {len(plans)} 份")
+        else:
+            plan, saturday = plans[0]
+            class_slots = [slot for slot in saturday.get("Layouts", []) if slot.get("TimeType") == 0]
+            classes = plan.get("Classes", [])
+            subjects = profile.get("Subjects", {})
+            by_start = {
+                slot["StartTime"]: subjects.get(lesson.get("SubjectId"), {}).get("Name")
+                for slot, lesson in zip(class_slots, classes)
+            }
+            expected = {"10:40:00": "数学", "13:25:00": "英语"}
+            if len(class_slots) != len(classes) or any(by_start.get(start) != name for start, name in expected.items()):
+                errors.append("志成十九周六应为 10:40 数学、13:25 英语")
 
     delay = int(options.get("ClassEndDelaySeconds", 0))
     for end, expected in (("11:57:00", "11:59:00"), ("22:17:00", "22:19:00")):

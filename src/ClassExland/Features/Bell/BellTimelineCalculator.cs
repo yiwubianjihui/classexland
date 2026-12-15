@@ -123,11 +123,26 @@ public static class BellTimelineCalculator
 
             if (isContinuation)
             {
-                result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
-                    slot.Id, slot.Subject, 0)
+                // 三节及以上连堂的中间节：前一节连过来、还要再连下一节。它既不是真的下课，
+                // 也不是新上课段的开始，只发一条「继续上课」让状态保持上课；绝不能生成
+                // ClassEnd——连堂段没有 ClassOnNotice，下课保护无法压制它，会导致第二节
+                // 下课铃误响。只有连堂链的末节才保留这一节真正的下课事件。
+                if (isLinkedEnd)
                 {
-                    StableId = slot.StableId
-                });
+                    result.Add(new BellMoment(At(day, slot.End), BellMomentKind.ConsecutiveContinue,
+                        slot.Id, slot.Subject, 0)
+                    {
+                        StableId = slot.StableId
+                    });
+                }
+                else
+                {
+                    result.Add(new BellMoment(At(day, slot.End + endDelay), BellMomentKind.ClassEnd,
+                        slot.Id, slot.Subject, 0)
+                    {
+                        StableId = slot.StableId
+                    });
+                }
                 AddTutoringSplit(result, slot, options, day);
                 continue;
             }

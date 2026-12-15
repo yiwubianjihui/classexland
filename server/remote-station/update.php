@@ -261,6 +261,9 @@ if (!cx_update_version_ok($latestVersion) || !cx_update_release_ok($target, $lat
 $cohort = $target['cohort'] ?? 'all';
 $cohortAllowed = cx_update_cohort_allowed($cohort, $device);
 $updateAvailable = cx_update_version_compare($current, $latestVersion) < 0;
+// 客户端要求无更新时 latestVersion 与设备当前版本一致（含三段/四段等价版本）。
+// 灰度外或本机领先时不引导降级；通道的真实目标另行保留。
+$effectiveVersion = $cohortAllowed && $updateAvailable ? $latestVersion : $current;
 if (!$cohortAllowed) {
     cx_update_out(200, [
         'ok' => true,
@@ -268,7 +271,8 @@ if (!$cohortAllowed) {
         'channel' => $channelName,
         'device' => $device,
         'currentVersion' => $current,
-        'latestVersion' => $latestVersion,
+        'latestVersion' => $effectiveVersion,
+        'channelLatestVersion' => $latestVersion,
         'minSupportedVersion' => (string)$target['minSupportedVersion'],
         'updateAvailable' => false,
         'downloadPath' => '',
@@ -285,9 +289,9 @@ if (!$cohortAllowed) {
 
 $rollback = [];
 if ($updateAvailable) {
+    // 从目标版本向前取最近三份有效且可访问的版本，不能漏掉本次升级前的当前版本。
     foreach ($versions as $version => $entry) {
         if (!is_string($version) || !cx_update_version_ok($version)
-            || cx_update_version_compare($version, $current) >= 0
             || cx_update_version_compare($version, $latestVersion) >= 0
             || !cx_update_release_ok($entry, $version)
             || !cx_update_cohort_allowed($entry['cohort'] ?? 'all', $device)) {
@@ -308,7 +312,8 @@ cx_update_out(200, [
     'channel' => $channelName,
     'device' => $device,
     'currentVersion' => $current,
-    'latestVersion' => $latestVersion,
+    'latestVersion' => $effectiveVersion,
+    'channelLatestVersion' => $latestVersion,
     'minSupportedVersion' => (string)$target['minSupportedVersion'],
     'updateAvailable' => $updateAvailable,
     'downloadPath' => $updateAvailable ? (string)$target['downloadPath'] : '',

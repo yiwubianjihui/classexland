@@ -65,9 +65,12 @@ public sealed partial class RemoteSyncModule
         }
         finally
         {
-            if (entered) _syncGate.Release();
-            _stage = "空闲";
-            lock (_statusGate) { _busy = false; }
+            if (entered)
+            {
+                _stage = "空闲";
+                lock (_statusGate) { _busy = false; }
+                _syncGate.Release();
+            }
         }
     }
 
@@ -93,8 +96,8 @@ public sealed partial class RemoteSyncModule
         }
     }
 
-    /// <summary>一次轮询：先看服务端，再看本地。任一环节失败只记日志，不让循环退出。</summary>
-    private async Task SyncTickAsync(RemoteConfig cfg, CancellationToken ct)
+    /// <summary>串行执行启动同步或周期检查，并向状态组件报告结果。</summary>
+    private async Task SyncTickAsync(RemoteConfig cfg, CancellationToken ct, bool startup = false)
     {
         var entered = false;
         try
@@ -106,12 +109,28 @@ public sealed partial class RemoteSyncModule
                 return;
             }
             entered = true;
+            if (startup)
+            {
+                _stage = "启动同步";
+                var report = await SyncOnceAsync(cfg, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                SetLast(report);
+                return;
+            }
+
             // 后台轮询不再置 _busy：它每 60 秒占约 2 秒，会让课表右侧每分钟闪一次「同步中」。
             // 界面「同步中」只保留给用户主动触发的同步/检查/上传；本轮进展看审计日志。
             _stage = "自动检查";
             EnsureFingerprintScope(cfg.EnableCoreConfigSync);
 
             var poll = await PollAsync(cfg, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!poll.Ok)
+            {
+                // 清单读取或校验失败时，保留原始错误，本轮不再尝试上传或应用。
+                SetLast(poll);
+                return;
+            }
 
             // 服务端有新提交：交给 SyncOnceAsync 做逐文件三方合并；
             // 本地残留差异由它在上传阶段处理，不再整份预上传。
@@ -163,18 +182,26 @@ public sealed partial class RemoteSyncModule
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             SetLast(poll);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 宿主正在停止。
         }
         catch (Exception ex)
         {
-            _audit.Log("tick-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
+            var detail = RemotePublicData.Redact($"「{_stage}」异常：{ex.GetType().Name}: {ex.Message}", cfg);
+            _audit.Log("tick-exception", detail, ok: false);
+            SetLast(FailureReport(detail));
         }
         finally
         {
-            if (entered) _syncGate.Release();
-            _stage = "空闲";
-            // 不在这里清 _busy：轮询不再置位；而「先释放互斥锁、后置标志」的窗口
-            // 会把紧随其后拿到锁的手动操作的「同步中」抹掉。
+            if (entered)
+            {
+                _stage = "空闲";
+                _syncGate.Release();
+            }
         }
     }
 
