@@ -66,6 +66,38 @@ public class ClassFlowTests
     }
 
     [Fact]
+    public void 三节连堂_中间一节不触发正式下课只在末节保留()
+    {
+        // 第 1 节连第 2 节、第 2 节连第 3 节。中间那节（C2）既不能响正式下课，
+        // 也不能重复弹上课提示；只有末节 C3 保留带延迟的正式下课。
+        var slots = new[]
+        {
+            Break("B0", "10:20", "10:30"),
+            Class(1, "10:30", "11:05", 180),
+            Break("B1", "11:05", "11:20"),
+            Class(2, "11:20", "11:55", 180),
+            Break("B2", "11:55", "12:10"),
+            Class(3, "12:10", "12:45", 180)
+        };
+        var options = new BellTimelineOptions
+        {
+            ConsecutiveResolver = index => index is 1 or 2
+        };
+
+        var moments = BellTimelineCalculator.Build(slots, options, Day);
+
+        // 中间节 C2 绝不能生成 ClassEnd（否则第二节下课铃误响）。
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "C2");
+        // 中间节也不能重复弹正式上课提示。
+        Assert.DoesNotContain(moments, m => m.Kind == BellMomentKind.ClassOnNotice && m.TimeLayoutItemId == "C2");
+        // 末节 C3 保留正式下课，带 120 秒延迟。
+        var end = Assert.Single(moments.Where(m => m.Kind == BellMomentKind.ClassEnd && m.TimeLayoutItemId == "C3"));
+        Assert.Equal(TimeSpan.Parse("12:47"), TimeOf(end.At));
+        // 每个连结点各有一条「继续上课」。
+        Assert.Equal(2, moments.Count(m => m.Kind == BellMomentKind.ConsecutiveContinue));
+    }
+
+    [Fact]
     public void 晚辅导_分段点发提示且不影响正常下课()
     {
         var slots = new[]

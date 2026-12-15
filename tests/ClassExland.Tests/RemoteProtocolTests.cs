@@ -124,6 +124,44 @@ public class RemoteProtocolTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(true, "同步失败并回滚")]
+    [InlineData(false, "拉取清单异常")]
+    public async Task 后台清单失败_保留原始错误且不上传本机差异(bool startup, string expectedMessage)
+    {
+        var root = NewRoot();
+        try
+        {
+            var paths = new PluginPaths(root);
+            var config = SaveConfig(paths);
+            var cfg = config.Load();
+            cfg.AutoUpload = true;
+            // 在创建请求时失败，测试无需监听端口或请求真实服务。
+            cfg.FetchTimeoutSeconds = 0;
+            var state = new RemoteStateStore(paths);
+            var baseline = new Dictionary<string, string>
+            {
+                [ConfigFiles.Bell] = RemoteLocalSnapshot.Hash("{\"interval\":60}")
+            };
+            Assert.True(state.SaveApplied("v1", "etag-1", "head-1", baseline));
+            File.WriteAllText(paths.Get(ConfigFiles.Bell), "{\"interval\":90}");
+            var module = CreateModule(paths, config);
+            var tick = typeof(RemoteSyncModule).GetMethod("SyncTickAsync",
+                BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+            await (Task)tick.Invoke(module, new object[] { cfg, CancellationToken.None, startup })!;
+
+            var status = module.Status;
+            Assert.Equal(SyncState.Failed, status.SyncState);
+            Assert.Contains(expectedMessage, status.LastMessage);
+            Assert.NotNull(status.LastRunAt);
+            Assert.Equal("v1", status.ConfigurationVersion);
+            Assert.Empty(state.LoadUploadAttempt().Hash);
+            Assert.Equal("{\"interval\":90}", File.ReadAllText(paths.Get(ConfigFiles.Bell)));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task 指令失败异常不确认_成功后才去重且重试可执行()
     {

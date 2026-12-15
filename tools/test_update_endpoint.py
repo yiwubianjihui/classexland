@@ -189,6 +189,44 @@ class UpdateEndpointIntegrationTests(unittest.TestCase):
         self.assert_signed(body, headers, status)
         self.assertEqual(json.loads(body)["cohort"], "enrolled")
 
+    def test_no_offer_keeps_current_version_for_existing_client(self):
+        for current, latest, cohort in [
+            ("1.0.0.21", "1.0.0.22", ["QA-other"]),
+            ("1.0.0.23", "1.0.0.22", "all"),
+            ("1.1.0", "1.1.0.0", "all"),
+            ("1.1.0.0", "1.1.0", "all"),
+        ]:
+            with self.subTest(current=current, latest=latest, cohort=cohort):
+                self.channel({latest: self.release(latest, cohort)}, latest)
+                status, headers, body = self.request(current=current, device="QA-test")
+                self.assertEqual(status, 200)
+                self.assert_signed(body, headers)
+                result = json.loads(body)
+                self.assertFalse(result["updateAvailable"])
+                self.assertEqual(result["latestVersion"], current)
+                self.assertEqual(result["channelLatestVersion"], latest)
+                self.assertEqual(result["cohort"], "enrolled" if cohort == "all" else "not-enrolled")
+                self.assertEqual(result["rollback"], [])
+                for field in ("downloadPath", "downloadUrl", "sha256", "size"):
+                    self.assertFalse(result[field])
+
+    def test_rollback_includes_previous_current_but_not_invalid_or_other_cohorts(self):
+        target = "1.0.0.22"
+        versions = {v: self.release(v) for v in (
+            "1.0.0.17", "1.0.0.18", "1.0.0.19", "1.0.0.20", "1.0.0.21", target, "1.0.0.23"
+        )}
+        versions["1.0.0.20"]["cohort"] = ["QA-other"]
+        versions["1.0.0.19"]["sha256"] = "invalid"
+        self.channel(versions, target)
+        status, headers, body = self.request(current="1.0.0.21", device="QA-test")
+        self.assertEqual(status, 200)
+        self.assert_signed(body, headers)
+        result = json.loads(body)
+        self.assertTrue(result["updateAvailable"])
+        self.assertEqual(result["latestVersion"], target)
+        self.assertEqual(result["channelLatestVersion"], target)
+        self.assertEqual([v["version"] for v in result["rollback"]], ["1.0.0.21", "1.0.0.18", "1.0.0.17"])
+
     def test_bad_metadata_is_rejected_and_signed(self):
         versions = {"1.0.0.22": self.release("1.0.0.22")}
         versions["1.0.0.22"]["sha256"] = "bad"
