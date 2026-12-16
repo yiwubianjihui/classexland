@@ -53,6 +53,19 @@ public static class RemoteEndpoints
         return url;
     }
 
+    /// <summary>
+    /// 底层 HTTP 连接的可复用键：服务器地址、代理与超时任一变化都必须重建客户端
+    /// （证书校验与 Host 回退绑定主域名，代理/超时在构造时固定）。相同则可复用 keep-alive 连接。
+    /// </summary>
+    public static string ConnectionKey(RemoteConfig cfg)
+        => string.Join("|",
+            cfg.ServerUrl ?? "",
+            cfg.ActiveServerUrl ?? "",
+            string.Join(",", cfg.BackupServerUrls ?? new List<string>()),
+            (cfg.ProxyMode ?? "").Trim().ToLowerInvariant(),
+            cfg.ProxyUrl ?? "",
+            cfg.FetchTimeoutSeconds.ToString());
+
     public static string? GetFallbackHost(string serverUrl, string primaryServerUrl)
     {
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var backup)

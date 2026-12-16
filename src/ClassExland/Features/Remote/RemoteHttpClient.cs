@@ -38,7 +38,10 @@ internal sealed class RemoteHttpClient : IDisposable
             RemoteCertificatePolicy.Validate(certificate, chain, errors, primaryHost, request.RequestUri?.Host);
         _http = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(cfg.FetchTimeoutSeconds)
+            // 超时由 SendAsync 里每次请求的 linked CTS 控制（.cipx 下载需单独放宽到 >=120s）。
+            // 不能改 HttpClient.Timeout：同一实例发送过请求后再改会抛 InvalidOperationException，
+            // 而指令轮询循环会复用同一个客户端（见 RunCommandLoopAsync）。
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 
@@ -58,15 +61,17 @@ internal sealed class RemoteHttpClient : IDisposable
             {
                 using var request = requestFactory(serverUrl);
                 // 更新包约 3 MB，经 CDN 下载常接近甚至超过 FetchTimeoutSeconds（默认 15 秒）。
-                // 这里给 .cipx 单独放宽超时，避免下载成功一半被 HttpClient 取消，误报"所有地址无法连接"。
+                // 这里给 .cipx 单独放宽超时，避免下载成功一半被取消，误报"所有地址无法连接"。
                 var isPackage = request.RequestUri?.AbsolutePath.EndsWith(".cipx", StringComparison.OrdinalIgnoreCase) == true;
-                _http.Timeout = isPackage
+                var attemptTimeout = isPackage
                     ? TimeSpan.FromSeconds(Math.Max(120, _config.FetchTimeoutSeconds))
                     : TimeSpan.FromSeconds(_config.FetchTimeoutSeconds);
                 var fallbackHost = RemoteEndpoints.GetFallbackHost(serverUrl, _primaryServerUrl);
                 if (!string.IsNullOrEmpty(fallbackHost))
                     request.Headers.Host = fallbackHost;
-                return await _http.SendAsync(request, ct).ConfigureAwait(false);
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(attemptTimeout);
+                return await _http.SendAsync(request, attemptCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {

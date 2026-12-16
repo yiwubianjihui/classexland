@@ -128,6 +128,50 @@ public class RemoteEndpointTests
         Assert.False(RemoteCertificatePolicy.Validate(null, null, SslPolicyErrors.None, "", ""));
     }
 
+    [Fact]
+    public void ConnectionKey_地址代理超时任一变化都需重建客户端()
+    {
+        var baseCfg = RemoteConfig.Sanitize(new RemoteConfig
+        {
+            ServerUrl = "https://classisland.example",
+            ActiveServerUrl = "https://154.201.66.241",
+            FetchTimeoutSeconds = 15
+        });
+        var same = RemoteConfig.Sanitize(new RemoteConfig
+        {
+            ServerUrl = "https://classisland.example/",
+            ActiveServerUrl = "https://154.201.66.241/",
+            FetchTimeoutSeconds = 15
+        });
+        Assert.Equal(RemoteEndpoints.ConnectionKey(baseCfg), RemoteEndpoints.ConnectionKey(same));
+
+        var changedTimeout = RemoteConfig.Sanitize(new RemoteConfig
+        {
+            ServerUrl = "https://classisland.example",
+            ActiveServerUrl = "https://154.201.66.241",
+            FetchTimeoutSeconds = 30
+        });
+        Assert.NotEqual(RemoteEndpoints.ConnectionKey(baseCfg), RemoteEndpoints.ConnectionKey(changedTimeout));
+
+        var changedActive = RemoteConfig.Sanitize(new RemoteConfig
+        {
+            ServerUrl = "https://classisland.example",
+            ActiveServerUrl = "https://47.238.193.61",
+            FetchTimeoutSeconds = 15
+        });
+        Assert.NotEqual(RemoteEndpoints.ConnectionKey(baseCfg), RemoteEndpoints.ConnectionKey(changedActive));
+
+        var proxied = RemoteConfig.Sanitize(new RemoteConfig
+        {
+            ServerUrl = "https://classisland.example",
+            ActiveServerUrl = "https://154.201.66.241",
+            FetchTimeoutSeconds = 15,
+            ProxyMode = "url",
+            ProxyUrl = "http://127.0.0.1:7890"
+        });
+        Assert.NotEqual(RemoteEndpoints.ConnectionKey(baseCfg), RemoteEndpoints.ConnectionKey(proxied));
+    }
+
     private static X509Certificate2 CreateCertificate(string dnsName)
     {
         using var rsa = RSA.Create(2048);

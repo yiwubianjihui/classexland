@@ -469,38 +469,60 @@ public sealed partial class RemoteSyncModule
     /// </summary>
     private async Task RunCommandLoopAsync(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        // 指令每 10 秒轮询一次，旧实现每次 new 一个 HttpClient → 每次都重新 DNS+TCP+TLS 握手。
+        // 教室机经 CDN 时单次握手就可能超过 1 秒，轮询越密越容易撞上 15 秒超时；这里复用同一客户端
+        // 走 keep-alive，仅在服务器地址/代理/超时配置变化时重建。退出时释放。
+        RemoteHttpClient? sharedHttp = null;
+        var sharedKey = "";
+        try
         {
-            var cfg = _configStore.Load();
-            var seconds = cfg.CommandPollSeconds is < 5 or > 3600 ? 10 : cfg.CommandPollSeconds;
-            try
+            while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+                var cfg = _configStore.Load();
+                var seconds = cfg.CommandPollSeconds is < 5 or > 3600 ? 10 : cfg.CommandPollSeconds;
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
 
-            if (!IsOperational(cfg) || !cfg.EnableCommandQueue) continue;
+                if (!IsOperational(cfg) || !cfg.EnableCommandQueue) continue;
 
-            try
-            {
-                await PollCommandsOnceAsync(cfg, ct).ConfigureAwait(false);
+                var key = RemoteEndpoints.ConnectionKey(cfg);
+                if (sharedHttp is null || !string.Equals(sharedKey, key, StringComparison.Ordinal))
+                {
+                    sharedHttp?.Dispose();
+                    sharedHttp = new RemoteHttpClient(cfg);
+                    sharedKey = key;
+                }
+
+                try
+                {
+                    await PollCommandsOnceAsync(cfg, ct, sharedHttp).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _audit.Log("command-poll-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
+                }
             }
-            catch (Exception ex)
-            {
-                _audit.Log("command-poll-exception", $"{ex.GetType().Name}: {ex.Message}", ok: false);
-            }
+        }
+        finally
+        {
+            sharedHttp?.Dispose();
         }
     }
 
-    private async Task PollCommandsOnceAsync(RemoteConfig cfg, CancellationToken ct)
+    private async Task PollCommandsOnceAsync(RemoteConfig cfg, CancellationToken ct, RemoteHttpClient? sharedHttp = null)
     {
         if (!IsOperational(cfg) || !cfg.EnableCommandQueue) return;
         string raw;
         string? headerSignature = null;
-        using (var http = new RemoteHttpClient(cfg))
+        var ownedHttp = sharedHttp is null ? new RemoteHttpClient(cfg) : null;
+        var http = sharedHttp ?? ownedHttp!;
+        try
         {
             using var resp = await http.SendAsync(
                 serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildCommandUrl(cfg, serverUrl)),
@@ -514,6 +536,10 @@ public sealed partial class RemoteSyncModule
             if (resp.Headers.TryGetValues("X-ClassExland-Signature", out var values))
                 headerSignature = values.FirstOrDefault();
             raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ownedHttp?.Dispose();
         }
 
         if (!SafeConfigWriter.IsValidJson(raw)) return;
