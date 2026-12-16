@@ -199,6 +199,12 @@ SyncTickAsync / SyncNowAsync 持 _syncGate
 - **网络路径（立即生效，无需发版）**：让教室机绕开 Cloudflare。
   - 方案 A（推荐，一次覆盖同步 + 插件更新 + 管理页）：Cloudflare 把 `classisland` 记录改为 **DNS only（灰云）**；
     源站证书是 `*.yibianhui.cn`，直连可用。
+  - **已执行（2026-12-17 07:01）**：Cloudflare zone `yibianhui.cn`（`69ec2284…`）记录
+    `classisland.yibianhui.cn A 154.201.66.241`（id `5fb01e24…`）的 `proxied` 由 `true` 改为 `false`（仅 DNS，灰云），
+    其余记录未动。07:02 复核：`223.5.5.5` / `1.1.1.1` DoH 均返回 `154.201.66.241`（TTL 300）；
+    经域名带令牌请求 `manifest.php` / `command.php` 均 200（0.7–3.7 s，非 CF 路径）；
+    服务器设备列表 `last_seen` 立即从 12-14 / 12-16 跳到 **07:01:39（志成十九）/ 07:01:43（二十天骄）**
+    ——两班教室机在改完 DNS 后 30 秒内自动恢复轮询。U 盘 `ActiveServerUrl` 脚本不再需要执行（留作备用）。
   - 方案 B（不动 CF，仅改教室机 `remote.json`）：加 `"ActiveServerUrl": "https://154.201.66.241"`。
     客户端已支持「先试 IP + `Host: classisland.yibianhui.cn`，证书按主域名校验，失败回退原域名」；
     脚本与说明已放 `artifacts/direct-fix-20261217/`，并复制到 U 盘 `H:/ClassExland-直连修复-20261217/`。
