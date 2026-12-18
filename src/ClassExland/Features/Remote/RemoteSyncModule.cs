@@ -784,10 +784,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             report.Ok = true;
 
             // 合并后本机仍有相对远端的差异 → 作为候选上传（base = 远端 head）。
+            // 按 JSON 语义比较：宿主改写转义/键顺序不算本机改动，否则会每次应用后都上传空 diff 待审。
             var localAfter = RemoteLocalSnapshot.ReadAll(_paths);
             var differs = remoteFiles.Any(p =>
                               !localAfter.TryGetValue(p.Key, out var localTextAfter) ||
-                              !string.Equals(localTextAfter, p.Value, StringComparison.Ordinal))
+                              !RemoteLocalSnapshot.SemanticallyEqual(localTextAfter, p.Value))
                           || localAfter.Keys.Any(k => !remoteFiles.ContainsKey(k));
             if (differs)
             {

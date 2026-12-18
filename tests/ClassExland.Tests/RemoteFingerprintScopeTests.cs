@@ -240,6 +240,25 @@ public class RemoteFingerprintScopeTests
                 new RemoteAuditLogger(paths)),
             paths, new ServiceCollection().BuildServiceProvider());
 
+    [Fact]
+    public void SemanticallyEqual_忽略转义空白与键顺序但识别真实改动()
+    {
+        Assert.True(RemoteLocalSnapshot.SemanticallyEqual(
+            "{\"slot\":\"平日 07:40-08:00\",\"prepSeconds\":120,\"enabled\":true}",
+            "{ \"enabled\": true, \"slot\": \"\\u5E73\\u65E5 07:40-08:00\", \"prepSeconds\": 120 }"));
+        Assert.True(RemoteLocalSnapshot.SemanticallyEqual(
+            "{\"a\":1,\"b\":[1,2,{\"c\":3}]}",
+            "{\n  \"b\": [1, 2, {\"c\": 3}],\n  \"a\": 1\n}"));
+        Assert.False(RemoteLocalSnapshot.SemanticallyEqual(
+            "{\"a\":1,\"b\":2}",
+            "{\"a\":1,\"b\":3}"));
+        Assert.False(RemoteLocalSnapshot.SemanticallyEqual(
+            "{\"a\":[1,2]}",
+            "{\"a\":[2,1]}"));
+        Assert.True(RemoteLocalSnapshot.SemanticallyEqual("not json", "not json"));
+        Assert.False(RemoteLocalSnapshot.SemanticallyEqual("not json", "not json "));
+    }
+
     private static string NewRoot()
     {
         var root = Path.Combine(Path.GetTempPath(), "cx-fp-scope-" + Guid.NewGuid().ToString("N"));

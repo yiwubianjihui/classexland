@@ -161,6 +161,23 @@ $message = (string)($payload['message'] ?? '客户端上传');
 $hasCommits = !empty($history['devices'][$deviceName]['commits']);
 $publishedVersion = (string)($state['devices'][$deviceName]['version'] ?? '');
 
+// 上传内容与当前已发布快照语义一致（或只差空白/转义/键顺序）→ 不建待审条目，按成功返回。
+// 人工发布模式下若仍建 pending，管理页只会看到「0 个文件变更」，客户端却被永久标成「待审」。
+// 客户端下次轮询用 base=head 比较时也能凭 200 的 head/version 对齐基线。
+if (cx_flat_semantically_equal($flat, $currentFlat)) {
+    cx_log_request('upload-noop', 200, $deviceName . ' head=' . substr($head, 0, 10));
+    cx_json_out(200, [
+        'ok'        => true,
+        'unchanged' => true,
+        'device'    => $deviceName,
+        'head'      => $head,
+        'version'   => $publishedVersion,
+        'files'     => $pluginKeys,
+        'core'      => $coreResult,
+        'message'   => '内容与当前已发布版本一致，无需进入待审队列',
+    ]);
+}
+
 // review 模式：一律入待审队列，state 一个字节都不改（head/version/manifest 只反映已发布内容）。
 // 同一设备重复上传相同内容时复用已有 pending，返回同一个 pendingId。
 if (cx_publish_mode($config) === 'review') {
@@ -245,6 +262,50 @@ cx_json_out(200, [
  * @param array $publishedFlat 当前已发布的摊平快照，用于生成给管理员看的 diff。
  * @return array{id:string,diff:array,reused:bool}
  */
+/** JSON 值递归排序对象键（保留数组顺序），用于语义等价比对。 */
+function cx_canonicalize_json_value(mixed $value): mixed
+{
+    if (!is_array($value)) return $value;
+    $isList = array_is_list($value);
+    foreach ($value as $k => $v) {
+        $value[$k] = cx_canonicalize_json_value($v);
+    }
+    if (!$isList) ksort($value, SORT_STRING);
+    return $value;
+}
+
+/** 原始 JSON 文本 → 规范化文本；解析失败返回 null。 */
+function cx_canonical_json_text(string $raw): ?string
+{
+    $decoded = json_decode($raw, true);
+    if (json_last_error() !== JSON_ERROR_NONE) return null;
+    $encoded = json_encode(
+        cx_canonicalize_json_value($decoded),
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    );
+    return $encoded === false ? null : $encoded;
+}
+
+/**
+ * 两份摊平快照是否语义相等（JSON 解析后比较，忽略空白、\u 转义与对象键顺序）。
+ * 任一值解析失败时退回逐字节比较。
+ */
+function cx_flat_semantically_equal(array $a, array $b): bool
+{
+    if (count($a) !== count($b)) return false;
+    foreach ($a as $name => $raw) {
+        if (!array_key_exists($name, $b)) return false;
+        $leftRaw = (string)$raw;
+        $rightRaw = (string)$b[$name];
+        if ($leftRaw === $rightRaw) continue;
+        $left = cx_canonical_json_text($leftRaw);
+        $right = cx_canonical_json_text($rightRaw);
+        if ($left === null || $right === null) return false;
+        if ($left !== $right) return false;
+    }
+    return true;
+}
+
 function cx_pending_enqueue(
     array &$history,
     string $device,

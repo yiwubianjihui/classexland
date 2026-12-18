@@ -449,10 +449,19 @@ public sealed partial class RemoteSyncModule
             result.Ok = true;
             result.Version = root.TryGetProperty("version", out var version) ? version.GetString() ?? "" : "";
             result.UploadedAt = DateTimeOffset.Now;
-            result.Message = $"已上传 {result.Files.Count} 个配置（{message}）";
+            var unchanged = root.TryGetProperty("unchanged", out var chg) && chg.ValueKind == JsonValueKind.True;
+            var serverDetail = root.TryGetProperty("message", out var msg) ? msg.GetString() ?? "" : "";
+            result.Message = unchanged
+                ? (string.IsNullOrEmpty(serverDetail) ? "内容与云端一致，无需上传" : serverDetail)
+                : $"已上传 {result.Files.Count} 个配置（{message}）";
             _state.SaveUploaded(result.Head, result.Version, hashes, contentHash);
-            _audit.Log("upload", $"{message} files={result.Files.Count} head={result.Head[..Math.Min(12, result.Head.Length)]}", ok: true);
-            _notifications.NotifySyncCompleted("upload-ok", result.Version, null, contentHash);
+            _audit.Log(unchanged ? "upload-noop" : "upload",
+                unchanged
+                    ? $"{message} head={result.Head[..Math.Min(12, result.Head.Length)]}"
+                    : $"{message} files={result.Files.Count} head={result.Head[..Math.Min(12, result.Head.Length)]}",
+                ok: true);
+            if (!unchanged)
+                _notifications.NotifySyncCompleted("upload-ok", result.Version, null, contentHash);
             return result;
         }
         catch (Exception ex)

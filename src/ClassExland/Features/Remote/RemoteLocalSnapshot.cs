@@ -197,6 +197,29 @@ public static class RemoteLocalSnapshot
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     /// <summary>
+    /// 两份 JSON 是否语义相等（忽略空白、转义写法与键顺序）。
+    /// 宿主/插件会按各自的序列化器改写同一份配置（如 \u 转义与裸中文互换），
+    /// 字节指纹会变但语义没变；同步判定不能用字节差异把这种情况当成「本机有改动」，
+    /// 否则每次应用后都会触发「同步后上传本机差异」，在人工发布模式下变成空 diff 的幽灵待审。
+    /// 任一方解析失败时退回严格的字节比较。
+    /// </summary>
+    public static bool SemanticallyEqual(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.Ordinal)) return true;
+        try
+        {
+            var left = System.Text.Json.Nodes.JsonNode.Parse(a);
+            var right = System.Text.Json.Nodes.JsonNode.Parse(b);
+            return left is not null && right is not null
+                && System.Text.Json.Nodes.JsonNode.DeepEquals(left, right);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 把整份指纹合成一个短哈希。用于「同内容不重复上传」的节流：
     /// review 模式下上传不会推进服务端版本，轮询每隔一分钟就会再次看到「本地脏」，
     /// 没有这个节流就会反复 POST 同样的内容。
