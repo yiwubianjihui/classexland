@@ -38,6 +38,43 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// </summary>
     private readonly SemaphoreSlim _syncGate = new(1, 1);
 
+    /// <summary>
+    /// 进程级共享 HTTP 客户端：轮询、下载、上传、指令、回报都走同一条 keep-alive 连接。
+    /// 教室网络到源站偶发丢包/握手慢，旧实现每个请求新建 HttpClient（每次重新 DNS+TCP+TLS），
+    /// 60 秒一次的清单轮询和 10 秒一次的指令轮询频繁撞上超时；复用后通常只在首次建连，
+    /// 后续请求在同一连接上完成。配置（地址/代理/超时）变化时按 ConnectionKey 重建，旧实例延后释放。
+    /// </summary>
+    private readonly object _httpGate = new();
+    private RemoteHttpClient? _sharedHttp;
+    private string _sharedHttpKey = "";
+    private readonly List<RemoteHttpClient> _retiredHttp = new();
+
+    private RemoteHttpClient AcquireHttp(RemoteConfig cfg)
+    {
+        var key = RemoteEndpoints.ConnectionKey(cfg);
+        lock (_httpGate)
+        {
+            if (_sharedHttp is not null && string.Equals(_sharedHttpKey, key, StringComparison.Ordinal))
+                return _sharedHttp;
+            if (_sharedHttp is not null) _retiredHttp.Add(_sharedHttp);
+            _sharedHttp = new RemoteHttpClient(cfg);
+            _sharedHttpKey = key;
+            return _sharedHttp;
+        }
+    }
+
+    private void DisposeHttpClients()
+    {
+        lock (_httpGate)
+        {
+            _sharedHttp?.Dispose();
+            _sharedHttp = null;
+            _sharedHttpKey = "";
+            foreach (var http in _retiredHttp) http.Dispose();
+            _retiredHttp.Clear();
+        }
+    }
+
     /// <summary>当前阶段，仅用于超时/错误消息定位（不做精确同步）。</summary>
     private volatile string _stage = "空闲";
 
@@ -489,6 +526,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             _lifetime?.Dispose();
             _lifetime = null;
             _backgroundStarted = false;
+            DisposeHttpClients();
         }
         catch { /* 忽略 */ }
         return Task.CompletedTask;
@@ -559,11 +597,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             // 1) 下载（https + Bearer + 超时）
             string raw;
             string? headerSignature = null;
-            using (var http = new RemoteHttpClient(cfg))
+            var http = AcquireHttp(cfg);
+            using (var resp = await http.SendAsync(
+                serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
+                ct).ConfigureAwait(false))
             {
-                using var resp = await http.SendAsync(
-                    serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
-                    ct).ConfigureAwait(false);
                 var url = resp.RequestMessage?.RequestUri?.ToString() ?? "";
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -841,11 +879,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
         {
             string raw;
             string? headerSignature = null;
-            using (var http = new RemoteHttpClient(cfg))
+            var http = AcquireHttp(cfg);
+            using (var resp = await http.SendAsync(
+                serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
+                ct).ConfigureAwait(false))
             {
-                using var resp = await http.SendAsync(
-                    serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl)),
-                    ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
                     var hint = await DescribeHttpFailureAsync(resp, ct).ConfigureAwait(false);
@@ -1104,7 +1142,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
 
         try
         {
-            using var http = new RemoteHttpClient(cfg);
+            var http = AcquireHttp(cfg);
             using var resp = await http.SendAsync(
                 serverUrl => BuildRequest(cfg, RemoteEndpoints.BuildManifestUrl(cfg, serverUrl, listDevices: true)),
                 ct).ConfigureAwait(false);
