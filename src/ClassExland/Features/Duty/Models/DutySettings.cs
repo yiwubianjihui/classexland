@@ -21,6 +21,9 @@ public sealed class DutySettings : ObservableRecipient
     private int _overlayDurationSeconds = 15;
     private bool _enableClassEndReminder = true;
     private bool _enableTtsSpeech;
+    private bool _enableReminderSound;
+    private string _reminderSoundPath = "builtin:冰冰冰";
+    private double _reminderSoundVolume = 0.8;
     private string _reminderTitle = "值日提醒";
     private string _reminderTemplate = "{items}";
     private bool _showSlotBadge = true;
@@ -140,6 +143,46 @@ public sealed class DutySettings : ObservableRecipient
         {
             if (value == _enableTtsSpeech) return;
             _enableTtsSpeech = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// 值日提醒音效：弹出值日提醒时用与预备铃相同的音效库播一段提示音。默认关。
+    /// </summary>
+    public bool EnableReminderSound
+    {
+        get => _enableReminderSound;
+        set
+        {
+            if (value == _enableReminderSound) return;
+            _enableReminderSound = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>值日提醒音效路径：<c>builtin:名称</c>（内置铃声库）、相对配置目录路径或绝对路径。</summary>
+    public string ReminderSoundPath
+    {
+        get => _reminderSoundPath;
+        set
+        {
+            var text = value ?? "";
+            if (text == _reminderSoundPath) return;
+            _reminderSoundPath = text;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>值日提醒音效音量（0-1）。</summary>
+    public double ReminderSoundVolume
+    {
+        get => _reminderSoundVolume;
+        set
+        {
+            var v = Math.Clamp(value, 0d, 1d);
+            if (Math.Abs(v - _reminderSoundVolume) < 0.0001) return;
+            _reminderSoundVolume = v;
             OnPropertyChanged();
         }
     }

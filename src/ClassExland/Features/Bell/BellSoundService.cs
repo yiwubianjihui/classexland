@@ -169,6 +169,39 @@ public sealed class BellSoundService
             _settings.PreNoticeSoundPath,
             _paths.ConfigDirectory);
 
+    /// <summary>
+    /// 按配置路径播放一段声音（内置铃声库 <c>builtin:名称</c>、相对配置目录路径或绝对路径）。
+    /// 供值日提醒等其它模块复用同一个音效库；开关由调用方决定，
+    /// 路径为空、文件不存在或宿主无音频服务时静默返回，绝不抛异常。
+    /// </summary>
+    public void PlayConfigured(string? configuredPath, double volume, string what)
+    {
+        try
+        {
+            var path = configuredPath?.Trim();
+            if (string.IsNullOrEmpty(path)) return;
+            var vol = (float)Math.Clamp(volume, 0d, 1d);
+            if (BuiltInBellSounds.TryParse(path, out var builtIn))
+            {
+                PlayEmbedded(builtIn, vol, what);
+                return;
+            }
+
+            var resolved = BellSoundPathResolver.Resolve(path, _paths.ConfigDirectory);
+            if (string.IsNullOrEmpty(resolved) || !File.Exists(resolved))
+            {
+                _logger.LogInformation("未找到{What}文件：{Path}，跳过播放。", what, resolved ?? path);
+                return;
+            }
+
+            PlayFile(resolved, vol, what);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "播放{What}失败，已忽略。", what);
+        }
+    }
+
     private void PlayCurrent()
     {
         var configured = BellSoundRandomizer.Pick(

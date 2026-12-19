@@ -16,6 +16,10 @@ public static class BellRegistration
         services.AddSingleton<BellProfileWriter>();
         services.AddSingleton<BellSoundService>();
 
+        // 下课横幅抑制：patch 宿主通知入口，去掉宿主「下课提醒」的 OverlayContent，保留课间休息遮罩。
+        services.AddSingleton<ClassOffBannerSuppressor>();
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<ClassOffBannerSuppressor>());
+
         // 同一实例同时作为 IBellTimeline 与其他模块的 IHostedService。
         services.AddSingleton<BellTimelineService>();
         services.AddSingleton<IBellTimeline>(sp => sp.GetRequiredService<BellTimelineService>());

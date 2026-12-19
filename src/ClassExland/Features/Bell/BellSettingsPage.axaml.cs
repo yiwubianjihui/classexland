@@ -53,6 +53,7 @@ public partial class BellSettingsPage : SettingsPageBase
         {
             EnableBellCheck.IsChecked = _settings.EnableBell;
             HostOverrideCheck.IsChecked = _settings.EnableHostStateOverride;
+            SuppressClassOffBannerCheck.IsChecked = _settings.SuppressClassOffBanner;
             PrepSecondsBox.Text = _settings.DefaultPrepSeconds.ToString();
             ClassEndDelayBox.Text = _settings.ClassEndDelaySeconds.ToString();
             PreNoticeLeadBox.Text = _settings.PreNoticeLeadSeconds.ToString();
@@ -97,6 +98,12 @@ public partial class BellSettingsPage : SettingsPageBase
                 ? "失败，已自动降级为虚拟状态"
                 : "未启用";
         PatchStatusText.Text = $"宿主状态覆盖：{status}";
+        var bannerStatus = ClassOffBannerSuppressor.IsPatched
+            ? "已启用（去掉下课横幅，保留课间休息遮罩）"
+            : ClassOffBannerSuppressor.LastPatchFailed
+                ? "失败，已跳过（仍会显示横幅）"
+                : "未启用";
+        BannerSuppressStatusText.Text = $"下课横幅抑制：{bannerStatus}";
     }
 
     /// <summary>
@@ -209,6 +216,7 @@ public partial class BellSettingsPage : SettingsPageBase
         {
             _settings.EnableBell = EnableBellCheck.IsChecked == true;
             _settings.EnableHostStateOverride = HostOverrideCheck.IsChecked == true;
+            _settings.SuppressClassOffBanner = SuppressClassOffBannerCheck.IsChecked == true;
             _settings.DefaultPrepSeconds = Math.Clamp(ParseInt(PrepSecondsBox.Text, 120), 0, 3600);
             _settings.ClassEndDelaySeconds = Math.Clamp(ParseInt(ClassEndDelayBox.Text, 120), 0, 300);
             _settings.PreNoticeLeadSeconds = Math.Clamp(ParseInt(PreNoticeLeadBox.Text, 60), 0, 600);

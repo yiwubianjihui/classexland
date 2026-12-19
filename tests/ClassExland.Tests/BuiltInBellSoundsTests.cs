@@ -7,12 +7,12 @@ namespace ClassExland.Tests;
 public sealed class BuiltInBellSoundsTests
 {
     [Fact]
-    public void 内置铃声包含全部十三个指定名称()
+    public void 内置铃声包含全部十五个指定名称()
     {
         Assert.Equal(
-            ["我和我的祖国", "春日影", "兰亭序", "冬（维瓦尔第）", "晨曲", "晴天", "月茶会", "江南", "爱在西元前", "相遇天使", "轻飘飘时间", "雨（久石让）", "书店女孩"],
+            ["我和我的祖国", "春日影", "兰亭序", "冬（维瓦尔第）", "晨曲", "晴天", "月茶会", "江南", "爱在西元前", "相遇天使", "轻飘飘时间", "雨（久石让）", "书店女孩", "发如雪", "冰冰冰"],
             BuiltInBellSounds.All.Select(sound => sound.Name));
-        Assert.Equal(13, BuiltInBellSounds.All.Count);
+        Assert.Equal(15, BuiltInBellSounds.All.Count);
         Assert.Equal("builtin:春日影", BuiltInBellSounds.GetPath("春日影"));
     }
 
@@ -40,7 +40,8 @@ public sealed class BuiltInBellSoundsTests
     public static TheoryData<string> AllNames => new()
     {
         "我和我的祖国", "春日影", "兰亭序", "冬（维瓦尔第）", "晨曲", "晴天",
-        "月茶会", "江南", "爱在西元前", "相遇天使", "轻飘飘时间", "雨（久石让）", "书店女孩"
+        "月茶会", "江南", "爱在西元前", "相遇天使", "轻飘飘时间", "雨（久石让）", "书店女孩",
+        "发如雪", "冰冰冰"
     };
 
     [Theory]
@@ -54,7 +55,8 @@ public sealed class BuiltInBellSoundsTests
         var header = new byte[3];
         Assert.Equal(3, stream.Read(header));
         Assert.Equal("ID3", Encoding.ASCII.GetString(header));
-        Assert.True(stream.Length > 70_000);
+        // 内置铃声多为完整副歌；「冰冰冰」是 32 KB 的短提示音，下限放到 20 KB。
+        Assert.True(stream.Length > 20_000);
     }
 
     [Fact]

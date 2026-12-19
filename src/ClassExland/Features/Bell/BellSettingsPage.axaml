@@ -11,6 +11,8 @@
                     <CheckBox x:Name="EnableBellCheck" Content="启用预备铃时间轴" />
                     <CheckBox x:Name="HostOverrideCheck" Content="Harmony 宿主状态覆盖（实验性，失败自动降级）" />
                     <TextBlock x:Name="PatchStatusText" Text="宿主状态覆盖：未检测" Opacity="0.7" />
+                    <CheckBox x:Name="SuppressClassOffBannerCheck" Content="下课后不显示横幅（保留课间休息遮罩，由宿主通知入口拦截）" />
+                    <TextBlock x:Name="BannerSuppressStatusText" Text="下课横幅抑制：未检测" Opacity="0.7" />
     
                     <TextBlock Text="默认提前量（秒）" />
                     <TextBox x:Name="PrepSecondsBox" Width="160" HorizontalAlignment="Left" />

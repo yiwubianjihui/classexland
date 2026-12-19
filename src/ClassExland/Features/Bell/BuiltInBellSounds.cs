@@ -20,7 +20,9 @@ public static class BuiltInBellSounds
         new("相遇天使", "ClassExland.Assets.Sounds.XiangYuTianShi.mp3"),
         new("轻飘飘时间", "ClassExland.Assets.Sounds.QingPiaoPiaoShiJian.mp3"),
         new("雨（久石让）", "ClassExland.Assets.Sounds.YuJiuShiRang.mp3"),
-        new("书店女孩", "ClassExland.Assets.Sounds.ShuDianNvHai.mp3")
+        new("书店女孩", "ClassExland.Assets.Sounds.ShuDianNvHai.mp3"),
+        new("发如雪", "ClassExland.Assets.Sounds.FaRuXue.mp3"),
+        new("冰冰冰", "ClassExland.Assets.Sounds.BingBingBing.mp3")
     ];
 
     public static IReadOnlyList<BuiltInBellSound> All => Sounds;

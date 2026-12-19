@@ -3,6 +3,7 @@ using ClassIsland.Core.Abstractions.Services.NotificationProviders;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Models.Notification;
 using ClassExland.Contracts;
+using ClassExland.Features.Bell;
 using ClassExland.Features.ClassFlow;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Popups;
@@ -28,6 +29,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
     private readonly DutyService _dutyService;
     private readonly ActivityService _activityService;
     private readonly DutyPopupCoordinator _popup;
+    private readonly BellSoundService _sound;
     private readonly IBellTimeline _bell;
     private readonly ILessonsService _lessons;
     private readonly IExactTimeService _time;
@@ -46,6 +48,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         DutyService dutyService,
         ActivityService activityService,
         DutyPopupCoordinator popup,
+        BellSoundService sound,
         IBellTimeline bell,
         ILessonsService lessons,
         IExactTimeService time,
@@ -57,6 +60,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
         _dutyService = dutyService;
         _activityService = activityService;
         _popup = popup;
+        _sound = sound;
         _bell = bell;
         _lessons = lessons;
         _time = time;
@@ -205,6 +209,10 @@ public sealed class DutyReminderProvider : NotificationProviderBase
             CloseActive();
             _popup.Close();
             _popup.Show(view, body, DutyReminderText.ResolveTitle(_duty));
+            // 值日提醒音效：与预备铃共用同一个音效库（builtin:名称 / 配置目录相对路径 / 绝对路径）。
+            // 弹出值日卡片的同时播放，设置页「测试值日提醒」也会响。
+            if (_duty.EnableReminderSound)
+                _sound.PlayConfigured(_duty.ReminderSoundPath, _duty.ReminderSoundVolume, "值日提醒音效");
             // 只补语音、不显示横幅：宿主在 Duration <= 0 时不播横幅，语音也不触发，
             // 所以这条请求目前实际不会出声；修它要给横幅正时长（会与右下角弹窗重叠），留待定夺。
             if (_duty.EnableTtsSpeech)

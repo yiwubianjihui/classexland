@@ -167,6 +167,7 @@ public sealed partial class BellSettings : ObservableRecipient
     private int _lunchBreakMinutes = 60;
     private int _longBreakToleranceMinutes = 5;
     private bool _enableClassPrepare = true;
+    private bool _suppressClassOffBanner = true;
     private int _classPrepareLeadSeconds = 60;
     private List<BellSlotConfig> _slots = new();
 
@@ -301,6 +302,16 @@ public sealed partial class BellSettings : ObservableRecipient
     {
         get => _preNoticeVolume;
         set => SetAndSave(ref _preNoticeVolume, Math.Clamp(value, 0d, 1d));
+    }
+
+    /// <summary>
+    /// 下课后是否去掉宿主「下课提醒」的横幅（OverlayContent），只保留「课间休息」等遮罩与大屏提示。
+    /// 默认开启：下课后不再弹「本节…下节课是…」横幅。由 Harmony 在宿主通知入口拦截。
+    /// </summary>
+    public bool SuppressClassOffBanner
+    {
+        get => _suppressClassOffBanner;
+        set => SetAndSave(ref _suppressClassOffBanner, value);
     }
 
     /// <summary>
@@ -511,6 +522,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _lunchBreakMinutes = 60;
         _longBreakToleranceMinutes = 5;
         _enableClassPrepare = true;
+        _suppressClassOffBanner = true;
         _classPrepareLeadSeconds = 60;
     }
 
@@ -686,6 +698,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _lunchBreakMinutes = Math.Clamp(loaded.LunchBreakMinutes, 1, 600);
         _longBreakToleranceMinutes = Math.Clamp(loaded.LongBreakToleranceMinutes, 0, 120);
         _enableClassPrepare = loaded.EnableClassPrepare;
+        _suppressClassOffBanner = loaded.SuppressClassOffBanner;
         _classPrepareLeadSeconds = Math.Clamp(loaded.ClassPrepareLeadSeconds, 0, 600);
     }
 
@@ -726,7 +739,8 @@ public sealed partial class BellSettings : ObservableRecipient
                 LunchBreakMinutes = _lunchBreakMinutes,
                 LongBreakToleranceMinutes = _longBreakToleranceMinutes,
                 EnableClassPrepare = _enableClassPrepare,
-                ClassPrepareLeadSeconds = _classPrepareLeadSeconds
+                ClassPrepareLeadSeconds = _classPrepareLeadSeconds,
+                SuppressClassOffBanner = _suppressClassOffBanner
             };
             File.WriteAllText(_optionsPath, JsonSerializer.Serialize(options, JsonOptions));
         }
@@ -763,5 +777,6 @@ public sealed partial class BellSettings : ObservableRecipient
         public int LongBreakToleranceMinutes { get; set; } = 5;
         public bool EnableClassPrepare { get; set; } = true;
         public int ClassPrepareLeadSeconds { get; set; } = 60;
+        public bool SuppressClassOffBanner { get; set; } = true;
     }
 }

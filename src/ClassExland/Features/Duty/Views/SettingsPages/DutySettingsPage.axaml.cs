@@ -9,6 +9,7 @@ using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Shared;
 using ClassExland.Contracts;
+using ClassExland.Features.Bell;
 using ClassExland.Features.Duty.Migration;
 using ClassExland.Features.Duty.Models;
 using ClassExland.Features.Duty.Reminders;
@@ -27,6 +28,8 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
     private readonly DutyService _duty;
     private readonly ActivityService _activity;
     private readonly MigrationService _migration;
+    private readonly BellSoundService _sound;
+    private bool _loadingReminderSound;
 
     private DutyPlan? _selectedPlan;
     private SpecialActivity? _selectedActivity;
@@ -47,14 +50,16 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
 
     public new event PropertyChangedEventHandler? PropertyChanged;
 
-    public DutySettingsPage(DutyService duty, ActivityService activity, MigrationService migration)
+    public DutySettingsPage(DutyService duty, ActivityService activity, MigrationService migration, BellSoundService sound)
     {
         _duty = duty;
         _activity = activity;
         _migration = migration;
+        _sound = sound;
         InitializeComponent();
         DataContext = this;
         IsVisible = DutyFeaturePolicy.IsSettingsPageVisible(Settings);
+        PopulateReminderSounds();
 
         SelectedPlan = duty.Settings.Plans.FirstOrDefault();
         SelectedActivity = activity.Settings.Activities.FirstOrDefault();
@@ -409,6 +414,57 @@ public partial class DutySettingsPage : SettingsPageBase, INotifyPropertyChanged
         => IAppHost.TryGetService<IEnumerable<IHostedService>>()
             ?.OfType<DutyReminderProvider>()
             .FirstOrDefault();
+
+    // ---- 值日提醒音效（与预备铃共用同一个内置音效库） ----
+
+    private void PopulateReminderSounds()
+    {
+        foreach (var sound in BuiltInBellSounds.All)
+            ReminderSoundCombo.Items.Add(new ComboBoxItem
+            {
+                Content = sound.Name,
+                Tag = BuiltInBellSounds.GetPath(sound.Name)
+            });
+        SelectReminderSound();
+    }
+
+    private void SelectReminderSound()
+    {
+        _loadingReminderSound = true;
+        try
+        {
+            ReminderSoundCombo.SelectedIndex = 0;
+            for (var i = 0; i < ReminderSoundCombo.Items.Count; i++)
+            {
+                if (ReminderSoundCombo.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag as string, Settings.ReminderSoundPath, StringComparison.Ordinal))
+                {
+                    ReminderSoundCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _loadingReminderSound = false;
+        }
+    }
+
+    private void ReminderSoundCombo_OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingReminderSound) return;
+        if (ReminderSoundCombo.SelectedItem is ComboBoxItem item && item.Tag is string path)
+            Settings.ReminderSoundPath = path;
+    }
+
+    private void ButtonTestReminderSound_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _sound.PlayConfigured(Settings.ReminderSoundPath, Settings.ReminderSoundVolume, "值日提醒音效");
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
 
     // ---- 特殊活动 ----
 
