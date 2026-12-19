@@ -91,6 +91,11 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
         var command = (r.Command ?? "").Trim().ToLowerInvariant();
         if (command.Length == 0) return Fail(ExitCodes.Validation, "缺少命令名");
 
+        // 高级控制默认关闭：只有本机 remote.json 明确 EnableAdvancedControl=true 才允许 advanced.* 命令。
+        if (CommandNames.IsAdvanced(command) && !AdvancedControlEnabled())
+            return Fail(ExitCodes.Security,
+                $"高级控制未启用：{command} 需要在本机 remote.json 中设置 EnableAdvancedControl=true（默认关闭）。未执行。");
+
         if (CommandNames.IsWrite(command) && !r.Apply && !r.DryRun)
             return Fail(ExitCodes.Security,
                 $"写操作 {command} 必须显式 --yes 执行，或 --dry-run 预览差异。未做任何更改。");
@@ -165,6 +170,7 @@ public sealed partial class CommandDispatcher : ICommandDispatcher
             CommandNames.Lucky.Announce => WriteLuckyAnnounceAsync(r, ct),
             CommandNames.Lucky.Push => WriteLuckyPushAsync(r, ct),
             CommandNames.Profile.Switch => WriteProfileSwitchAsync(r, ct),
+            CommandNames.Advanced.Exec => WriteAdvancedExecAsync(r, ct),
 
             _ => Task.FromResult(Fail(ExitCodes.Validation, $"未知命令：{command}"))
         };

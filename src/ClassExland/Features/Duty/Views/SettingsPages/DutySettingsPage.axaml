@@ -20,10 +20,10 @@
                           IsChecked="{Binding Settings.Enabled}"/>
         </StackPanel>
 
-        <TabControl Grid.Row="1">
+        <ScrollViewer Grid.Row="1">
+            <StackPanel Spacing="10">
             <!-- Tab 1：值日表 -->
-            <TabItem Header="值日表">
-                <ScrollViewer>
+            <Expander Header="值日表" IsExpanded="False">
                     <StackPanel Spacing="10" Margin="4,8,4,16">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="当前值日表" VerticalAlignment="Center"/>
@@ -81,12 +81,10 @@
                         <TextBlock Text="{Binding ValidationHint}" Foreground="#E81123" TextWrapping="Wrap"
                                    IsVisible="{Binding HasValidationHint}"/>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+            </Expander>
 
             <!-- Tab 2：时段与显示 -->
-            <TabItem Header="时段与显示">
-                <ScrollViewer>
+            <Expander Header="时段与显示" IsExpanded="False">
                     <StackPanel Spacing="10" Margin="4,8,4,16">
                         <TextBlock Text="时段（当前值日表）" FontWeight="Bold"/>
                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -131,12 +129,10 @@
                             <Button Content="测试活动提醒" Click="ButtonTestActivity_OnClick"/>
                         </StackPanel>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+            </Expander>
 
             <!-- Tab 3：特殊活动 -->
-            <TabItem Header="特殊活动">
-                <ScrollViewer>
+            <Expander Header="特殊活动" IsExpanded="False">
                     <StackPanel Spacing="10" Margin="4,8,4,16">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="活动" VerticalAlignment="Center"/>
@@ -185,12 +181,10 @@
                         </Grid>
                         <TextBlock Text="{Binding ActivityNamesText}" TextWrapping="Wrap" Opacity="0.75"/>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+            </Expander>
 
             <!-- Tab 4：导入导出 -->
-            <TabItem Header="导入导出">
-                <ScrollViewer>
+            <Expander Header="导入导出" IsExpanded="False">
                     <StackPanel Spacing="10" Margin="4,8,4,16">
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="从 DutyList / DutyRoster / 试写作业 / lrs2187.duty 的配置文件导入。只读旧文件，追加到现有配置；同名冲突会列出差异供你选择。"/>
@@ -242,19 +236,17 @@
                             <TextBox Width="340" Text="{Binding Settings.LuckyPickerNamesFile}"/>
                         </StackPanel>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+            </Expander>
 
             <!-- Tab 5：诊断 -->
-            <TabItem Header="诊断">
-                <ScrollViewer>
+            <Expander Header="诊断" IsExpanded="False">
                     <StackPanel Spacing="10" Margin="4,8,4,16">
                         <TextBlock Text="{Binding DiagnosticText}" TextWrapping="Wrap"/>
                         <TextBlock Text="轮换日历预览（未来 21 天）" FontWeight="Bold"/>
                         <TextBlock Text="{Binding PreviewText}" TextWrapping="Wrap"/>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-        </TabControl>
+            </Expander>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </ci:SettingsPageBase>

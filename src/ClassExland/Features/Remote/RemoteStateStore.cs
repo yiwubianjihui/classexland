@@ -115,8 +115,11 @@ public sealed class RemoteStateStore
                 doc.ServerHead = head;
                 if (localHashes is not null) doc.LocalHashes = new Dictionary<string, string>(localHashes);
                 doc.LastConflict = "";
+                // 应用新版本后整条待审记录都失效：指纹、登记时服务端版本、待审 id 一并清掉，
+                // 避免后续复用时残留的旧 pendingId 被误判为「服务端复用了同一条待审」。
                 doc.PendingUploadHash = "";
                 doc.PendingServerVersion = "";
+                doc.PendingUploadId = "";
                 return Write(doc);
             }
             catch { return false; }

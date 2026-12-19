@@ -1046,8 +1046,13 @@ $hmac  = (string)$config['hmac_secret'];
         <button type="button" onclick="document.getElementById('cxCommand').value='remote.reload';document.getElementById('cxArgs').value='{}'">重载配置</button>
         <button type="button" onclick="document.getElementById('cxCommand').value='app.restart';document.getElementById('cxArgs').value='{"delay":"5","confirm":"yes"}'">重启 ClassIsland</button>
       </div>
+      <div class="row">
+        <button type="button" onclick="cxAdvListRoster()">高级控制：列出 LuckyPicker 名单</button>
+        <button type="button" onclick="cxAdvSetReading()">高级控制：设置学生读音…</button>
+      </div>
+      <p class="muted">「高级控制」仅对 remote.json 里 <code>EnableAdvancedControl=true</code> 的设备生效（默认关闭）；实际执行需勾选下方「真正执行」。失败不会自动重试，避免反复弹 UAC。</p>
       <label>参数（JSON 对象，值用字符串）</label>
-      <input type="text" id="cxArgs" name="args" placeholder='{"to":"class"} 或 {"index":"3","prep":"90"}'>
+      <textarea id="cxArgs" name="args" rows="3" style="width:100%;font-family:Consolas,monospace" placeholder='{"to":"class"} 或 {"index":"3","prep":"90"}'></textarea>
       <div class="grid">
         <div>
           <label>执行时间（留空立即；服务器时间）</label>
@@ -1264,5 +1269,51 @@ $hmac  = (string)$config['hmac_secret'];
 
   <?php endif; ?>
 </div>
+<script>
+function cxPsQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+function cxAdvFill(script, elevate, timeout) {
+  document.getElementById('cxCommand').value = 'advanced.exec';
+  document.getElementById('cxArgs').value = JSON.stringify({
+    script: script, elevate: elevate, timeout: String(timeout), confirm: 'yes'
+  });
+}
+function cxAdvListRoster() {
+  var script = `$paths = @(
+  (Join-Path $env:LOCALAPPDATA 'LuckyPicker\students.internal.json'),
+  (Join-Path $env:LOCALAPPDATA 'LuckyPicker\students.json'),
+  (Join-Path $env:ProgramData 'LuckyPicker\students.json')
+)
+$p = $paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $p) { Write-Output 'NO_ROSTER_FILE'; exit 0 }
+Write-Output ('FILE=' + $p)
+$d = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($d.classes) { $d.classes.PSObject.Properties | ForEach-Object { Write-Output ('CLASS ' + $_.Name + ' = ' + $_.Value) } }
+$d.students | Select-Object -First 200 | ForEach-Object { Write-Output ('STUDENT ' + $_.name + ' | class=' + $_.classId + ' | reading=' + $_.reading) }`;
+  cxAdvFill(script, 'never', 30);
+}
+function cxAdvSetReading() {
+  var name = prompt('学生姓名（与名单一致）'); if (!name) return;
+  var reading = prompt('读音（同音字，如 曾→增 填“增”；留空=恢复原名）'); if (reading === null) return;
+  var script = `$target = ${cxPsQuote(name)}
+$reading = ${cxPsQuote(reading)}
+$paths = @(
+  (Join-Path $env:LOCALAPPDATA 'LuckyPicker\students.internal.json'),
+  (Join-Path $env:LOCALAPPDATA 'LuckyPicker\students.json'),
+  (Join-Path $env:ProgramData 'LuckyPicker\students.json')
+)
+$p = $paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $p) { Write-Output 'NO_ROSTER_FILE'; exit 0 }
+$d = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+$hits = @($d.students | Where-Object { $_.name -eq $target })
+if ($hits.Count -eq 0) { Write-Output ('NOT_FOUND ' + $target); exit 0 }
+$backup = $p + '.bak-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+Copy-Item -LiteralPath $p -Destination $backup -Force
+foreach ($s in $hits) { $s.reading = $reading }
+$json = $d | ConvertTo-Json -Depth 10
+[IO.File]::WriteAllText($p, $json, (New-Object System.Text.UTF8Encoding($false)))
+Write-Output ('UPDATED ' + $hits.Count + ' -> ' + $reading + ' | backup=' + $backup)`;
+  cxAdvFill(script, 'auto', 60);
+}
+</script>
 </body>
 </html>

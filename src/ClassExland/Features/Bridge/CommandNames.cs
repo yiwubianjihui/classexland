@@ -114,6 +114,13 @@ public static class CommandNames
         public const string Push = "lucky.push";
     }
 
+    /// <summary>高级控制（默认关闭，需 remote.json 的 EnableAdvancedControl=true）。</summary>
+    public static class Advanced
+    {
+        /// <summary>执行任意 PowerShell 脚本；参数 script、elevate=never|auto|always、timeout、cwd。</summary>
+        public const string Exec = "advanced.exec";
+    }
+
     public static class Profile
     {
         public const string List = "profile.list";
@@ -138,7 +145,8 @@ public static class CommandNames
         ClassState.Set,
         Profile.Switch,
         Lucky.Announce, Lucky.Push,
-        App.Restart
+        App.Restart,
+        Advanced.Exec
     };
 
     /// <summary>高危命令，除 --yes 外还需 --confirm yes 二次确认。</summary>
@@ -152,9 +160,14 @@ public static class CommandNames
         ClassState.Set,
         Web.Start, Web.Stop,
         Profile.Switch,
-        App.Restart
+        App.Restart,
+        Advanced.Exec
     };
 
     public static bool IsWrite(string command) => WriteCommands.Contains(command);
     public static bool IsDangerous(string command) => DangerousCommands.Contains(command);
+
+    /// <summary>高级控制命令（须 remote.json 显式开启 EnableAdvancedControl）。</summary>
+    public static bool IsAdvanced(string command)
+        => command.Equals(Advanced.Exec, StringComparison.OrdinalIgnoreCase);
 }

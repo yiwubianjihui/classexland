@@ -84,6 +84,14 @@ public sealed class RemoteConfig
     /// <summary>是否执行远程指令队列（经 ICommandDispatcher，与 CLI 共用命令层）。</summary>
     public bool EnableCommandQueue { get; set; } = true;
 
+    /// <summary>
+    /// 高级控制开关（默认关闭，高风险）：允许通过命令队列下发 <c>advanced.exec</c>
+    /// 以 PowerShell 脚本操作设备，并可按需请求 Windows 管理员权限（UAC）。
+    /// 仅用于明确信任的教室机（如调整 LuckyPicker 名单读音、整理设备文件）；
+    /// 面向公众的默认配置始终为 false，未开启时所有 advanced.* 命令一律拒绝。
+    /// </summary>
+    public bool EnableAdvancedControl { get; set; } = false;
+
     public LoopbackWebConfig Loopback { get; set; } = new();
 
     public static RemoteConfig Sanitize(RemoteConfig? raw)

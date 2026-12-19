@@ -6,84 +6,97 @@
         <StackPanel Margin="16" Spacing="10">
             <TextBlock Text="预备铃与虚拟课堂状态" FontSize="18" FontWeight="SemiBold" />
 
-            <CheckBox x:Name="EnableBellCheck" Content="启用预备铃时间轴" />
-            <CheckBox x:Name="HostOverrideCheck" Content="Harmony 宿主状态覆盖（实验性，失败自动降级）" />
-            <TextBlock x:Name="PatchStatusText" Text="宿主状态覆盖：未检测" Opacity="0.7" />
-
-            <TextBlock Text="默认提前量（秒）" />
-            <TextBox x:Name="PrepSecondsBox" Width="160" HorizontalAlignment="Left" />
-
-            <TextBlock Text="下课延迟 D（秒，0-300）" />
-            <TextBox x:Name="ClassEndDelayBox" Width="160" HorizontalAlignment="Left" />
-
-            <TextBlock Text="预告提前量（秒，相对预备铃）" />
-            <TextBox x:Name="PreNoticeLeadBox" Width="160" HorizontalAlignment="Left" />
-
-            <TextBlock Text="预告溢出前一课间的处理" />
-            <ComboBox x:Name="OverflowCombo" Width="240" HorizontalAlignment="Left">
-                <ComboBoxItem Content="裁剪到课间中点" />
-                <ComboBoxItem Content="跳过预告" />
-                <ComboBoxItem Content="保持原时间" />
-            </ComboBox>
-
-            <TextBlock Text="启动补发窗口（秒）· 已停用" Opacity="0.6" />
-            <TextBox x:Name="MakeupWindowBox" Width="160" HorizontalAlignment="Left" IsEnabled="False" />
-            <TextBlock Text="1.0.0.22 起启动/唤醒只按当前时刻推导状态，不再补发历史铃声；此项保留仅为兼容旧配置。"
-                       Opacity="0.55" FontSize="12" TextWrapping="Wrap" MaxWidth="420" />
-
-            <Separator />
-
-            <TextBlock Text="铃声（走宿主声音通道）" FontWeight="SemiBold" />
-            <CheckBox x:Name="EnableSoundCheck" Content="预备铃播放声音" />
-            <TextBlock Text="内置铃声" />
-            <ComboBox x:Name="SoundBuiltInCombo" Width="240" HorizontalAlignment="Left"
-                      SelectionChanged="SoundBuiltInCombo_OnSelectionChanged">
-                <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
-            </ComboBox>
-            <StackPanel x:Name="SoundCustomPanel" Spacing="6" IsVisible="False">
-                <TextBlock Text="铃声文件路径（自定义时填写）" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBox x:Name="SoundPathBox" Width="300" HorizontalAlignment="Left" />
-                    <Button x:Name="ButtonPickSound" Content="选择文件" Width="90" Click="ButtonPickSound_OnClick" />
-                    <Button x:Name="ButtonTestSound" Content="试听" Width="90" Click="ButtonTestSound_OnClick" />
+            <Expander Header="基本设置（开关与默认提前量）" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <CheckBox x:Name="EnableBellCheck" Content="启用预备铃时间轴" />
+                    <CheckBox x:Name="HostOverrideCheck" Content="Harmony 宿主状态覆盖（实验性，失败自动降级）" />
+                    <TextBlock x:Name="PatchStatusText" Text="宿主状态覆盖：未检测" Opacity="0.7" />
+    
+                    <TextBlock Text="默认提前量（秒）" />
+                    <TextBox x:Name="PrepSecondsBox" Width="160" HorizontalAlignment="Left" />
+    
+                    <TextBlock Text="下课延迟 D（秒，0-300）" />
+                    <TextBox x:Name="ClassEndDelayBox" Width="160" HorizontalAlignment="Left" />
+    
+                    <TextBlock Text="预告提前量（秒，相对预备铃）" />
+                    <TextBox x:Name="PreNoticeLeadBox" Width="160" HorizontalAlignment="Left" />
+    
+                    <TextBlock Text="预告溢出前一课间的处理" />
+                    <ComboBox x:Name="OverflowCombo" Width="240" HorizontalAlignment="Left">
+                        <ComboBoxItem Content="裁剪到课间中点" />
+                        <ComboBoxItem Content="跳过预告" />
+                        <ComboBoxItem Content="保持原时间" />
+                    </ComboBox>
+    
+                    <TextBlock Text="启动补发窗口（秒）· 已停用" Opacity="0.6" />
+                    <TextBox x:Name="MakeupWindowBox" Width="160" HorizontalAlignment="Left" IsEnabled="False" />
+                    <TextBlock Text="1.0.0.22 起启动/唤醒只按当前时刻推导状态，不再补发历史铃声；此项保留仅为兼容旧配置。"
+                               Opacity="0.55" FontSize="12" TextWrapping="Wrap" MaxWidth="420" />
                 </StackPanel>
-            </StackPanel>
-            <TextBlock Text="音量（0-1）" />
-            <TextBox x:Name="VolumeBox" Width="160" HorizontalAlignment="Left" />
-            <CheckBox x:Name="RandomSoundCheck" Content="随机播放铃声与提示音（每次从候选池随机选一段）" />
-            <TextBlock Text="随机候选池：builtin:名称 或文件路径，逗号分隔；留空表示全部内置铃声。"
-                       Opacity="0.7" TextWrapping="Wrap" />
-            <TextBox x:Name="RandomSoundPoolBox" Width="420" HorizontalAlignment="Left" />
+            </Expander>
 
             <Separator />
-
-            <TextBlock Text="预备铃前提示音（预备铃前 60 秒单独播一段）" FontWeight="SemiBold" />
-            <TextBlock Text="只对有预备铃的节次生效：到「预备铃前 60 秒」播这段音，不切界面、不替代预备铃本身。"
-                       Opacity="0.7" TextWrapping="Wrap" />
-            <CheckBox x:Name="PreNoticeSoundCheck" Content="启用预备铃前提示音" />
-            <CheckBox x:Name="TenMinutePreNoticeCheck"
-                      Content="10 分钟课间也播放预备铃前提醒（默认关闭）" />
-            <TextBlock Text="此选项只控制预备铃前 1 分钟的独立提醒；10 分钟课间的预备铃仍按原时间响。"
-                       Opacity="0.7" TextWrapping="Wrap" />
-            <TextBlock Text="内置提示音" />
-            <ComboBox x:Name="PreNoticeBuiltInCombo" Width="240" HorizontalAlignment="Left"
-                      SelectionChanged="PreNoticeBuiltInCombo_OnSelectionChanged">
-                <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
-            </ComboBox>
-            <StackPanel x:Name="PreNoticeCustomPanel" Spacing="6" IsVisible="False">
-                <TextBlock Text="提示音文件路径（相对路径按插件配置目录，例如 sounds/pre-notice.mp3）" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBox x:Name="PreNoticeSoundPathBox" Width="280" HorizontalAlignment="Left" />
-                    <Button x:Name="ButtonPickPreNotice" Content="选择文件" Width="90" Click="ButtonPickPreNotice_OnClick" />
-                    <Button x:Name="ButtonTestPreNotice" Content="试听提示音" Width="110"
-                            Click="ButtonTestPreNotice_OnClick" />
+            <Expander Header="铃声与随机播放" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <Separator />
+    
+                    <TextBlock Text="铃声（走宿主声音通道）" FontWeight="SemiBold" />
+                    <CheckBox x:Name="EnableSoundCheck" Content="预备铃播放声音" />
+                    <TextBlock Text="内置铃声" />
+                    <ComboBox x:Name="SoundBuiltInCombo" Width="240" HorizontalAlignment="Left"
+                              SelectionChanged="SoundBuiltInCombo_OnSelectionChanged">
+                        <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
+                    </ComboBox>
+                    <StackPanel x:Name="SoundCustomPanel" Spacing="6" IsVisible="False">
+                        <TextBlock Text="铃声文件路径（自定义时填写）" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBox x:Name="SoundPathBox" Width="300" HorizontalAlignment="Left" />
+                            <Button x:Name="ButtonPickSound" Content="选择文件" Width="90" Click="ButtonPickSound_OnClick" />
+                            <Button x:Name="ButtonTestSound" Content="试听" Width="90" Click="ButtonTestSound_OnClick" />
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock Text="音量（0-1）" />
+                    <TextBox x:Name="VolumeBox" Width="160" HorizontalAlignment="Left" />
+                    <CheckBox x:Name="RandomSoundCheck" Content="随机播放铃声与提示音（每次从候选池随机选一段）" />
+                    <TextBlock Text="随机候选池：builtin:名称 或文件路径，逗号分隔；留空表示全部内置铃声。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                    <TextBox x:Name="RandomSoundPoolBox" Width="420" HorizontalAlignment="Left" />
                 </StackPanel>
-            </StackPanel>
-            <TextBlock Text="音量（0-1，留空或超范围按 0.8 处理）" />
-            <TextBox x:Name="PreNoticeVolumeBox" Width="160" HorizontalAlignment="Left" />
+            </Expander>
 
             <Separator />
+            <Expander Header="预备铃前提示音" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <Separator />
+    
+                    <TextBlock Text="预备铃前提示音（预备铃前 60 秒单独播一段）" FontWeight="SemiBold" />
+                    <TextBlock Text="只对有预备铃的节次生效：到「预备铃前 60 秒」播这段音，不切界面、不替代预备铃本身。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                    <CheckBox x:Name="PreNoticeSoundCheck" Content="启用预备铃前提示音" />
+                    <CheckBox x:Name="TenMinutePreNoticeCheck"
+                              Content="10 分钟课间也播放预备铃前提醒（默认关闭）" />
+                    <TextBlock Text="此选项只控制预备铃前 1 分钟的独立提醒；10 分钟课间的预备铃仍按原时间响。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                    <TextBlock Text="内置提示音" />
+                    <ComboBox x:Name="PreNoticeBuiltInCombo" Width="240" HorizontalAlignment="Left"
+                              SelectionChanged="PreNoticeBuiltInCombo_OnSelectionChanged">
+                        <ComboBoxItem Content="自定义（使用下方路径）" Tag="" />
+                    </ComboBox>
+                    <StackPanel x:Name="PreNoticeCustomPanel" Spacing="6" IsVisible="False">
+                        <TextBlock Text="提示音文件路径（相对路径按插件配置目录，例如 sounds/pre-notice.mp3）" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBox x:Name="PreNoticeSoundPathBox" Width="280" HorizontalAlignment="Left" />
+                            <Button x:Name="ButtonPickPreNotice" Content="选择文件" Width="90" Click="ButtonPickPreNotice_OnClick" />
+                            <Button x:Name="ButtonTestPreNotice" Content="试听提示音" Width="110"
+                                    Click="ButtonTestPreNotice_OnClick" />
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock Text="音量（0-1，留空或超范围按 0.8 处理）" />
+                    <TextBox x:Name="PreNoticeVolumeBox" Width="160" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Expander>
 
+            <Separator />
             <Expander Header="高级规则（可自定义，适用于不同学校）" IsExpanded="False">
                 <StackPanel Spacing="6" Margin="0,8,0,0">
                     <TextBlock Text="按课间时长：默认 10 分钟→2 分钟、15 分钟→3 分钟；规则可改。"
@@ -111,61 +124,72 @@
             </Expander>
 
             <Separator />
-
-            <TextBlock Text="每节课提前量（单独调整）" FontWeight="SemiBold" />
-            <TextBlock Text="表格显示按课间时长计算的实际值（10 分钟→120、15 分钟→180；-1 表示无预备铃）；勾选「单独设置」可改为固定秒数。"
-                       Opacity="0.7" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="ButtonReloadSlots" Content="从课表刷新" Width="110" Click="ButtonReloadSlots_OnClick" />
-                <Button x:Name="ButtonApplySlots" Content="应用每节课设置" Width="140" Click="ButtonApplySlots_OnClick" />
-            </StackPanel>
-            <!-- 不使用 DataGrid：宿主没有加载 Avalonia.Controls.DataGrid 的主题，DataGrid 会渲染成空白。
-                 用 ItemsControl 画一张同样的表，任何主题下都能正常显示。 -->
-            <Border BorderThickness="1" BorderBrush="#33808080" CornerRadius="6" Height="260">
-                <ScrollViewer>
-                    <StackPanel>
-                        <Grid ColumnDefinitions="*,96,120" Margin="10,8,10,6">
-                            <TextBlock Text="课次" FontWeight="SemiBold" Opacity="0.8" />
-                            <TextBlock Grid.Column="1" Text="单独设置" FontWeight="SemiBold" Opacity="0.8"
-                                       HorizontalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Text="提前量（秒）" FontWeight="SemiBold" Opacity="0.8" />
-                        </Grid>
-                        <Border Height="1" Background="#33808080" />
-                        <ItemsControl x:Name="SlotList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid ColumnDefinitions="*,96,120" Margin="10,5">
-                                        <TextBlock Text="{Binding Display}" VerticalAlignment="Center"
-                                                   TextWrapping="Wrap" FontSize="13" />
-                                        <CheckBox Grid.Column="1" HorizontalAlignment="Center"
-                                                  IsChecked="{Binding UseOverride, Mode=TwoWay}" />
-                                        <TextBox Grid.Column="2" FontSize="13" Padding="6,3"
-                                                 Text="{Binding PrepText, Mode=TwoWay}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+            <Expander Header="每节课提前量（单独调整）" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <Separator />
+    
+                    <TextBlock Text="每节课提前量（单独调整）" FontWeight="SemiBold" />
+                    <TextBlock Text="表格显示按课间时长计算的实际值（10 分钟→120、15 分钟→180；-1 表示无预备铃）；勾选「单独设置」可改为固定秒数。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="ButtonReloadSlots" Content="从课表刷新" Width="110" Click="ButtonReloadSlots_OnClick" />
+                        <Button x:Name="ButtonApplySlots" Content="应用每节课设置" Width="140" Click="ButtonApplySlots_OnClick" />
                     </StackPanel>
-                </ScrollViewer>
-            </Border>
+                    <!-- 不使用 DataGrid：宿主没有加载 Avalonia.Controls.DataGrid 的主题，DataGrid 会渲染成空白。
+                         用 ItemsControl 画一张同样的表，任何主题下都能正常显示。 -->
+                    <Border BorderThickness="1" BorderBrush="#33808080" CornerRadius="6" Height="260">
+                        <ScrollViewer>
+                            <StackPanel>
+                                <Grid ColumnDefinitions="*,96,120" Margin="10,8,10,6">
+                                    <TextBlock Text="课次" FontWeight="SemiBold" Opacity="0.8" />
+                                    <TextBlock Grid.Column="1" Text="单独设置" FontWeight="SemiBold" Opacity="0.8"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="提前量（秒）" FontWeight="SemiBold" Opacity="0.8" />
+                                </Grid>
+                                <Border Height="1" Background="#33808080" />
+                                <ItemsControl x:Name="SlotList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnDefinitions="*,96,120" Margin="10,5">
+                                                <TextBlock Text="{Binding Display}" VerticalAlignment="Center"
+                                                           TextWrapping="Wrap" FontSize="13" />
+                                                <CheckBox Grid.Column="1" HorizontalAlignment="Center"
+                                                          IsChecked="{Binding UseOverride, Mode=TwoWay}" />
+                                                <TextBox Grid.Column="2" FontSize="13" Padding="6,3"
+                                                         Text="{Binding PrepText, Mode=TwoWay}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+            </Expander>
 
             <Separator />
+            <Expander Header="档案一键配置" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <Separator />
+    
+                    <TextBlock Text="档案一键配置（先预览，确认后写入，可回滚）" FontWeight="SemiBold" />
+                    <TextBlock Text="仅写入我方附加设置与宿主内置上课提醒开关，不触碰其他字段。"
+                               Opacity="0.7" TextWrapping="Wrap" />
+                    <Button x:Name="ButtonPreview" Content="生成预览" Width="110" Click="ButtonPreview_OnClick" />
+                    <ListBox x:Name="PreviewList" MaxHeight="220">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding SlotDisplay}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="ButtonApply" Content="确认写入" Width="110" Click="ButtonApply_OnClick" />
+                        <Button x:Name="ButtonRollback" Content="回滚" Width="90" Click="ButtonRollback_OnClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
 
-            <TextBlock Text="档案一键配置（先预览，确认后写入，可回滚）" FontWeight="SemiBold" />
-            <TextBlock Text="仅写入我方附加设置与宿主内置上课提醒开关，不触碰其他字段。"
-                       Opacity="0.7" TextWrapping="Wrap" />
-            <Button x:Name="ButtonPreview" Content="生成预览" Width="110" Click="ButtonPreview_OnClick" />
-            <ListBox x:Name="PreviewList" MaxHeight="220">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding SlotDisplay}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="ButtonApply" Content="确认写入" Width="110" Click="ButtonApply_OnClick" />
-                <Button x:Name="ButtonRollback" Content="回滚" Width="90" Click="ButtonRollback_OnClick" />
-            </StackPanel>
 
             <Button x:Name="ButtonSave" Content="保存设置" Width="110" Click="ButtonSave_OnClick" />
             <TextBlock x:Name="StatusText" Text="" Opacity="0.8" TextWrapping="Wrap" />

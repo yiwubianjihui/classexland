@@ -4,6 +4,22 @@
 
 ## [未发布]
 
+## [1.1.0.2] - 2026-12-20
+
+### 新增
+
+- **高级控制（默认关闭，高风险）**：`remote.json` 新增 `EnableAdvancedControl`（默认 `false`）。开启后可通过远程命令队列下发 `advanced.exec` 执行脚本，支持 `elevate=never|auto|always` 在需要时请求 Windows 管理员权限（UAC），用于调整 LuckyPicker 名单读音、整理教室机文件等；关闭时一律拒绝。失败不自动重试，避免反复弹 UAC。管理页新增「列出 LuckyPicker 名单」「设置学生读音」两个预设按钮（写前自动备份名单）。
+
+### 修复
+
+- **核心配置同步可用**：`Settings.json` 上传前按 `AllowedSettingKeys` 白名单投影，真实教室配置中的 `UpdateArtifactHash`、`Debug*` 等本机/敏感键不再导致整份上传被拒绝；冲突检测仍以本机完整文件哈希为准。这解决了打开 `EnableCoreConfigSync` 后每次自动上传失败的问题。
+- `SaveApplied` 同时清空 `PendingUploadId`，避免残留 id 造成「复用同一条待审」误判。
+- 远程指令队列中的高级控制命令失败时也会 ack 并记录结果，不再每 10 秒重试。
+
+### 界面
+
+- 六个设置页内部的长内容全部收进默认折叠的 `Expander` 分组；值日页原有 5 个 TabControl 选项卡改为折叠分组，风格与 ExtraIsland 主设置一致。
+
 ## [1.1.0.1] - 2026-12-18
 
 ### 修复

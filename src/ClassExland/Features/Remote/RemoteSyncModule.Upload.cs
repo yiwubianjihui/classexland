@@ -231,9 +231,12 @@ public sealed partial class RemoteSyncModule
             return result;
         }
 
-        // C2：上传方向的敏感键过滤。命中即整份拒绝，绝不把 Settings.json 里的 token 上传。
+        // C2：上传方向的敏感键过滤。Settings.json 只上传允许远程修改的白名单键投影，
+        // 本机调试/更新/凭据类字段不离开设备（原样上传会被整份拒绝导致开启核心同步后每次上传失败）。
         coreFiles.TryGetValue(RemoteLocalSnapshot.CoreSettingsKey, out var settingsEntry);
-        var settingsText = settingsEntry?.Text ?? "";
+        var settingsText = settingsEntry is null
+            ? ""
+            : CoreConfigPolicy.SanitizeSettingsForUpload(settingsEntry.Text);
         var settingsHash = settingsEntry?.Hash ?? "";
         var otherCoreTexts = coreFiles
             .Where(p => !string.Equals(p.Key, RemoteLocalSnapshot.CoreSettingsKey, StringComparison.Ordinal))
@@ -584,7 +587,7 @@ public sealed partial class RemoteSyncModule
         }
 
         var done = new HashSet<string>(_state.LoadAppliedCommandIds(), StringComparer.Ordinal);
-        var succeeded = new List<string>();
+        var acked = new List<string>();
         var outcomes = new List<RemoteCommandOutcome>();
         foreach (var command in commands)
         {
@@ -606,14 +609,17 @@ public sealed partial class RemoteSyncModule
                 _audit.Log("command", $"{command.Command}: {result.Message}", ok: result.Ok);
                 outcomes.Add(NewOutcome(command, result.Ok, result.Message, SanitizeCommandData(result.Data, cfg)));
                 // 只有 dispatcher 明确成功才确认。失败/异常保留在服务端队列，下轮重试。
+                // 例外：高级控制命令（如 advanced.exec）失败也不重试——否则每 10 秒重复执行/弹 UAC。
+                var nonRetryable = CommandNames.IsAdvanced(command.Command);
                 if (result.Ok)
                 {
                     if (!_state.MarkCommandApplied(command.Id)) report.FailedCommandCount++;
-                    else succeeded.Add(command.Id);
+                    else acked.Add(command.Id);
                 }
                 else
                 {
                     report.FailedCommandCount++;
+                    if (nonRetryable) acked.Add(command.Id);
                 }
             }
             catch (Exception ex)
@@ -622,13 +628,15 @@ public sealed partial class RemoteSyncModule
                 report.Add($"指令 {command.Command} 异常：{ex.Message}");
                 _audit.Log("command-exception", $"{command.Command}: {ex.Message}", ok: false);
                 outcomes.Add(NewOutcome(command, false, $"异常：{ex.GetType().Name}: {ex.Message}", null));
+                if (CommandNames.IsAdvanced(command.Command)) acked.Add(command.Id);
             }
         }
 
         // 执行成功必须回报服务端，否则指令会一直挂在队列里（管理页永远显示待执行）。
-        // 失败结果也一起回传：服务端会记 attempts 和 last_result，但不会把指令从队列删掉。
-        if (succeeded.Count > 0 || outcomes.Count > 0)
-            await AckCommandsAsync(cfg, succeeded, outcomes, ct).ConfigureAwait(false);
+        // 失败结果也一起回传：服务端会记 attempts 和 last_result，但不会把指令从队列删掉
+        //（高级控制命令例外，失败也 ack 以免重复执行/反复弹 UAC）。
+        if (acked.Count > 0 || outcomes.Count > 0)
+            await AckCommandsAsync(cfg, acked, outcomes, ct).ConfigureAwait(false);
     }
 
     private static RemoteCommandOutcome NewOutcome(

@@ -159,6 +159,42 @@ public static class CoreConfigPolicy
         return PolicyResult.Pass();
     }
 
+    /// <summary>
+    /// 上传方向：把本机 Settings.json 收窄为「允许远程修改的白名单键」投影。
+    ///
+    /// 宿主的真实 Settings.json 必然含 Debug* / UpdateArtifactHash / IsDebugEnabled 等仅本机字段，
+    /// 原样上传会被 <see cref="ValidateOutgoingCore"/> 整份拒绝——这正是打开核心同步后每次上传
+    /// 都失败的原因。远端应用本来也只合并 <see cref="AllowedSettingKeys"/>（见
+    /// <see cref="MergeAllowed"/> 与 SettingsServiceBridge），因此上传前只保留白名单键：
+    /// 非白名单本机字段（含调试/更新/凭据类键）永不外传；<c>settingsBaseHash</c> 仍用本机完整
+    /// Settings.json 的字节哈希，保证远端回来时冲突检测仍能命中本机真实文件。
+    /// </summary>
+    public static string SanitizeSettingsForUpload(string settingsJson)
+    {
+        try
+        {
+            if (!IsObject(settingsJson)) return "{}";
+            var local = JsonNode.Parse(settingsJson) as JsonObject;
+            if (local is null) return "{}";
+            var filtered = new JsonObject();
+            foreach (var allowed in AllowedSettingKeys)
+            {
+                foreach (var pair in local)
+                {
+                    if (!pair.Key.Equals(allowed, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (pair.Value is null) continue;
+                    filtered[pair.Key] = pair.Value.DeepClone();
+                    break;
+                }
+            }
+            return filtered.ToJsonString();
+        }
+        catch
+        {
+            return "{}";
+        }
+    }
+
     private static string? FindForbiddenKeyInText(string json)
     {
         try
