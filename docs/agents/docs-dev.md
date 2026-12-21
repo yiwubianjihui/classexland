@@ -5,7 +5,7 @@
 ## 2026-11-19 · 启动
 
 - 已读：DESIGN.md / DECISIONS.md / PROGRESS.md / TODO.md / README.md / manifest.yml / ClassExland.csproj / Contracts.cs / PluginPaths.cs / Plugin.cs / CLI Program.cs。
-- 关键基线：插件 ID `yibianhui.classexland`、入口 `ClassExland.dll`、API `2.0.0.0`、版本 `1.0.0.0`、MIT；仓库 `yiwubianjihui/classexland`。
+- 关键基线：插件 ID `yibianhui.classexland`、入口 `ClassExland.dll`、API `2.0.0.0`、版本 `1.0.0.0`、MITNC-1.0；仓库 `yiwubianjihui/classexland`。
 - 契约确认：配置文件名来自 `Contracts.ConfigFiles`（bell/duty/activities/layout/remote/bridge/classisland-snapshot）；配置目录由 `PluginConfigFolder` 提供。
 - 可见差异（待与 team-lead 核实）：DESIGN §6.1 写审计日志为 `cli-audit.log`，而 `PluginPaths.AuditLogPath` 为 `audit.log`；文档中按「配置目录下的审计日志（当前实现为 audit.log）」表述，不写死 DESIGN 的文件名。
 - 待办：README / CONFIGURATION / MIGRATION / REMOTE-SYNC / CLI / CHANGELOG×2 / CONTRIBUTING / build.yml。

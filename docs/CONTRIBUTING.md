@@ -5,7 +5,7 @@
 - 仓库：`yiwubianjihui/classexland`
 - 插件 ID：`yibianhui.classexland`；入口程序集：`ClassExland.dll`；目标 API：`2.0.0.0`；版本：`1.0.0.0`。
 - 技术栈：.NET 8 / Avalonia / ClassIsland.PluginSdk 2.0.0.* / `.cipx`。
-- 许可：MIT。
+- 许可：MITNC-1.0（MIT + NO CLAUDE，禁止 Anthropic 及其关联方与 Claude 系列产品使用）。
 
 ## 文档索引
 

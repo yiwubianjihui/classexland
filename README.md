@@ -6,7 +6,7 @@ ClassIsland 插件：**贴着现有课表长出来的"上课自动化"整合包*
 
 - 插件 ID：`yibianhui.classexland`
 - 适用：ClassIsland 2.1.x · .NET 8 · Windows
-- 许可：[MIT](LICENSE)
+- 许可：[MITNC-1.0](LICENSE)（MIT + NO CLAUDE）
 
 ## 功能一览
 

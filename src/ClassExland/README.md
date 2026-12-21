@@ -13,4 +13,4 @@ ClassIsland 插件：可配置预备铃、值日表与下课后展示、特殊�
 
 ## 许可
 
-MIT
+MITNC-1.0（MIT + NO CLAUDE）

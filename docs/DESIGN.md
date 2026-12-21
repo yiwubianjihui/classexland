@@ -285,7 +285,7 @@ ClassIsland.Plugin.ClassExland/
 │   └── ClassExland.csproj
 ├── src/ClassExland.Cli/              # CLI 项目（独立可执行，不打包进 cipx）
 ├── tests/                            # 纯逻辑单测：RotationCalculator / BellTimeline / 迁移器
-├── LICENSE (MIT)  README.md  CHANGELOG.md  CONTRIBUTING.md  .gitignore
+├── LICENSE (MITNC-1.0)  README.md  CHANGELOG.md  CONTRIBUTING.md  .gitignore
 └── ClassExland.sln
 ```
 
