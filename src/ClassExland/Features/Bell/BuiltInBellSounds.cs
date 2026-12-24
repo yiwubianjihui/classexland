@@ -9,7 +9,14 @@ public static class BuiltInBellSounds
     private static readonly BuiltInBellSound[] Sounds =
     [
         new("我和我的祖国", "ClassExland.Assets.Sounds.WoHeWoDeZuGuo.mp3"),
-        new("春日影", "ClassExland.Assets.Sounds.ChunRiYing.mp3"),
+        new("春日影（MyGO!!!!!）", "ClassExland.Assets.Sounds.ChunRiYing.mp3"),
+        new("春日影（CRYCHIC）", "ClassExland.Assets.Sounds.ChunRiYingCrychic.mp3"),
+        new("枫", "ClassExland.Assets.Sounds.Feng.mp3"),
+        new("红尘客栈", "ClassExland.Assets.Sounds.HongChenKeZhan.mp3"),
+        new("希望与梦想之原", "ClassExland.Assets.Sounds.XiWangYuMengXiangZhiYuan.mp3"),
+        new("打上花火", "ClassExland.Assets.Sounds.DaShangHuaHuo.mp3"),
+        new("反乌托邦", "ClassExland.Assets.Sounds.FanWuTuoBang.mp3"),
+        new("The Magnificent Seven", "ClassExland.Assets.Sounds.TheMagnificentSeven.mp3"),
         new("兰亭序", "ClassExland.Assets.Sounds.LanTingXu.mp3"),
         new("冬（维瓦尔第）", "ClassExland.Assets.Sounds.DongVivaldi.mp3"),
         new("晨曲", "ClassExland.Assets.Sounds.ChenQu.mp3"),
@@ -29,12 +36,19 @@ public static class BuiltInBellSounds
 
     public static string GetPath(string name) => Prefix + name;
 
+    /// <summary>旧显示名的兼容别名：1.1.0.4 把「春日影」改名为「春日影（MyGO!!!!!）」，旧配置仍可解析。</summary>
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
+    {
+        ["春日影"] = "春日影（MyGO!!!!!）"
+    };
+
     public static bool TryParse(string? configuredPath, out BuiltInBellSound sound)
     {
         var path = configuredPath?.Trim();
         if (path is not null && path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
         {
             var name = path[Prefix.Length..];
+            if (Aliases.TryGetValue(name, out var aliased)) name = aliased;
             foreach (var candidate in Sounds)
             {
                 if (string.Equals(candidate.Name, name, StringComparison.Ordinal))
@@ -47,6 +61,16 @@ public static class BuiltInBellSounds
 
         sound = null!;
         return false;
+    }
+
+    /// <summary>把配置里的内置路径或文件路径转成用于提示展示的曲名。</summary>
+    public static string DisplayNameOf(string? configuredPath)
+    {
+        var path = configuredPath?.Trim();
+        if (string.IsNullOrEmpty(path)) return "";
+        if (TryParse(path, out var sound)) return sound.Name;
+        try { return Path.GetFileNameWithoutExtension(path.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)); }
+        catch { return path; }
     }
 
     public static Stream OpenRead(BuiltInBellSound sound)

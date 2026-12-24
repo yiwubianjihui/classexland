@@ -35,7 +35,7 @@ public static class RemoteLocalSnapshot
     public const string CoreLayoutsPrefix = CoreKeyPrefix + "layouts/";
 
     public static readonly string[] CoreProfileFileNames = { "YBH.json" };
-    public static readonly string[] CoreLayoutFileNames = { "Default.json", "offclass.json" };
+    public static readonly string[] CoreLayoutFileNames = { "Default.json", "offclass.json", "dinnerbreak.json", "dinnerbreak-countdown.json" };
 
     /// <summary>该指纹键是否属于核心配置命名空间。</summary>
     public static bool IsCoreKey(string key) => key.StartsWith(CoreKeyPrefix, StringComparison.Ordinal);
@@ -92,7 +92,7 @@ public static class RemoteLocalSnapshot
             try
             {
                 var text = File.ReadAllText(path, Encoding.UTF8);
-                result[name] = Hash(text);
+                result[name] = RemoteFingerprint.Hash(name, text);
             }
             catch
             {
@@ -193,8 +193,10 @@ public static class RemoteLocalSnapshot
         return result;
     }
 
-    public static string Hash(string text)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    public static string Hash(string text) => RemoteFingerprint.Hash("", text);
+
+    /// <summary>按文件语义规范化后的哈希（与 HashAll/ReadCore 同算法）。</summary>
+    public static string Hash(string fileName, string text) => RemoteFingerprint.Hash(fileName, text);
 
     /// <summary>
     /// 两份 JSON 是否语义相等（忽略空白、转义写法与键顺序）。
@@ -203,21 +205,11 @@ public static class RemoteLocalSnapshot
     /// 否则每次应用后都会触发「同步后上传本机差异」，在人工发布模式下变成空 diff 的幽灵待审。
     /// 任一方解析失败时退回严格的字节比较。
     /// </summary>
-    public static bool SemanticallyEqual(string a, string b)
-    {
-        if (string.Equals(a, b, StringComparison.Ordinal)) return true;
-        try
-        {
-            var left = System.Text.Json.Nodes.JsonNode.Parse(a);
-            var right = System.Text.Json.Nodes.JsonNode.Parse(b);
-            return left is not null && right is not null
-                && System.Text.Json.Nodes.JsonNode.DeepEquals(left, right);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return false;
-        }
-    }
+    public static bool SemanticallyEqual(string a, string b) => RemoteFingerprint.Equal("", a, b);
+
+    /// <summary>按文件语义比较：忽略 JSON 格式、GUID 大小写与宿主回写的运行时缓存字段。</summary>
+    public static bool SemanticallyEqual(string fileName, string a, string b)
+        => RemoteFingerprint.Equal(fileName, a, b);
 
     /// <summary>
     /// 把整份指纹合成一个短哈希。用于「同内容不重复上传」的节流：
@@ -240,7 +232,8 @@ public static class RemoteLocalSnapshot
             var bytes = File.ReadAllBytes(path);
             var text = Encoding.UTF8.GetString(bytes);
             if (string.IsNullOrWhiteSpace(text)) return;
-            result[key] = new CoreFileData(text, Convert.ToHexString(SHA256.HashData(bytes)));
+            // 1.1.0.4：哈希改成语义规范化哈希，不再随宿主重写格式/缓存字段漂移。
+            result[key] = new CoreFileData(text, RemoteFingerprint.Hash(key, text));
         }
         catch
         {

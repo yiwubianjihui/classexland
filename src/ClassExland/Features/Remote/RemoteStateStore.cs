@@ -390,6 +390,38 @@ public sealed class RemoteStateStore
         }
     }
 
+    /// <summary>
+    /// 1.1.0.4：指纹算法改为语义规范化哈希（见 RemoteFingerprint）。升级时把基线重置为按新算法计算的
+    /// 当前本机指纹，并清掉旧算法的待审/节流/抑制指纹，避免旧哈希与新哈希永远不相等而反复上传。
+    /// </summary>
+    public bool MigrateHashScheme(int scheme, Func<Dictionary<string, string>> computeCurrent)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var doc = ReadUnsafe();
+                if (doc is null || doc.HashScheme == scheme) return false;
+                var current = computeCurrent();
+                var sameBaseline = current.Count == doc.LocalHashes.Count
+                                   && current.All(pair => doc.LocalHashes.TryGetValue(pair.Key, out var old)
+                                                          && string.Equals(old, pair.Value, StringComparison.Ordinal));
+                doc.HashScheme = scheme;
+                if (!sameBaseline)
+                {
+                    doc.LocalHashes = current;
+                    doc.PendingUploadHash = "";
+                    doc.PendingServerVersion = "";
+                    doc.PendingUploadId = "";
+                    doc.LastUploadedHash = "";
+                    doc.LastUploadAttemptHash = "";
+                }
+                return Write(doc);
+            }
+            catch { return false; }
+        }
+    }
+
     /// <summary>上次成功上传的内容指纹，用于「同内容不重复上传」节流。</summary>
     public string LoadUploadedHash() => Read().LastUploadedHash;
 
@@ -508,6 +540,8 @@ public sealed class RemoteStateStore
 
     private sealed class StateDoc
     {
+        /// <summary>指纹算法版本；0=旧版原始字节哈希，2=1.1.0.4 语义规范化哈希。</summary>
+        public int HashScheme { get; set; }
         public string Version { get; set; } = "";
         public string ETag { get; set; } = "";
         public DateTimeOffset AppliedAt { get; set; }

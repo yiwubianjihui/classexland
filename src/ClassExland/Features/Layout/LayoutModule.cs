@@ -1,5 +1,6 @@
 using System.Reflection;
 using ClassExland.Contracts;
+using ClassIsland.Shared;
 using Microsoft.Extensions.Hosting;
 
 namespace ClassExland.Features.Layout;
@@ -33,6 +34,10 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     private readonly SemaphoreSlim _applyGate = new(1, 1);
     private static readonly TimeSpan HostVerifyInterval = TimeSpan.FromSeconds(5);
     private string _currentLayout = "";
+    private string _currentMode = "normal";
+    private int? _dockBeforeDinner;
+    private bool _skipDinnerCompactNext;
+    private readonly HashSet<string> _dinnerMasksFired = new(StringComparer.Ordinal);
     private long _selectionVersion;
     private bool _manualOverrideActive;
     private DateTimeOffset? _lastHostVerifyAt;
@@ -68,7 +73,15 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             }
 
             lock (_gate) _manualOverrideActive = true;
-            return await ApplyResolvedAsync(resolved.Target, config, force: false, ct: default).ConfigureAwait(false);
+            _skipDinnerCompactNext = true;
+            try
+            {
+                return await ApplyResolvedAsync(resolved.Target, config, force: false, ct: default).ConfigureAwait(false);
+            }
+            finally
+            {
+                _skipDinnerCompactNext = false;
+            }
         }
         catch (Exception ex)
         {
@@ -120,19 +133,40 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     private async Task<bool> ApplyResolvedAsync(string target, LayoutConfig config, bool force,
         CancellationToken ct, bool respectManualOverride = false, bool requireEnabled = false)
     {
+        var now = GetNow();
+        var allowDinnerCompact = !_skipDinnerCompactNext;
+        var dinnerCompact = allowDinnerCompact && IsDinnerCompactActive(config, now, out _);
+        var mode = dinnerCompact ? "dinner-compact" : "normal";
         long version;
         lock (_gate)
         {
             if (requireEnabled && !_store.Load().Enabled) return false;
             if (respectManualOverride && _manualOverrideActive) return false;
-            if (!force && _currentLayout == target)
+            if (!force && _currentLayout == target && _currentMode == mode)
             {
                 _selectionVersion++;
                 return true;
             }
             version = ++_selectionVersion;
         }
-        var request = CreateRequest(target, config);
+        LayoutApplyRequest request;
+        int? restoreDock = null;
+        if (dinnerCompact)
+        {
+            if (_currentMode != "dinner-compact" && _dockBeforeDinner is null)
+                _dockBeforeDinner = _applier.ReadWindowDockingLocation() ?? 1;
+            request = new LayoutApplyRequest("dinner-compact", config.DinnerCompactComponentConfig,
+                config.DinnerCompactScale, config.DinnerCompactOpacity, config.DinnerCompactDockLocation);
+        }
+        else
+        {
+            request = CreateRequest(target, config);
+            if (_dockBeforeDinner.HasValue)
+            {
+                restoreDock = _dockBeforeDinner;
+                request = request with { WindowDockingLocation = restoreDock };
+            }
+        }
         try
         {
             await _applyGate.WaitAsync(ct).ConfigureAwait(false);
@@ -148,10 +182,17 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
                 {
                     if (version != _selectionVersion) return false;
                     if (requireEnabled && !_store.Load().Enabled) return false;
-                    if (result.Ok) _currentLayout = target;
+                    if (result.Ok)
+                    {
+                        _currentLayout = target;
+                        _currentMode = mode;
+                        if (!dinnerCompact) _dockBeforeDinner = null;
+                    }
                 }
-                if (result.Ok) _log.Info($"布局已切换为 {target}");
-                else _log.Warn($"布局切换失败（{target}）：{result.Message}");
+                if (result.Ok)
+                    _log.Info(dinnerCompact ? $"布局已切换为 {target}（晚间食紧凑倒计时）" : $"布局已切换为 {target}");
+                else
+                    _log.Warn($"布局切换失败（{target}）：{result.Message}");
                 return result.Ok;
             }
             finally
@@ -175,6 +216,73 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             return new(target, config.BreakComponentConfig, config.BreakScale, config.BreakOpacity);
         var named = config.Targets[target];
         return new(target, named.ComponentConfig, named.Scale, named.Opacity);
+    }
+
+    private static bool TryGetDinnerRule(LayoutConfig config, DateTimeOffset now, out DateTimeOffset endAt)
+    {
+        endAt = default;
+        if (!config.DinnerCompactEnabled) return false;
+        foreach (var rule in (config.TimeRules ?? new List<LayoutTimeRule>()).Where(r => r is { Enabled: true }))
+        {
+            if (string.IsNullOrEmpty(rule.Name) || rule.Name.IndexOf("晚间食", StringComparison.Ordinal) < 0) continue;
+            if (rule.DaysOfWeek.Count > 0 && !rule.DaysOfWeek.Contains(now.DayOfWeek)) continue;
+            if (rule.EndTime <= rule.StartTime) continue;
+            var dayStart = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, now.Offset);
+            var start = dayStart + rule.StartTime.ToTimeSpan();
+            var end = dayStart + rule.EndTime.ToTimeSpan();
+            if (now < start || now >= end) continue;
+            endAt = end;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsDinnerCompactActive(LayoutConfig config, DateTimeOffset now, out TimeSpan remaining)
+    {
+        remaining = TimeSpan.Zero;
+        if (!TryGetDinnerRule(config, now, out var endAt)) return false;
+        remaining = endAt - now;
+        var lead = TimeSpan.FromSeconds(Math.Clamp(config.DinnerCompactLeadSeconds, 30, 1800));
+        return remaining > TimeSpan.Zero && remaining <= lead;
+    }
+
+    /// <summary>晚间食最后 5 分钟的 3 分钟 / 1 分钟 / 30 秒蓝色横幅（无音效、无强调特效）。</summary>
+    private void CheckDinnerMasks(LayoutConfig config, DateTimeOffset now)
+    {
+        try
+        {
+            if (!TryGetDinnerRule(config, now, out var endAt)) return;
+            var remaining = endAt - now;
+            if (remaining <= TimeSpan.Zero) return;
+            var day = now.ToString("yyyyMMdd");
+            if (_dinnerMasksFired.Count > 0 && !_dinnerMasksFired.Any(k => k.StartsWith(day, StringComparison.Ordinal)))
+                _dinnerMasksFired.Clear();
+            foreach (var (seconds, text) in new[] { (180, "还剩 3 分钟"), (60, "还剩 1 分钟"), (30, "还剩 30 秒") })
+            {
+                if (remaining > TimeSpan.FromSeconds(seconds) || remaining <= TimeSpan.FromSeconds(seconds - 2)) continue;
+                var key = day + "|" + seconds;
+                if (!_dinnerMasksFired.Add(key)) continue;
+                var notifier = ResolveDinnerNotifier();
+                if (notifier is null) continue;
+                notifier.ShowMask(text);
+                _log.Info($"晚间食倒计时提示：{text}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"晚间食倒计时提示异常：{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static DinnerCountdownNotifier? ResolveDinnerNotifier()
+    {
+        try
+        {
+            return IAppHost.TryGetService<IEnumerable<IHostedService>>()
+                ?.OfType<DinnerCountdownNotifier>()
+                .FirstOrDefault();
+        }
+        catch { return null; }
     }
 
     private string? ResolveAutomatic(LayoutConfig? config = null, DateTimeOffset? now = null)
@@ -342,12 +450,14 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
     {
         var config = _store.Load();
         if (!config.Enabled) return;
+        CheckDinnerMasks(config, now);
         var state = _timeline.VirtualState;
         var target = LayoutPolicy.ResolveAutomaticTarget(config, state,
             ResolveStableId(state), now, _timeline.NextPrepareBell);
         if (target is null) return;
+        var mode = IsDinnerCompactActive(config, now, out _) ? "dinner-compact" : "normal";
         bool sameAsCurrent;
-        lock (_gate) sameAsCurrent = _currentLayout == target;
+        lock (_gate) sameAsCurrent = _currentLayout == target && _currentMode == mode;
         if (sameAsCurrent)
         {
             // 目标没变不代表宿主真实布局没变：定期回读并纠正被外部改动的宿主状态。
@@ -369,11 +479,13 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
         {
             if (!config.VerifyHostState) return;
             long versionAtRead;
+            bool compactMode;
             lock (_gate)
             {
                 if (_lastHostVerifyAt is { } last && now - last < HostVerifyInterval) return;
                 _lastHostVerifyAt = now;
                 versionAtRead = _selectionVersion;
+                compactMode = _currentMode == "dinner-compact";
             }
 
             LayoutSnapshot? actual;
@@ -388,13 +500,16 @@ public sealed class LayoutModule : IHostedService, ILayoutService, ILayoutReload
             }
             if (actual is null) return;
 
-            var expected = CreateRequest(target, config);
+            var expected = compactMode
+                ? new LayoutApplyRequest("dinner-compact", config.DinnerCompactComponentConfig,
+                    config.DinnerCompactScale, config.DinnerCompactOpacity, config.DinnerCompactDockLocation)
+                : CreateRequest(target, config);
             if (LayoutStateMatcher.Matches(actual, expected)) return;
 
             lock (_gate)
             {
                 // 回读期间用户可能已手动切换，旧的纠正不再覆盖新选择。
-                if (_selectionVersion != versionAtRead || _currentLayout != target) return;
+                if (_selectionVersion != versionAtRead || _currentLayout != target || (_currentMode == "dinner-compact") != compactMode) return;
             }
 
             _log.Warn($"宿主布局被改动，已纠正：期望 {expected.ComponentConfig}/{expected.Scale:0.###}/{expected.Opacity:0.###}，" +

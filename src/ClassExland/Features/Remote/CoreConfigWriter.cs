@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using ClassExland.Contracts;
 
@@ -65,7 +66,9 @@ public sealed class CoreConfigWriter
                 var remoteSettings = snapshot.SettingsJson.GetRawText();
                 var settingsPath = _paths.SettingsPath;
                 var baseHash = snapshot.SettingsBaseHash;
-                var localHash = File.Exists(settingsPath) ? SafeConfigWriter.ComputeHash(settingsPath) : "";
+                var localHash = File.Exists(settingsPath)
+                    ? RemoteFingerprint.Hash(RemoteLocalSnapshot.CoreSettingsKey, File.ReadAllText(settingsPath, Encoding.UTF8))
+                    : "";
 
                 // C4：覆盖前 diff 备份。热生效路径同样先做，失败必须中止覆盖。
                 if (!ConfigDiffBackup.WriteBeforeOverwrite(
@@ -108,7 +111,8 @@ public sealed class CoreConfigWriter
                         : "{}";
                     // 仅合并白名单顶层键，其余本地键保持原样。diff 已在本分支之前写过。
                     var merged = CoreConfigPolicy.MergeAllowed(local, remoteSettings);
-                    ApplyOne(outcome, settingsPath, merged, baseHash, "Settings.json", diffAlreadyWritten: true);
+                    ApplyOne(outcome, settingsPath, merged, baseHash, "Settings.json", diffAlreadyWritten: true,
+                        fingerprintKey: RemoteLocalSnapshot.CoreSettingsKey);
                 }
             }
 
@@ -131,7 +135,8 @@ public sealed class CoreConfigWriter
                     Path.Combine(_paths.ProfilesDirectory, fileName),
                     pair.Value.Json.GetRawText(),
                     pair.Value.BaseHash,
-                    fileName);
+                    fileName,
+                    fingerprintKey: RemoteLocalSnapshot.CoreProfilesPrefix + fileName);
             }
 
             // ComponentLayouts（与 profiles 同结构：json + baseHash）
@@ -153,7 +158,8 @@ public sealed class CoreConfigWriter
                     Path.Combine(_paths.ComponentLayoutsDirectory, fileName),
                     pair.Value.Json.GetRawText(),
                     pair.Value.BaseHash,
-                    $"ComponentLayouts/{fileName}");
+                    $"ComponentLayouts/{fileName}",
+                    fingerprintKey: RemoteLocalSnapshot.CoreLayoutsPrefix + fileName);
                 if (outcome.Results.Last().Ok) outcome.ComponentLayoutsWritten = true;
             }
 
@@ -183,7 +189,7 @@ public sealed class CoreConfigWriter
     }
 
     private void ApplyOne(CoreApplyOutcome outcome, string path, string content, string baseHash,
-                          string label, bool diffAlreadyWritten = false)
+                          string label, bool diffAlreadyWritten = false, string? fingerprintKey = null)
     {
         try
         {
@@ -202,7 +208,9 @@ public sealed class CoreConfigWriter
 
             if (!string.IsNullOrEmpty(baseHash) && File.Exists(path))
             {
-                var localHash = SafeConfigWriter.ComputeHash(path);
+                var localHash = fingerprintKey is null
+                    ? SafeConfigWriter.ComputeHash(path)
+                    : RemoteFingerprint.Hash(fingerprintKey, File.ReadAllText(path, Encoding.UTF8));
                 if (!string.Equals(localHash, baseHash, StringComparison.OrdinalIgnoreCase))
                 {
                     // 冲突：本地已被改动，保留本地并记录，不覆盖。

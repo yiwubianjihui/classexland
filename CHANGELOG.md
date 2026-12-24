@@ -4,6 +4,21 @@
 
 ## [未发布]
 
+## [1.1.0.4] - 2026-12-25
+
+### 修复（核心同步不再产生幽灵待审）
+
+- **语义规范化指纹**：`RemoteLocalSnapshot` / `RemoteFingerprint` 改用语规范化 JSON 哈希：键排序、GUID 小写，忽略宿主运行时回写字段（`LastWidthCache`、`IsActive`、`NameCache`）；`Settings.json` 指纹只取白名单投影并忽略布局模块维护的 `CurrentComponentConfig` / `Scale` / `Opacity`。宿主机每切一次布局、每渲染一次组件都不再被当作「本机改动」自动上传，修复 1.1.0.3 部署后 19 班积累 10+ 条 Settings/layout 待审的问题。
+- 插件配置与核心配置共用同一指纹算法；`SaveApplied` 以应用后的实际语义指纹作为基线（不再丢失 core 键）；`CoreConfigWriter` 冲突校验同步改用语义哈希；`RemoteStateStore` 增加 `HashScheme` 迁移（升级时对齐新基线并清旧待审/节流指纹）。
+
+### 新增
+
+- **晚间食最后 5 分钟紧凑模式**：`layout.json` 新增 `DinnerCompactEnabled/LeadSeconds/ComponentConfig/Scale/Opacity/DockLocation`（默认开启、提前 300 秒）。到点自动切到 `dinnerbreak-countdown` 布局（只显示大号倒计时）、宿主窗口停靠右上角（`WindowDockingLocation=2`），结束时恢复原布局与停靠位置。剩余 3 分钟 / 1 分钟 / 30 秒各弹一次「还剩 X」蓝色横幅（无音效、无全屏强调、无语音、无附加提示语）。
+- **倒计时大号模式**：整课节倒计时组件新增 `LargeMode / LargeFontSize / ShowLabel`。
+- **小预备铃显示当前曲名**：`BellSoundService` 记录本次随机命中的曲名，`BellNotificationProvider` 在预备铃前提示横幅末尾追加「正在播放：曲名」。
+- **铃声库扩充到 22 段**：新增 `枫 / 红尘客栈 / 希望与梦想之原 / 打上花火 / 反乌托邦 / The Magnificent Seven / 春日影（CRYCHIC）`；原「春日影」显示名改为「春日影（MyGO!!!!!）」（旧 `builtin:春日影` 保留兼容别名）。
+- 核心同步布局清单扩展为 `Default / offclass / dinnerbreak / dinnerbreak-countdown`。
+
 ## [1.1.0.3] - 2026-12-20
 
 ### 新增

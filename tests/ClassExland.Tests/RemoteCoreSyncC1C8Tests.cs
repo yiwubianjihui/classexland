@@ -77,7 +77,7 @@ public class RemoteCoreSyncC1C8Tests
             Assert.DoesNotContain("remote.json", hashes.Keys);
             Assert.DoesNotContain("remote-state.json", hashes.Keys);
             Assert.DoesNotContain("remote.disabled", hashes.Keys);
-            Assert.Equal(RemoteLocalSnapshot.Hash("{\"d\":4}"), hashes[RemoteLocalSnapshot.CoreSettingsKey]);
+            Assert.Equal(RemoteLocalSnapshot.Hash(RemoteLocalSnapshot.CoreSettingsKey, "{\"d\":4}"), hashes[RemoteLocalSnapshot.CoreSettingsKey]);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -257,7 +257,7 @@ public class RemoteCoreSyncC1C8Tests
             var paths = new PluginPaths(data);
             var writer = new CoreConfigWriter(
                 new SafeConfigWriter(paths), new CorePaths(paths), new RemoteAuditLogger(paths));
-            var hash = RemoteLocalSnapshot.Hash(original);
+            var hash = RemoteLocalSnapshot.Hash(RemoteLocalSnapshot.CoreSettingsKey, original);
 
             using var remote = JsonDocument.Parse("{\"Scale\":2,\"IsSwapMode\":true}");
             var outcome = writer.Apply(new CoreConfigSnapshot

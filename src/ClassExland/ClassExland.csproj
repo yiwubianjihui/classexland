@@ -7,7 +7,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <CreateCipx>true</CreateCipx>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.1.0.3</Version>
+    <Version>1.1.0.4</Version>
     <RootNamespace>ClassExland</RootNamespace>
   </PropertyGroup>
 
@@ -48,6 +48,13 @@
     <EmbeddedResource Include="Assets/Sounds/ShuDianNvHai.mp3" LogicalName="ClassExland.Assets.Sounds.ShuDianNvHai.mp3" />
     <EmbeddedResource Include="Assets/Sounds/FaRuXue.mp3" LogicalName="ClassExland.Assets.Sounds.FaRuXue.mp3" />
     <EmbeddedResource Include="Assets/Sounds/BingBingBing.mp3" LogicalName="ClassExland.Assets.Sounds.BingBingBing.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/TheMagnificentSeven.mp3" LogicalName="ClassExland.Assets.Sounds.TheMagnificentSeven.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/FanWuTuoBang.mp3" LogicalName="ClassExland.Assets.Sounds.FanWuTuoBang.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/XiWangYuMengXiangZhiYuan.mp3" LogicalName="ClassExland.Assets.Sounds.XiWangYuMengXiangZhiYuan.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/DaShangHuaHuo.mp3" LogicalName="ClassExland.Assets.Sounds.DaShangHuaHuo.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/ChunRiYingCrychic.mp3" LogicalName="ClassExland.Assets.Sounds.ChunRiYingCrychic.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/Feng.mp3" LogicalName="ClassExland.Assets.Sounds.Feng.mp3" />
+    <EmbeddedResource Include="Assets/Sounds/HongChenKeZhan.mp3" LogicalName="ClassExland.Assets.Sounds.HongChenKeZhan.mp3" />
   </ItemGroup>
 
 </Project>

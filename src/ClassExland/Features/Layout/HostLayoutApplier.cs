@@ -69,6 +69,8 @@ public sealed class HostLayoutApplier : ILayoutApplier
                 ["Scale"] = scale,
                 ["Opacity"] = opacity
             };
+            if (request.WindowDockingLocation.HasValue)
+                values["WindowDockingLocation"] = request.WindowDockingLocation.Value;
 
             var settingsObject = ReadProperty(service, "Settings");
             var writeTarget = service;
@@ -87,6 +89,16 @@ public sealed class HostLayoutApplier : ILayoutApplier
                 return Task.FromResult(new LayoutApplyResult(false, reason));
             }
 
+            // 可选：停靠位置（晚间食紧凑模式切右上角，退出时恢复）。
+            if (request.WindowDockingLocation.HasValue)
+            {
+                var dock = request.WindowDockingLocation.Value;
+                var wroteDock = TrySetProperty(service, "WindowDockingLocation", dock);
+                if (!wroteDock && settingsObject is not null)
+                    wroteDock = TrySetProperty(settingsObject, "WindowDockingLocation", dock);
+                if (!wroteDock) _log.Warn($"[{target}] 宿主没有可写的 WindowDockingLocation，停靠位置未改变");
+            }
+
             // 回读校验：写不进去时不要谎报成功（曾经出现过"日志成功、实际没生效"）。
             var readBack = ReadProperty(writeTarget, "CurrentComponentConfig")?.ToString();
             if (!string.Equals(readBack, componentConfig, StringComparison.Ordinal))
@@ -95,7 +107,8 @@ public sealed class HostLayoutApplier : ILayoutApplier
             // 通过宿主服务自己的保存方法落盘，不在本模块直接写文件。
             TrySave(service);
 
-            _log.Info($"[{target}] 已应用 component={componentConfig} scale={scale:0.##} opacity={opacity:0.##}");
+            _log.Info($"[{target}] 已应用 component={componentConfig} scale={scale:0.##} opacity={opacity:0.##}" +
+                      (request.WindowDockingLocation.HasValue ? $" dock={request.WindowDockingLocation.Value}" : ""));
             return Task.FromResult(new LayoutApplyResult(true, "ok"));
         }
         catch (Exception ex)
@@ -167,7 +180,8 @@ public sealed class HostLayoutApplier : ILayoutApplier
             var scale = ToDouble(ReadPropertyEither(service, settingsObject, "Scale"));
             var opacity = ToDouble(ReadPropertyEither(service, settingsObject, "Opacity"));
             if (string.IsNullOrWhiteSpace(componentConfig) || scale is null || opacity is null) return null;
-            return new LayoutSnapshot(componentConfig!, scale.Value, opacity.Value);
+            var dock = ToInt(ReadPropertyEither(service, settingsObject, "WindowDockingLocation"));
+            return new LayoutSnapshot(componentConfig!, scale.Value, opacity.Value, dock);
         }
         catch (Exception ex)
         {
@@ -267,6 +281,12 @@ public sealed class HostLayoutApplier : ILayoutApplier
     private static double? ToDouble(object? value)
     {
         try { return value is null ? null : Convert.ToDouble(value, CultureInfo.InvariantCulture); }
+        catch { return null; }
+    }
+
+    private static int? ToInt(object? value)
+    {
+        try { return value is null ? null : Convert.ToInt32(value, CultureInfo.InvariantCulture); }
         catch { return null; }
     }
 

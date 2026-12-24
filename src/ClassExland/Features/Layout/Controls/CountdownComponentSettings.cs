@@ -6,6 +6,9 @@ public sealed class CountdownComponentSettings : ObservableRecipient
 {
     private string _title = "剩余";
     private bool _showAfterSchool = true;
+    private bool _showLabel = true;
+    private bool _largeMode;
+    private double _largeFontSize = 64;
 
     public string Title
     {
@@ -14,6 +17,43 @@ public sealed class CountdownComponentSettings : ObservableRecipient
         {
             if (value == _title) return;
             _title = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>是否显示「课间/本课节」标签；紧凑倒计时关闭只留标题与数字。</summary>
+    public bool ShowLabel
+    {
+        get => _showLabel;
+        set
+        {
+            if (value == _showLabel) return;
+            _showLabel = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>大号紧凑模式（晚间食最后 5 分钟的右上角倒计时）。</summary>
+    public bool LargeMode
+    {
+        get => _largeMode;
+        set
+        {
+            if (value == _largeMode) return;
+            _largeMode = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>大号模式下的倒计时数字字号（24-160）。</summary>
+    public double LargeFontSize
+    {
+        get => _largeFontSize;
+        set
+        {
+            var v = Math.Clamp(value, 24, 160);
+            if (Math.Abs(v - _largeFontSize) < 0.01) return;
+            _largeFontSize = v;
             OnPropertyChanged();
         }
     }

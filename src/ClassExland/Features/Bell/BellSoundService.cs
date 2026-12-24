@@ -125,6 +125,9 @@ public sealed class BellSoundService
         }
     }
 
+    /// <summary>最近一次实际播放的预备铃前提示音曲名（供小预备铃横幅显示「正在播放：…」）。</summary>
+    public string? LastPreNoticeSong { get; private set; }
+
     /// <summary>
     /// 预备铃前 60 秒（PreClassNotice）的独立提示音。
     /// 开关关闭、路径为空、文件不存在或宿主无音频服务时静默返回，绝不抛异常。
@@ -133,12 +136,14 @@ public sealed class BellSoundService
     {
         try
         {
+            LastPreNoticeSong = null;
             if (!_settings.PreNoticeSoundEnabled) return;
             var configured = BellSoundRandomizer.Pick(
                 _settings.RandomBellSoundEnabled, _settings.RandomBellSoundPool, _random)
                 ?? _settings.PreNoticeSoundPath;
             if (BuiltInBellSounds.TryParse(configured, out var builtIn))
             {
+                LastPreNoticeSong = builtIn.Name;
                 PlayEmbedded(builtIn, (float)Math.Clamp(_settings.PreNoticeVolume, 0d, 1d), "预备铃提示音");
                 return;
             }
@@ -151,10 +156,12 @@ public sealed class BellSoundService
                 return;
             }
 
+            LastPreNoticeSong = BuiltInBellSounds.DisplayNameOf(path);
             PlayFile(path, (float)Math.Clamp(_settings.PreNoticeVolume, 0d, 1d), "预备铃提示音");
         }
         catch (Exception ex)
         {
+            LastPreNoticeSong = null;
             _logger.LogWarning(ex, "播放预备铃提示音失败，已忽略。");
         }
     }

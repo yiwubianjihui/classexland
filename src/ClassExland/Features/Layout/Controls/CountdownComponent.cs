@@ -114,6 +114,30 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
 
     private void RefreshOnUiThread() => Dispatcher.UIThread.Post(Refresh);
 
+    /// <summary>普通模式沿用主题字号；大号模式（晚间食紧凑倒计时）放大数字并加宽留白。</summary>
+    private void ApplyAppearance()
+    {
+        if (Settings == null) return;
+        LabelText.IsVisible = Settings.ShowLabel;
+        if (Settings.LargeMode)
+        {
+            var fs = Math.Clamp(Settings.LargeFontSize, 24, 160);
+            ValueText.FontSize = fs;
+            TitleText.FontSize = Math.Round(fs * 0.42);
+            LabelText.FontSize = Math.Round(fs * 0.42);
+            RootCard.Padding = new Thickness(22, 10);
+            RootCard.CornerRadius = new CornerRadius(18);
+        }
+        else
+        {
+            ValueText.ClearValue(TextBlock.FontSizeProperty);
+            TitleText.ClearValue(TextBlock.FontSizeProperty);
+            LabelText.ClearValue(TextBlock.FontSizeProperty);
+            RootCard.Padding = new Thickness(10, 4);
+            RootCard.CornerRadius = new CornerRadius(8);
+        }
+    }
+
     private void Refresh()
     {
         try
@@ -136,6 +160,7 @@ public partial class CountdownComponent : ComponentBase<CountdownComponentSettin
             ValueText.Text = view == null
                 ? "--:--"
                 : CountdownCalculator.Format(view.Remaining);
+            ApplyAppearance();
             // 普适模式：没有正在进行的课节/课间时不占位置；编辑模式仍保留占位以便调整布局。
             RootCard.IsVisible = shouldShow && (view is not null || managementMode);
         }

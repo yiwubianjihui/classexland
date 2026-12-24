@@ -30,6 +30,21 @@ public sealed class LayoutConfig
     /// <summary>推荐宿主自动化片段的下课延迟 D（秒），范围 0-300，默认 120；插件实际延迟由 bell-options.json 控制。</summary>
     public int ClassEndDelaySeconds { get; set; } = 120;
 
+    /// <summary>晚间食最后 N 秒进入「右上角仅倒计时」紧凑模式（默认开启）。</summary>
+    public bool DinnerCompactEnabled { get; set; } = true;
+
+    /// <summary>提前多少秒进入紧凑模式（默认 300 = 最后 5 分钟）。</summary>
+    public int DinnerCompactLeadSeconds { get; set; } = 300;
+
+    /// <summary>紧凑模式使用的组件配置名（只含大号倒计时）。</summary>
+    public string DinnerCompactComponentConfig { get; set; } = "dinnerbreak-countdown";
+
+    public double DinnerCompactScale { get; set; } = 0.6;
+    public double DinnerCompactOpacity { get; set; } = 0.9;
+
+    /// <summary>宿主主窗口停靠位置（0 左上 / 1 中上 / 2 右上 / 3 左下 / 4 中下 / 5 右下）。</summary>
+    public int DinnerCompactDockLocation { get; set; } = 2;
+
     /// <summary>
     /// 是否每 5 秒回读宿主真实布局，发现被外部改动时自动纠正回目标。
     /// 关闭后对账只比较插件缓存的当前目标，不再读取宿主状态。
@@ -61,6 +76,12 @@ public sealed class LayoutConfig
         BreakScale = BreakScale,
         BreakOpacity = BreakOpacity,
         ClassEndDelaySeconds = ClassEndDelaySeconds,
+        DinnerCompactEnabled = DinnerCompactEnabled,
+        DinnerCompactLeadSeconds = DinnerCompactLeadSeconds,
+        DinnerCompactComponentConfig = DinnerCompactComponentConfig,
+        DinnerCompactScale = DinnerCompactScale,
+        DinnerCompactOpacity = DinnerCompactOpacity,
+        DinnerCompactDockLocation = DinnerCompactDockLocation,
         VerifyHostState = VerifyHostState,
         Targets = new Dictionary<string, LayoutTarget>(Targets, StringComparer.OrdinalIgnoreCase),
         TimeRules = new List<LayoutTimeRule>(TimeRules)
@@ -77,6 +98,12 @@ public sealed class LayoutConfig
         c.BreakOpacity = Clamp(c.BreakOpacity, 0.05, 1.0, 0.7);
         c.PrepareLayoutSwitchLeadSeconds = Clamp(c.PrepareLayoutSwitchLeadSeconds, 0, 600, 60);
         c.ClassEndDelaySeconds = Clamp(c.ClassEndDelaySeconds, 0, 300, 120);
+        c.DinnerCompactComponentConfig = string.IsNullOrWhiteSpace(c.DinnerCompactComponentConfig)
+            ? "dinnerbreak-countdown" : c.DinnerCompactComponentConfig.Trim();
+        c.DinnerCompactLeadSeconds = Math.Clamp(c.DinnerCompactLeadSeconds <= 0 ? 300 : c.DinnerCompactLeadSeconds, 30, 1800);
+        c.DinnerCompactScale = ClampDouble(c.DinnerCompactScale, 0.1, 3.0, 0.6);
+        c.DinnerCompactOpacity = ClampDouble(c.DinnerCompactOpacity, 0.05, 1.0, 0.9);
+        c.DinnerCompactDockLocation = Math.Clamp(c.DinnerCompactDockLocation, 0, 5);
         c.Targets = SanitizeTargets(c.Targets);
         c.TimeRules = SanitizeTimeRules(c.TimeRules, c.Targets);
         return c;
@@ -132,6 +159,9 @@ public sealed class LayoutConfig
         => value < min || value > max ? fallback : value;
 
     private static double Clamp(double value, double min, double max, double fallback)
+        => double.IsNaN(value) || value < min || value > max ? fallback : value;
+
+    private static double ClampDouble(double value, double min, double max, double fallback)
         => double.IsNaN(value) || value < min || value > max ? fallback : value;
 }
 

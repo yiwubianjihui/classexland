@@ -22,6 +22,9 @@ public static class LayoutRegistration
         services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<LayoutModule>());
         services.AddSingleton<ILayoutService>(sp => sp.GetRequiredService<LayoutModule>());
 
+        // 晚间食 3 分钟 / 1 分钟 / 30 秒的蓝色横幅提示（无音效、无全屏特效）。
+        services.AddNotificationProvider<DinnerCountdownNotifier>();
+
         // 设置入口统一由 Plugin 注册到 ClassExlandSettingsPage 的“界面切换”标签。
         services.AddComponent<CountdownComponent, CountdownComponentSettings>();
         // 远程状态是只读的轻量组件；默认放在上课课表最右侧，不弹 Toast。

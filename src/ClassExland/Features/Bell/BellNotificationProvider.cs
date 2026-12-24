@@ -31,6 +31,7 @@ public sealed class BellNotificationProvider : NotificationProviderBase
     private readonly ILogger<BellNotificationProvider> _logger;
     private readonly ILessonsService _lessonsService;
     private readonly IProfileService _profileService;
+    private readonly BellSoundService _sound;
 
     private NotificationRequest? _activeRequest;
     private DateTime _activeCloseAt = DateTime.MinValue;
@@ -39,11 +40,13 @@ public sealed class BellNotificationProvider : NotificationProviderBase
         IBellTimeline timeline,
         ILessonsService lessonsService,
         IProfileService profileService,
+        BellSoundService sound,
         ILogger<BellNotificationProvider> logger)
     {
         _timeline = timeline;
         _lessonsService = lessonsService;
         _profileService = profileService;
+        _sound = sound;
         _logger = logger;
 
         _timeline.MomentReached += OnMomentReached;
@@ -71,6 +74,8 @@ public sealed class BellNotificationProvider : NotificationProviderBase
                 return;
 
             var (title, text, icon) = Describe(moment);
+            if (moment.Kind == BellMomentKind.PreClassNotice && !string.IsNullOrWhiteSpace(_sound.LastPreNoticeSong))
+                text += "\n正在播放：" + _sound.LastPreNoticeSong;
             if (string.IsNullOrWhiteSpace(text)) return;
 
             // 统一不遮罩：只让顶部横幅变蓝，不铺全屏蓝底（宿主会闪一下很刺眼）。

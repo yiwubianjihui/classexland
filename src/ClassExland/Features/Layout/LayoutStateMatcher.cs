@@ -14,6 +14,8 @@ public static class LayoutStateMatcher
         if (actual is null || expected is null) return false;
         return string.Equals(actual.ComponentConfig, expected.ComponentConfig, StringComparison.Ordinal)
                && Math.Abs(actual.Scale - expected.Scale) <= Tolerance
-               && Math.Abs(actual.Opacity - expected.Opacity) <= Tolerance;
+               && Math.Abs(actual.Opacity - expected.Opacity) <= Tolerance
+               && (!expected.WindowDockingLocation.HasValue
+                   || actual.WindowDockingLocation == expected.WindowDockingLocation);
     }
 }

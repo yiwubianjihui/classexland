@@ -80,7 +80,7 @@ public class RemoteCoreSyncTests
             var core = RemoteLocalSnapshot.ReadCore(root);
 
             Assert.Equal(raw, core[RemoteLocalSnapshot.CoreSettingsKey].Text);
-            Assert.Equal(SafeConfigWriter.ComputeHash(settingsPath),
+            Assert.Equal(RemoteLocalSnapshot.Hash(RemoteLocalSnapshot.CoreSettingsKey, raw),
                 core[RemoteLocalSnapshot.CoreSettingsKey].Hash);
             Assert.StartsWith("core:profiles/", core.Keys.First(k => k.Contains("YBH")));
         }
@@ -289,7 +289,7 @@ public class RemoteCoreSyncTests
             var config = NewDataLayout(root);
             var paths = new PluginPaths(config);
             var settingsPath = Path.Combine(root, "Settings.json");
-            var baseHash = SafeConfigWriter.ComputeHash(settingsPath);
+            var baseHash = RemoteLocalSnapshot.Hash(RemoteLocalSnapshot.CoreSettingsKey, File.ReadAllText(settingsPath));
             var writer = new CoreConfigWriter(
                 new SafeConfigWriter(paths), new CorePaths(paths), new RemoteAuditLogger(paths));
 
@@ -323,8 +323,8 @@ public class RemoteCoreSyncTests
             snapshot.Layouts["Default.json"] = new CoreProfileEntry
             {
                 Json = JsonDocument.Parse("{\"Slots\":99}").RootElement,
-                BaseHash = SafeConfigWriter.ComputeHash(
-                    Path.Combine(root, "Config", "ComponentLayouts", "Default.json"))
+                BaseHash = RemoteLocalSnapshot.Hash(RemoteLocalSnapshot.CoreLayoutsPrefix + "Default.json",
+                    File.ReadAllText(Path.Combine(root, "Config", "ComponentLayouts", "Default.json")))
             };
             var outcome = writer.Apply(snapshot, "v3");
 

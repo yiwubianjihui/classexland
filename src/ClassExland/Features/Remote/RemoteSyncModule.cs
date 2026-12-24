@@ -136,7 +136,11 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
     /// </summary>
     private void EnsureFingerprintScope(bool includeCore)
     {
-        if (_state.MigrateFingerprintScope(includeCore)) InvalidateContentHashCache();
+        var changed = _state.MigrateFingerprintScope(includeCore);
+        if (_state.MigrateHashScheme(RemoteFingerprint.SchemeVersion,
+                () => RemoteLocalSnapshot.HashAll(_paths, includeCore)))
+            changed = true;
+        if (changed) InvalidateContentHashCache();
     }
 
     public RemoteSyncModule(
@@ -719,10 +723,10 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
                 var hasBaseHash = baseHashes.TryGetValue(fileName, out var baseHash);
                 var localUnchanged = baseText is null && hasBaseHash
                     && localText is not null
-                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(localText), StringComparison.Ordinal);
+                    && string.Equals(baseHash, RemoteFingerprint.Hash(fileName, localText), StringComparison.Ordinal);
                 var remoteUnchanged = baseText is null && hasBaseHash
                     && remoteText is not null
-                    && string.Equals(baseHash, RemoteLocalSnapshot.Hash(remoteText), StringComparison.Ordinal);
+                    && string.Equals(baseHash, RemoteFingerprint.Hash(fileName, remoteText), StringComparison.Ordinal);
 
                 var decision = ConfigMergePolicy.Decide(
                     baseText, localText, remoteText, localUnchanged, remoteUnchanged);
@@ -773,7 +777,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             // 已知边界：开启核心同步时基线不含 core:*，应用后首轮会把核心配置当成新改动上传一次，
             // 属于「显式开启核心同步就应当上报一次」的可接受行为（两班均关闭该开关）。
             var remoteHashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteLocalSnapshot.Hash(pair.Value);
+            foreach (var pair in remoteFiles) remoteHashes[pair.Key] = RemoteFingerprint.Hash(pair.Key, pair.Value);
 
             // 核心配置仍走原有路径（默认关闭）。
             if (cfg.EnableCoreConfigSync)
@@ -790,7 +794,12 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             // 核心配置写入失败会回滚本轮应用。版本和合并基线必须在核心写入成功后推进，
             // 否则下轮会把已回滚的版本当成已应用，不再重试。
             _mergeBase.Save(manifest.Head, remoteFiles);
-            if (!_state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, remoteHashes))
+            // 基线 = 应用完成后的本机语义指纹（含 core）：核心配置与插件配置走同一算法，
+            // 避免「应用后首轮把 core 当成新改动上传一次」以及宿主回写运行时字段造成假脏。
+            var appliedBaseline = includeCore
+                ? RemoteLocalSnapshot.HashAll(_paths, includeCore)
+                : remoteHashes;
+            if (!_state.SaveApplied(manifest.Version, manifest.ETag, manifest.Head, appliedBaseline))
             {
                 report.Add("配置已写入，但同步状态保存失败，下一轮会重试");
                 _audit.Log("state-save-fail", $"version={manifest.Version}", ok: false);
@@ -826,7 +835,7 @@ public sealed partial class RemoteSyncModule : IHostedService, IRemoteSyncServic
             var localAfter = RemoteLocalSnapshot.ReadAll(_paths);
             var differs = remoteFiles.Any(p =>
                               !localAfter.TryGetValue(p.Key, out var localTextAfter) ||
-                              !RemoteLocalSnapshot.SemanticallyEqual(localTextAfter, p.Value))
+                              !RemoteLocalSnapshot.SemanticallyEqual(p.Key, localTextAfter, p.Value))
                           || localAfter.Keys.Any(k => !remoteFiles.ContainsKey(k));
             if (differs)
             {
