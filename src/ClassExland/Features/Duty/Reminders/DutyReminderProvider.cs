@@ -41,6 +41,8 @@ public sealed class DutyReminderProvider : NotificationProviderBase
 
     private NotificationRequest? _activeRequest;
     private DateTime _activeRequestCloseAt = DateTime.MinValue;
+    private string _deferredDutyKey = "";
+    private DateTime _deferredDutyUntil;
 
     public DutyReminderProvider(
         DutySettings duty,
@@ -90,10 +92,20 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                     if (DutyFeaturePolicy.CanShowClassEndReminder(_duty))
                     {
                         var key = DutyReminderKeys.Create(moment);
-                        if (_firedDutyKeys.Add(key))
+                        if (!_firedDutyKeys.Contains(key))
                         {
-                            TrimFiredDutyKeys(moment.At.LocalDateTime);
-                            ShowDutyReminder(moment.At);
+                            if (DutyReminderDeferral.TryGetDeferUntil(_duty.DeferReminderWindows, moment.At.LocalDateTime, out var deferUntil))
+                            {
+                                // 落在延后窗口（如眼保健操 15:10-15:15）：先记下，等窗口结束再弹。
+                                _deferredDutyKey = key;
+                                _deferredDutyUntil = deferUntil;
+                                _logger.LogInformation("值日提醒落在延后窗口内，将推迟到 {DeferUntil:HH:mm:ss}", deferUntil);
+                            }
+                            else if (_firedDutyKeys.Add(key))
+                            {
+                                TrimFiredDutyKeys(moment.At.LocalDateTime);
+                                ShowDutyReminder(moment.At);
+                            }
                         }
                     }
                     break;
@@ -101,6 +113,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 case BellMomentKind.PrepareBell:
                 case BellMomentKind.ClassOnNotice:
                     // 期间又进入上课：关闭可能仍在显示的下课值日提醒。
+                    _deferredDutyKey = "";
                     CloseActive();
                     _popup.Close();
                     break;
@@ -110,6 +123,7 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                     // 连堂衔接与晚辅导分段不放学，上一节课的值日提醒不该继续挂在屏幕上。
                     if (_flowStore.Load().SuppressDutyReminder)
                     {
+                        _deferredDutyKey = "";
                         CloseActive();
                         _popup.Close();
                     }
@@ -136,6 +150,17 @@ public sealed class DutyReminderProvider : NotificationProviderBase
                 _popup.Close();
 
             var now = _time.GetCurrentLocalDateTime();
+            // 延后窗口到期（如 15:15 眼保健操结束）：补弹之前被推迟的值日提醒。
+            if (!string.IsNullOrEmpty(_deferredDutyKey) && now >= _deferredDutyUntil)
+            {
+                var dueKey = _deferredDutyKey;
+                _deferredDutyKey = "";
+                if (DutyFeaturePolicy.CanShowClassEndReminder(_duty) && _firedDutyKeys.Add(dueKey))
+                {
+                    TrimFiredDutyKeys(now);
+                    ShowDutyReminder(new DateTimeOffset(now));
+                }
+            }
             CheckActivityReminders(now);
         }
         catch (Exception ex)

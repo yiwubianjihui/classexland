@@ -60,6 +60,11 @@ public sealed record BellTimelineOptions
     public bool EnableClassPrepare { get; init; } = true;
     /// <summary>静默切界面的提前秒数。</summary>
     public int ClassPrepareLeadSeconds { get; init; } = 60;
+    /// <summary>
+    /// 无预备铃课间的静默切界面提前量覆盖，格式 <c>HH:mm-HH:mm=秒</c>（课间起止=提前秒数）。
+    /// 未命中时使用 <see cref="ClassPrepareLeadSeconds"/>。例如 <c>14:15-14:30=180</c> 让间操后第一节 14:27 静默切界面。
+    /// </summary>
+    public IReadOnlyList<string>? ClassPrepareLeadWindows { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -189,8 +194,8 @@ public static class BellTimelineCalculator
                 // （如 07:40 早读与 08:00 第一节连排、连堂第二段）。
                 if (options.EnableClassPrepare)
                 {
-                    var prepareAt = slot.Start -
-                                    TimeSpan.FromSeconds(Math.Max(0, options.ClassPrepareLeadSeconds));
+                    var prepareLead = ResolveClassPrepareLead(options, previousBreak);
+                    var prepareAt = slot.Start - TimeSpan.FromSeconds(Math.Max(0, prepareLead));
                     var insideClass = slots.Any(s =>
                         s.Kind == BellSlotKind.Class && s.Start <= prepareAt && prepareAt < s.End);
                     if (!insideClass)
@@ -320,6 +325,28 @@ public static class BellTimelineCalculator
         }
 
         return result;
+    }
+
+    /// <summary>解析无预备铃课间的静默切界面提前量：先匹配时间窗覆盖，再回退全局默认。</summary>
+    private static int ResolveClassPrepareLead(BellTimelineOptions options, BellSlot? previousBreak)
+    {
+        var fallback = Math.Max(0, options.ClassPrepareLeadSeconds);
+        if (previousBreak is null || options.ClassPrepareLeadWindows is not { Count: > 0 }) return fallback;
+        foreach (var raw in options.ClassPrepareLeadWindows)
+        {
+            var text = (raw ?? "").Trim();
+            if (text.Length == 0) continue;
+            var eq = text.LastIndexOf('=');
+            if (eq <= 0) continue;
+            if (!int.TryParse(text[(eq + 1)..].Trim(), out var lead)) continue;
+            var range = text[..eq].Trim();
+            var dash = range.IndexOf('-');
+            if (dash <= 0) continue;
+            if (!TimeSpan.TryParse(range[..dash].Trim(), out var start)) continue;
+            if (!TimeSpan.TryParse(range[(dash + 1)..].Trim(), out var end)) continue;
+            if (previousBreak.Start == start && previousBreak.End == end) return Math.Max(0, lead);
+        }
+        return fallback;
     }
 
     private static void AddTutoringSplit(List<BellMoment> result, BellSlot slot, BellTimelineOptions options,

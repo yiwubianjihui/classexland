@@ -33,6 +33,7 @@ public sealed class DutySettings : ObservableRecipient
     private ObservableCollection<HolidayRange> _holidays = new();
     private string _luckyPickerNamesFile = "";
     private ObservableCollection<string> _checks = new();
+    private ObservableCollection<string> _deferReminderWindows = new();
 
     [JsonIgnore]
     public string? ConfigPath { get; set; }
@@ -263,6 +264,21 @@ public sealed class DutySettings : ObservableRecipient
         {
             if (Equals(value, _checks)) return;
             _checks = value ?? new ObservableCollection<string>();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// 值日提醒延后窗口（HH:mm-HH:mm）：下课事件落在窗口内时不在当下弹窗，
+    /// 等到窗口结束即时再弹（如眼保健操 15:10-15:15 期间不弹，15:15 眼操结束后弹）。
+    /// </summary>
+    public ObservableCollection<string> DeferReminderWindows
+    {
+        get => _deferReminderWindows;
+        set
+        {
+            if (Equals(value, _deferReminderWindows)) return;
+            _deferReminderWindows = value ?? new ObservableCollection<string>();
             OnPropertyChanged();
         }
     }

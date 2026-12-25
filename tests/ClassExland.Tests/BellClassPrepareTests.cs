@@ -99,6 +99,26 @@ public class BellClassPrepareTests
     }
 
     [Fact]
+    public void 间操可通过时间窗静默提前三分钟切界面且仍不响铃()
+    {
+        var options = new BellTimelineOptions
+        {
+            PrepMode = BellPrepMode.ByBreak,
+            BreakPrepRules = BellBreakPrepRule.Defaults,
+            ClassPrepareLeadWindows = new[] { "14:15-14:30=180" }
+        };
+        var moments = BellTimelineCalculator.Build(Weekday(), options, Day);
+
+        Assert.Null(MomentFor(moments, BellMomentKind.PrepareBell, "下午第二节"));
+        Assert.Null(MomentFor(moments, BellMomentKind.PreClassNotice, "下午第二节"));
+        var prepare = MomentFor(moments, BellMomentKind.ClassPrepare, "下午第二节");
+        Assert.NotNull(prepare);
+        Assert.Equal(TimeSpan.Parse("14:27"), prepare!.At.TimeOfDay);
+        // 其他无预备铃课仍沿用全局 60 秒。
+        Assert.Equal(TimeSpan.Parse("13:24"), MomentFor(moments, BellMomentKind.ClassPrepare, "下午第一节")!.At.TimeOfDay);
+    }
+
+    [Fact]
     public void 平日_眼操后仍按十五分钟课间提前三分钟响铃()
     {
         var moments = BellTimelineCalculator.Build(Weekday(), ByBreak, Day);

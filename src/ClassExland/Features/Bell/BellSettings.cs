@@ -169,6 +169,7 @@ public sealed partial class BellSettings : ObservableRecipient
     private bool _enableClassPrepare = true;
     private bool _suppressClassOffBanner = true;
     private int _classPrepareLeadSeconds = 60;
+    private List<string> _classPrepareLeadWindows = new();
     private List<BellSlotConfig> _slots = new();
 
     public BellSettings(IPluginPaths paths)
@@ -403,6 +404,20 @@ public sealed partial class BellSettings : ObservableRecipient
         set => SetAndSave(ref _classPrepareLeadSeconds, Math.Clamp(value, 0, 600));
     }
 
+    /// <summary>按课间时间窗覆盖静默切界面提前量，格式 HH:mm-HH:mm=秒（如 14:15-14:30=180）。</summary>
+    public IReadOnlyList<string> ClassPrepareLeadWindows
+    {
+        get => _classPrepareLeadWindows;
+        set
+        {
+            var list = NormalizeList(value);
+            if (list.SequenceEqual(_classPrepareLeadWindows, StringComparer.Ordinal)) return;
+            _classPrepareLeadWindows = list;
+            OnPropertyChanged();
+            SaveUnlessBatched();
+        }
+    }
+
     private static List<string> NormalizeList(IEnumerable<string>? values)
         => (values ?? Array.Empty<string>())
             .Select(v => (v ?? "").Trim())
@@ -524,6 +539,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _enableClassPrepare = true;
         _suppressClassOffBanner = true;
         _classPrepareLeadSeconds = 60;
+        _classPrepareLeadWindows = new();
     }
 
     /// <summary>供计算使用的选项快照（纯逻辑层不依赖本类）。</summary>
@@ -542,7 +558,8 @@ public sealed partial class BellSettings : ObservableRecipient
         LunchBreakMinutes = _lunchBreakMinutes,
         LongBreakToleranceMinutes = _longBreakToleranceMinutes,
         EnableClassPrepare = _enableClassPrepare,
-        ClassPrepareLeadSeconds = _classPrepareLeadSeconds
+        ClassPrepareLeadSeconds = _classPrepareLeadSeconds,
+        ClassPrepareLeadWindows = _classPrepareLeadWindows
     };
 
     private int _batchDepth;
@@ -700,6 +717,7 @@ public sealed partial class BellSettings : ObservableRecipient
         _enableClassPrepare = loaded.EnableClassPrepare;
         _suppressClassOffBanner = loaded.SuppressClassOffBanner;
         _classPrepareLeadSeconds = Math.Clamp(loaded.ClassPrepareLeadSeconds, 0, 600);
+        _classPrepareLeadWindows = NormalizeList(loaded.ClassPrepareLeadWindows);
     }
 
     public void Save()
@@ -740,6 +758,7 @@ public sealed partial class BellSettings : ObservableRecipient
                 LongBreakToleranceMinutes = _longBreakToleranceMinutes,
                 EnableClassPrepare = _enableClassPrepare,
                 ClassPrepareLeadSeconds = _classPrepareLeadSeconds,
+                ClassPrepareLeadWindows = _classPrepareLeadWindows,
                 SuppressClassOffBanner = _suppressClassOffBanner
             };
             File.WriteAllText(_optionsPath, JsonSerializer.Serialize(options, JsonOptions));
@@ -777,6 +796,7 @@ public sealed partial class BellSettings : ObservableRecipient
         public int LongBreakToleranceMinutes { get; set; } = 5;
         public bool EnableClassPrepare { get; set; } = true;
         public int ClassPrepareLeadSeconds { get; set; } = 60;
+        public List<string> ClassPrepareLeadWindows { get; set; } = new();
         public bool SuppressClassOffBanner { get; set; } = true;
     }
 }
